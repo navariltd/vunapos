@@ -35,26 +35,27 @@ export function Header({
   useThemeSync();
   const orderTypes: WorkspaceMode[] = allowOrderTypeChange
     ? ["Sales Invoice", "Sales Order"]
-    : orderType ? [orderType === "Material Request" ? defaultOrderType : orderType] : [];
+    : orderType
+    ? [orderType === "Material Request" ? defaultOrderType : orderType]
+    : [];
   if (allowMaterialRequests && orderType) orderTypes.push("Material Request");
 
   return (
     <header className="sticky top-0 z-40 h-12 shrink-0 border-b border-outline-variant bg-surface px-2 sm:px-3">
       <div className="flex h-full items-center justify-between gap-3">
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
+          <a
+            href="/desk"
             className="flex cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary"
-            onClick={() => navigateToPosPage("Home")}
-            aria-label="Go to VunaPOS home"
-            title="Go to home"
+            aria-label="Go to Desk"
+            title="Go to Desk"
           >
             <img
-              src="/assets/vunapos/vunapos/vuna-192x192.png"
+              src="/assets/vunapos/logo.png?v=orange"
               alt="VunaPOS"
               className="size-8 rounded-md object-contain sm:size-9"
             />
-          </button>
+          </a>
         </div>
         <div className="flex min-w-0 items-center gap-2">
           {actions}
@@ -91,30 +92,30 @@ export function Header({
             </div>
           ) : null}
           {orderType && onOrderTypeChange ? (
-          <label className="flex items-center gap-2 text-xs text-on-surface-variant">
-            <span className="hidden sm:inline">Order Type</span>
-            <span className="relative">
-              <select
-                className="h-8 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-xs font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8 sm:text-sm"
-                disabled={orderTypes.length < 2}
-                value={orderType}
-                onChange={(event) =>
-                  onOrderTypeChange(event.target.value as WorkspaceMode)
-                }
-              >
-                {orderTypes.map((type) => (
-                  <option key={type} value={type}>
-                    {type === "Sales Invoice"
-                      ? "Invoice"
-                      : type === "Material Request"
-                      ? "Request"
-                      : "Order"}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" />
-            </span>
-          </label>
+            <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+              <span className="hidden sm:inline">Order Type</span>
+              <span className="relative">
+                <select
+                  className="h-8 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-xs font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8 sm:text-sm"
+                  disabled={orderTypes.length < 2}
+                  value={orderType}
+                  onChange={(event) =>
+                    onOrderTypeChange(event.target.value as WorkspaceMode)
+                  }
+                >
+                  {orderTypes.map((type) => (
+                    <option key={type} value={type}>
+                      {type === "Sales Invoice"
+                        ? "Invoice"
+                        : type === "Material Request"
+                        ? "Request"
+                        : "Order"}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" />
+              </span>
+            </label>
           ) : null}
         </div>
       </div>
