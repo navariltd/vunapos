@@ -748,6 +748,7 @@ export function checkoutSession(call: FrappeCall, params: {
   session: string; pos_profile: string; fingerprint: string; payments: PaymentInput[];
   is_credit_sale?: boolean; due_date?: string; loyalty_points?: number; tax_id?: string;
   shipping_address_name?: string; checkout_fields?: Record<string, string | number | boolean | null>;
+  salesperson?: string; salesperson_token?: string;
 }) {
   return callAndUnwrap<import("../features/restaurant/types").SessionSettlementDTO>(call, params);
 }
@@ -765,12 +766,14 @@ export function updateRestaurantSession(call: FrappeCall, params: {
 }
 
 export function createSessionRound(call: FrappeCall, params: {
+	salesperson?: string; salesperson_token?: string;
 	session: string; items: OrderLineInput[]; idempotency_key: string; order_note?: string | null; pos_profile?: string; kitchen_routing?: Record<string, string>;
 }) {
 	return callAndUnwrap<RestaurantOrderDTO>(call, { ...params, items: JSON.stringify(params.items), ...(params.kitchen_routing ? { kitchen_routing: JSON.stringify(params.kitchen_routing) } : {}) });
 }
 
 export function recoverSessionRound(call: FrappeCall, params: {
+  salesperson?: string;
   pos_profile: string; idempotency_key: string; session?: string;
   items: OrderLineInput[]; order_note?: string | null; kitchen_routing?: Record<string, string>;
 }) {

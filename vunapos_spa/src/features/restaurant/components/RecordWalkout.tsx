@@ -5,6 +5,7 @@ import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { unwrapVunaResponse, vunaMethods } from "../../../services/vunaApi";
 import { formatCurrency } from "../../pos/utils";
 import type { SessionBillDTO, SessionSettlementDTO } from "../types";
+import { useRestaurantPin } from "../pinContext";
 
 export function WalkoutConfirmation({
   open,
@@ -88,6 +89,7 @@ export function RecordWalkout({
   onBusy?: (busy: boolean) => void;
 }) {
   const call = useFrappePostCall(vunaMethods.recordWalkout);
+  const pin = useRestaurantPin();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -115,15 +117,18 @@ export function RecordWalkout({
     try {
       const result = unwrapVunaResponse<SessionSettlementDTO>(
         await call.call({
+          ...pin.credentials(),
           session: bill.session.name,
           pos_profile: posProfile,
           fingerprint: bill.fingerprint,
           reason: reason.trim(),
         })
       );
+      pin.completed();
       setOpen(false);
       onRecorded(result);
     } catch (cause) {
+      pin.failed(cause);
       setError(
         cause instanceof Error
           ? cause.message

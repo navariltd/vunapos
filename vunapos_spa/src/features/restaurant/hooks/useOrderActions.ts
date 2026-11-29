@@ -19,6 +19,7 @@ import {
 import { planSave, withServerOrder, type SaveStep } from "../orderDraft";
 import { describeOrderError, type OrderErrorView } from "../orderErrors";
 import { useOrderDraftStore } from "../stores/orderDraftStore";
+import { useRestaurantPin } from "../pinContext";
 import type { OrderPreviewDTO, RestaurantOrderDTO } from "../types";
 
 // Loading, saving and previewing the order in the draft store. Save sends the
@@ -27,6 +28,7 @@ import type { OrderPreviewDTO, RestaurantOrderDTO } from "../types";
 export function useOrderActions({
   onMenuChanged,
 }: { onMenuChanged?: () => void } = {}) {
+  const pin = useRestaurantPin();
   const sessionCall = useFrappePostCall(vunaMethods.openRestaurantSession);
   const roundCall = useFrappePostCall(vunaMethods.createSessionRound);
   const updateCall = useFrappePostCall(vunaMethods.updateRestaurantOrder);
@@ -53,6 +55,7 @@ export function useOrderActions({
             guest_count: p.pax,
           });
           return createSessionRound(roundCall.call, {
+            ...pin.credentials(),
             session: session.name,
             items: p.items,
             idempotency_key: p.idempotency_key,
@@ -68,6 +71,7 @@ export function useOrderActions({
       }
     },
     [
+      pin,
       addCall.call,
       sessionCall.call,
       roundCall.call,
@@ -99,7 +103,7 @@ export function useOrderActions({
         const order = await runStep(step);
         changed = true;
         const current = useOrderDraftStore.getState().draft;
-        useOrderDraftStore.getState().setDraft(withServerOrder(current, order));
+        useOrderDraftStore.getState().finishPlacement(withServerOrder(current, order));
         if (step.kind === "create") {
           if (order.restaurant_session)
             navigateToRestaurantSession(order.restaurant_session, {
@@ -108,8 +112,10 @@ export function useOrderActions({
           else navigateToOrder(order.name, { replace: true });
         }
       }
+      pin.completed();
       return true;
     } catch (caught) {
+      pin.failed(caught);
       const view = describeOrderError(
         caught instanceof VunaApiError ? caught : (caught as Error)
       );
@@ -135,7 +141,7 @@ export function useOrderActions({
       setSaving(false);
       if (changed) useOrderDraftStore.getState().markOrdersChanged();
     }
-  }, [load, onMenuChanged, runStep]);
+  }, [load, onMenuChanged, runStep, pin]);
 
   const preview = useCallback(
     (order: string): Promise<OrderPreviewDTO> =>

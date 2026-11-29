@@ -47,6 +47,49 @@ function draft() {
 }
 
 describe("durable restaurant placement", () => {
+  it("sends verification only at runtime and never saves the PIN token with the intent", async () => {
+    const authenticated = { ...intent, salesperson: "Waiter A" };
+    const calls = {
+      open: vi.fn().mockResolvedValue(envelope(visit)),
+      round: vi.fn().mockResolvedValue(envelope({ name: "SO-1" })),
+      recover: vi.fn(),
+      get: vi.fn(),
+    };
+    store().beginPlacement(authenticated);
+    await placePending(authenticated, calls, vi.fn(), false, {
+      salesperson: "Waiter A",
+      salesperson_token: "private-token",
+    });
+    expect(calls.round).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salesperson: "Waiter A",
+        salesperson_token: "private-token",
+      })
+    );
+    expect(JSON.stringify(store().pendingPlacement)).not.toContain(
+      "private-token"
+    );
+  });
+
+  it("does not create an order when a retry changes the verified salesperson", async () => {
+    const calls = {
+      open: vi.fn(),
+      round: vi.fn(),
+      recover: vi.fn(),
+      get: vi.fn(),
+    };
+    await expect(
+      placePending(
+        { ...intent, salesperson: "Waiter A" },
+        calls,
+        vi.fn(),
+        false,
+        { salesperson: "Waiter B", salesperson_token: "other-token" }
+      )
+    ).rejects.toThrow("originally placed");
+    expect(calls.open).not.toHaveBeenCalled();
+    expect(calls.round).not.toHaveBeenCalled();
+  });
   let saved: Map<string, string>;
   beforeEach(() => {
     saved = new Map();
@@ -143,14 +186,12 @@ describe("durable restaurant placement", () => {
     };
     await expect(
       createSessionRound(
-        vi
-          .fn()
-          .mockResolvedValue({
-            message: {
-              ok: false,
-              errors: [{ code: "ITEMS_REQUIRED", message: "Add an item" }],
-            },
-          }),
+        vi.fn().mockResolvedValue({
+          message: {
+            ok: false,
+            errors: [{ code: "ITEMS_REQUIRED", message: "Add an item" }],
+          },
+        }),
         params
       )
     ).rejects.toMatchObject({ serverRejected: true });

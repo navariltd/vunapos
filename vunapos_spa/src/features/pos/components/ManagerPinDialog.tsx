@@ -17,7 +17,7 @@ type ManagerPinDialogProps = {
 };
 
 const COPY = {
-  item_removal: { description: "Enter a manager PIN to remove this item from the cart.", approve: "Approve removal" },
+  item_removal: { description: "Enter a manager PIN to remove items from the cart.", approve: "Approve removal" },
   order_cancel: { description: "Enter a manager PIN to cancel the whole placed order.", approve: "Approve cancellation" },
   kiosk_exit: { description: "Enter a manager PIN to leave the kiosk and sign out.", approve: "Leave kiosk" },
 };

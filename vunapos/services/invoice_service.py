@@ -93,6 +93,10 @@ def _stamp_salesperson(doc, profile, salesperson=None, salesperson_token=None):
 	)
 	if not row:
 		_throw("INVALID_SALESPERSON", _("The selected salesperson is not enabled for this POS Profile."))
+	if doc.doctype in SUPPORTED_INVOICE_DOCTYPES and doc.get("vunapos_restaurant_session"):
+		# Sales Team belongs to the waiters who sold the order rounds, not the cashier.
+		_set_if_has_field(doc, "vunapos_cashier_sales_person", salesperson)
+		return
 	if _has_field(doc.doctype, "sales_team"):
 		doc.set("sales_team", [])
 		team_row = doc.append("sales_team", {})

@@ -62,6 +62,7 @@ import { parseKitchenRoutingIssue } from "../kitchenRouting";
 import { ValidatedDraftQueue } from "../validatedDraftQueue";
 import { kitchenStatusClass } from "../kitchenStatus";
 import { placePending } from "../placement";
+import { useRestaurantPin } from "../pinContext";
 import { restaurantCustomerControls } from "../customerControls";
 import type { KitchenRoutingIssue } from "../types";
 import type {
@@ -81,6 +82,7 @@ export function SessionScreen({
   allowCustomerCreation?: boolean;
 }) {
   const bootstrap = useBootstrapData();
+  const pin = useRestaurantPin();
   const draft = useOrderDraftStore((s) => s.draft);
   const pendingPlacement = useOrderDraftStore((s) => s.pendingPlacement);
   const storageError = useOrderDraftStore((s) => s.storageError);
@@ -490,6 +492,7 @@ export function SessionScreen({
     const requestScope = useOrderDraftStore.getState().scope;
     try {
       const store = useOrderDraftStore.getState();
+      const credentials = pin.credentials();
       const intent = store.beginPlacement({
         key: activeDraft.idempotency_key,
         pos_profile: posProfile,
@@ -505,6 +508,7 @@ export function SessionScreen({
         items: step.params.items,
         order_note: step.params.order_note,
         kitchen_routing: kitchenRouting || activeDraft.kitchen_routing,
+        salesperson: credentials.salesperson,
       });
       const visit = await placePending(
         intent,
@@ -531,10 +535,12 @@ export function SessionScreen({
           store.rememberSession(opened.name);
           if (!sessionName) setOpenedSession(opened);
         },
-        Boolean(pendingPlacement)
+        Boolean(pendingPlacement),
+        credentials
       );
       if (useOrderDraftStore.getState().scope !== requestScope) return;
       store.finishPlacement(newSessionRound(visit, newId()));
+      pin.completed();
       setAddingToSession(null);
       markChanged();
       if (sessionName !== visit.name)
@@ -542,6 +548,7 @@ export function SessionScreen({
       else await result.refresh();
     } catch (caught) {
       if (useOrderDraftStore.getState().scope !== requestScope) return;
+      pin.failed(caught);
       if (
         commandStarted &&
         caught instanceof VunaApiError &&

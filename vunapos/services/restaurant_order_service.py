@@ -559,6 +559,8 @@ def create_order(
 	price_list=None,
 	kitchen_routing=None,
 	draft=False,
+	salesperson=None,
+	salesperson_token=None,
 ):
 	"""Insert and submit a round. A kiosk order paid first stays a `draft` until confirmed."""
 	idempotency_key = cstr(idempotency_key).strip() or None
@@ -578,6 +580,8 @@ def create_order(
 			"price_list": price_list or "",
 			"kitchen_routing": requests.parsed(kitchen_routing) or {},
 		}
+		if salesperson:
+			legacy_payload["salesperson"] = salesperson
 		previous = requests.replay("Create Order", idempotency_key, profile.name, legacy_payload)
 		if previous:
 			return get_order(previous, for_update=True)
@@ -687,6 +691,10 @@ def create_order(
 				or profile.warehouse
 			)
 	_apply_header_pricing(doc, profile, price_list)
+	if not draft:
+		from vunapos.services.invoice_service import _stamp_salesperson
+
+		_stamp_salesperson(doc, profile, salesperson, salesperson_token)
 	_apply_sales_order_delivery_date(doc, None)
 	_recalculate(doc, profile, price_list)
 	# ERPNext may populate child dates during recalculation; keep today.
@@ -703,6 +711,12 @@ def create_order(
 		requests.record(
 			"Create Order", idempotency_key, profile.name, legacy_payload, ORDER_DOCTYPE, doc.name
 		)
+	if (
+		not draft
+		and profile.get("vunapos_enable_salesperson_pin")
+		and profile.get("vunapos_require_pin_before_every_sale")
+	):
+		consume_pin_token(salesperson_token, profile, "salesperson", salesperson)
 	return order_to_dict(doc)
 
 

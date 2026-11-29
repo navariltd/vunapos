@@ -14,6 +14,7 @@ export type PendingPlacement = {
   items: OrderLineInput[];
   order_note?: string | null;
   kitchen_routing?: Record<string, string>;
+  salesperson?: string;
 };
 
 // Always use the saved intent, never the cart that happens to be on screen.
@@ -26,7 +27,8 @@ export async function placePending(
     get: (name: string) => Promise<RestaurantSessionDTO>;
   },
   rememberSession: (visit: RestaurantSessionDTO) => void,
-  recovering: boolean
+  recovering: boolean,
+  credentials: { salesperson?: string; salesperson_token?: string } = {}
 ) {
   const params = {
     pos_profile: intent.pos_profile,
@@ -35,15 +37,28 @@ export async function placePending(
     items: intent.items,
     order_note: intent.order_note,
     kitchen_routing: intent.kitchen_routing,
+    ...(intent.salesperson ? { salesperson: intent.salesperson } : {}),
   };
   if (recovering) {
     const recovered = await recoverSessionRound(calls.recover, params);
     if (recovered?.session && recovered.order) return recovered.session;
   }
+  if (
+    intent.salesperson &&
+    credentials.salesperson &&
+    intent.salesperson !== credentials.salesperson
+  )
+    throw new Error(
+      "Verify the salesperson who originally placed this pending order before retrying."
+    );
   const visit = intent.session
     ? await calls.get(intent.session)
     : await openRestaurantSession(calls.open, intent.opening);
   rememberSession(visit);
-  await createSessionRound(calls.round, { ...params, session: visit.name });
+  await createSessionRound(calls.round, {
+    ...params,
+    ...credentials,
+    session: visit.name,
+  });
   return visit;
 }

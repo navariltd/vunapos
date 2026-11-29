@@ -141,11 +141,27 @@ def preview_rejection(ticket: str):
 @frappe.whitelist(methods=["POST"])
 @_staff_only
 @_atomic_write
-def record_walkout(session: str, pos_profile: str, fingerprint: str, reason: str):
+def record_walkout(
+	session: str,
+	pos_profile: str,
+	fingerprint: str,
+	reason: str,
+	salesperson: str | None = None,
+	salesperson_token: str | None = None,
+):
 	from vunapos.services.restaurant_walkout_service import record
 
 	try:
-		return success(record(session, pos_profile, fingerprint, reason))
+		return success(
+			record(
+				session,
+				pos_profile,
+				fingerprint,
+				reason,
+				salesperson=salesperson,
+				salesperson_token=salesperson_token,
+			)
+		)
 	except Exception as exc:
 		return _failure_from_exception(exc)
 
@@ -221,6 +237,8 @@ def checkout_session(
 	tax_id: str | None = None,
 	shipping_address_name: str | None = None,
 	checkout_fields: dict | str | None = None,
+	salesperson: str | None = None,
+	salesperson_token: str | None = None,
 ):
 	from vunapos.services.restaurant_billing_service import checkout
 
@@ -237,6 +255,8 @@ def checkout_session(
 				tax_id=tax_id,
 				shipping_address_name=shipping_address_name,
 				checkout_fields=checkout_fields,
+				salesperson=salesperson,
+				salesperson_token=salesperson_token,
 			)
 		)
 	except Exception as exc:
@@ -449,6 +469,18 @@ def get_session(session: str):
 
 @frappe.whitelist(methods=["POST"])
 @_staff_only
+@_atomic_write
+def approve_cart_removal(pos_profile: str, manager_pin_token: str | None = None):
+	from vunapos.services.restaurant_pin_service import approve_cart_removal as approve
+
+	try:
+		return success(approve(pos_profile, manager_pin_token))
+	except Exception as exc:
+		return _failure_from_exception(exc)
+
+
+@frappe.whitelist(methods=["POST"])
+@_staff_only
 def recover_session_round(
 	pos_profile: str,
 	idempotency_key: str,
@@ -456,10 +488,11 @@ def recover_session_round(
 	order_note: str | None = None,
 	kitchen_routing: dict | str | None = None,
 	session: str | None = None,
+	salesperson: str | None = None,
 ):
 	try:
 		result = restaurant_session_service.recover_round(
-			pos_profile, idempotency_key, items, order_note, kitchen_routing, session
+			pos_profile, idempotency_key, items, order_note, kitchen_routing, session, salesperson
 		)
 		return success(result or {"session": None, "order": None})
 	except Exception as exc:
@@ -537,11 +570,20 @@ def create_session_round(
 	order_note: str | None = None,
 	pos_profile: str | None = None,
 	kitchen_routing: dict | str | None = None,
+	salesperson: str | None = None,
+	salesperson_token: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.create_round(
-				session, items, idempotency_key, order_note, pos_profile, kitchen_routing
+				session,
+				items,
+				idempotency_key,
+				order_note,
+				pos_profile,
+				kitchen_routing,
+				salesperson=salesperson,
+				salesperson_token=salesperson_token,
 			)
 		)
 	except Exception as exc:
@@ -619,6 +661,8 @@ def create_order(
 	order_note: str | None = None,
 	items: list | str | None = None,
 	idempotency_key: str | None = None,
+	salesperson: str | None = None,
+	salesperson_token: str | None = None,
 ):
 	try:
 		return success(
@@ -631,6 +675,8 @@ def create_order(
 				order_note=order_note,
 				items=items,
 				idempotency_key=idempotency_key,
+				salesperson=salesperson,
+				salesperson_token=salesperson_token,
 			)
 		)
 	except Exception as exc:

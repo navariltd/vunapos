@@ -160,6 +160,10 @@ def _fingerprint(orders):
 					doc.currency,
 					doc.selling_price_list,
 					[
+						(member.sales_person, member.allocated_percentage)
+						for member in doc.get("sales_team", [])
+					],
+					[
 						[row.name, row.item_code, row.warehouse, *[row.get(field) for field in PRICE_FIELDS]]
 						for row in doc.items
 					],
@@ -336,6 +340,25 @@ def _build(session, profile, orders, loyalty_points=None):
 	doc.vunapos_branch = session.branch
 	doc.vunapos_restaurant_table = next((row.table for row in session.tables if not row.released_at), None)
 	doc.ignore_pricing_rule = 1
+	# A bill can contain rounds sold by different verified waiters.
+	credits = defaultdict(float)
+	for order in orders:
+		for member in order.get("sales_team", []):
+			credits[member.sales_person] += (
+				max(flt(order.net_total), 0) * flt(member.allocated_percentage) / 100
+			)
+	if credits:
+		doc.set("sales_team", [])
+		total_credit = sum(credits.values())
+		remaining = 100.0
+		for index, (person, amount) in enumerate(sorted(credits.items())):
+			percent = (
+				remaining
+				if index == len(credits) - 1
+				else flt(amount / total_credit * 100 if total_credit else 100 / len(credits), 6)
+			)
+			doc.append("sales_team", {"sales_person": person, "allocated_percentage": percent})
+			remaining -= percent
 	for order in orders:
 		for source in order.items:
 			values = _get_item_row(
@@ -741,6 +764,12 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 		return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
 	if session.status != "Open":
 		fail("SESSION_NOT_OPEN", _("This visit cannot be billed."))
+	# Fail before manufacturing or taking payment when the cashier has not verified.
+	from vunapos.services.invoice_service import _stamp_salesperson
+
+	verification = frappe.new_doc("Sales Invoice")
+	verification.vunapos_restaurant_session = session.name
+	_stamp_salesperson(verification, profile, options.get("salesperson"), options.get("salesperson_token"))
 	_require_kiosk_payment_confirmed(session)
 	orders = _orders(session, lock=True)
 	doc = _build(session, profile, orders, options.get("loyalty_points"))
@@ -836,6 +865,12 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 	consume_gateway_payment_links(doc.flags.get("vunapos_gateway_payment_links", []), doc)
 	if not workflow_enabled_for(profile, doc.doctype):
 		doc.submit()
+	if profile.get("vunapos_enable_salesperson_pin") and profile.get("vunapos_require_pin_before_every_sale"):
+		from vunapos.services.pin_service import consume_pin_token
+
+		consume_pin_token(
+			options.get("salesperson_token"), profile, "salesperson", options.get("salesperson")
+		)
 	session.reload()
 	return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
 

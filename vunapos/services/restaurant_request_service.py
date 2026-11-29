@@ -93,11 +93,14 @@ def record(action, key, profile, payload, reference_doctype, reference_name, det
 	doc.insert(ignore_permissions=True)
 
 
-def round_payload(session, profile, items, order_note, kitchen_routing):
-	return {
+def round_payload(session, profile, items, order_note, kitchen_routing, salesperson=None):
+	payload = {
 		"session": session,
 		"pos_profile": profile,
 		"items": parsed(items),
 		"order_note": order_note or "",
 		"kitchen_routing": parsed(kitchen_routing) or {},
 	}
+	if salesperson:
+		payload["salesperson"] = salesperson
+	return payload

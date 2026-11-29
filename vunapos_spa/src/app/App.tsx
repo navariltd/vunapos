@@ -14,6 +14,8 @@ import { unwrapVunaResponse } from "../services/vunaApi";
 import { InstallPrompt } from "../components/InstallPrompt";
 import { PrintFeedback } from "../components/PrintFeedback";
 import { POSHomePage } from "../features/pos/POSHomePage";
+import { SalespersonPinLock } from "../features/pos/components/SalespersonPinLock";
+import { PinStartupGate } from "../features/pos/components/PinStartupGate";
 import { useBootstrapData } from "../features/pos/hooks/useBootstrapData";
 import { AppProviders } from "./AppProviders";
 import { AuthGate } from "./AuthGate";
@@ -25,7 +27,11 @@ import { RestaurantApp } from "../features/restaurant/RestaurantApp";
 import { KioskApp } from "../features/kiosk/KioskApp";
 import { TableOrderApp } from "../features/tableOrder/TableOrderApp";
 import { tableTokenFromPath } from "../features/tableOrder/tableOrderFlow";
-import { VunaApiError, refreshSalespersonPin, vunaMethods } from "../services/vunaApi";
+import {
+  VunaApiError,
+  refreshSalespersonPin,
+  vunaMethods,
+} from "../services/vunaApi";
 import { useUiFeedbackStore } from "../features/pos/stores/uiFeedbackStore";
 
 export function App() {
@@ -194,87 +200,112 @@ function AuthenticatedApp() {
     showToast,
   ]);
 
+  // The local profile read is asynchronous. Do not start the selling screen
+  // with PIN implicitly disabled while that first read is still pending.
+  if (!bootstrap.data) return null;
+
   return (
-    <>
-      <ConnectivityMonitor />
-      <AppShell
-        allowMaterialRequests={stock?.can_request}
-        defaultOrderType={defaultOrderType}
-        allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
-        cashier={bootstrap.data?.current_user}
-        features={{
-          allowCustomerManagement: bootstrap.data?.allow_customer_management,
-          allowCustomerPayments: bootstrap.data?.allow_customer_payments,
-          allowStockReceiving: Boolean(
-            stock?.can_receive || stock?.can_view_requests
-          ),
-        }}
-        orderType={orderType}
-        onOrderTypeChange={(value) => {
-          setSelectedOrderType({ defaultOrderType, value });
-          navigateToPosPage("Home");
-        }}
-        posProfile={bootstrap.data?.pos_profile}
-        warehouse={bootstrap.data?.warehouse}
-        salesperson={salesperson}
-        salespersonPinEnabled={salespersonPinEnabled}
-        salespersonLocked={salespersonLocked}
-        onLockSalesperson={() => setSalespersonUnlocked(false)}
-      >
-        {activePage === "End Transit" ? (
-          stock &&
-          (stock.can_receive || stock.can_view_requests) &&
-          bootstrap.data?.pos_profile ? (
-            <StockOperationsPage
+    <PinStartupGate
+      locked={salespersonLocked}
+      fallback={
+        <SalespersonPinLock
+          enabled
+          posProfile={bootstrap.data?.pos_profile}
+          pinUsers={bootstrap.data?.pin_users}
+          onVerified={(name, displayName, token, expiresIn) => {
+            setSalesperson({
+              name,
+              displayName,
+              token,
+              expiresAt: Date.now() + expiresIn * 1000,
+            });
+            lastActivityAt.current = 0;
+            setSalespersonUnlocked(true);
+          }}
+        />
+      }
+    >
+      <>
+        <ConnectivityMonitor />
+        <AppShell
+          allowMaterialRequests={stock?.can_request}
+          defaultOrderType={defaultOrderType}
+          allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
+          cashier={bootstrap.data?.current_user}
+          features={{
+            allowCustomerManagement: bootstrap.data?.allow_customer_management,
+            allowCustomerPayments: bootstrap.data?.allow_customer_payments,
+            allowStockReceiving: Boolean(
+              stock?.can_receive || stock?.can_view_requests
+            ),
+          }}
+          orderType={orderType}
+          onOrderTypeChange={(value) => {
+            setSelectedOrderType({ defaultOrderType, value });
+            navigateToPosPage("Home");
+          }}
+          posProfile={bootstrap.data?.pos_profile}
+          warehouse={bootstrap.data?.warehouse}
+          salesperson={salesperson}
+          salespersonPinEnabled={salespersonPinEnabled}
+          salespersonLocked={salespersonLocked}
+          onLockSalesperson={() => setSalespersonUnlocked(false)}
+        >
+          {activePage === "End Transit" ? (
+            stock &&
+            (stock.can_receive || stock.can_view_requests) &&
+            bootstrap.data?.pos_profile ? (
+              <StockOperationsPage
+                key={stockScope}
+                profile={bootstrap.data.pos_profile}
+                warehouse={stock.warehouse}
+                canReceive={stock.can_receive}
+                canViewRequests={stock.can_view_requests}
+                user={bootstrap.data.current_user || ""}
+                atTop={bootstrap.data.new_item_position === "Top"}
+              />
+            ) : (
+              <p className="p-4">
+                Stock operations are disabled or you do not have the required
+                permissions for this POS Profile.
+              </p>
+            )
+          ) : activePage === "Home" &&
+            orderType === "Material Request" &&
+            bootstrap.data?.pos_profile &&
+            stock?.can_request ? (
+            <RequestPage
               key={stockScope}
               profile={bootstrap.data.pos_profile}
               warehouse={stock.warehouse}
-              canReceive={stock.can_receive}
-              canViewRequests={stock.can_view_requests}
+              workflow={stock.request_workflow}
               user={bootstrap.data.current_user || ""}
               atTop={bootstrap.data.new_item_position === "Top"}
             />
           ) : (
-            <p className="p-4">
-              Stock operations are disabled or you do not have the required
-              permissions for this POS Profile.
-            </p>
-          )
-        ) : activePage === "Home" &&
-          orderType === "Material Request" &&
-          bootstrap.data?.pos_profile &&
-          stock?.can_request ? (
-          <RequestPage
-            key={stockScope}
-            profile={bootstrap.data.pos_profile}
-            warehouse={stock.warehouse}
-            workflow={stock.request_workflow}
-            user={bootstrap.data.current_user || ""}
-            atTop={bootstrap.data.new_item_position === "Top"}
-          />
-        ) : (
-          <POSHomePage
-            bootstrap={bootstrap}
-            orderType={
-              orderType === "Material Request" ? defaultOrderType : orderType
-            }
-            salesperson={salesperson}
-            salespersonLocked={salespersonLocked}
-            onSalespersonVerified={(verified) => {
-              setSalesperson({
-                name: verified.name,
-                displayName: verified.displayName,
-                token: verified.token,
-                expiresAt: Date.now() + verified.expiresIn * 1000,
-              });
-              lastActivityAt.current = 0;
-              setSalespersonUnlocked(true);
-            }}
-            onLockSalesperson={() => setSalespersonUnlocked(false)}
-          />
-        )}
-      </AppShell>
-      <InstallPrompt />
-    </>
+            <POSHomePage
+              bootstrap={bootstrap}
+              orderType={
+                orderType === "Material Request" ? defaultOrderType : orderType
+              }
+              salesperson={salesperson}
+              salespersonLocked={salespersonLocked}
+              onSalespersonVerified={(verified) => {
+                setSalesperson({
+                  name: verified.name,
+                  displayName: verified.displayName,
+                  token: verified.token,
+                  expiresAt: Date.now() + verified.expiresIn * 1000,
+                });
+                lastActivityAt.current = 0;
+                setSalespersonUnlocked(true);
+              }}
+              onLockSalesperson={() => setSalespersonUnlocked(false)}
+            />
+          )}
+        </AppShell>
+        <InstallPrompt />
+      </>
+    </PinStartupGate>
   );
 }

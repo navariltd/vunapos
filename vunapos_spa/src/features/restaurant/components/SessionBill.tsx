@@ -5,6 +5,7 @@ import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { recoveryProblem } from "../../pos/gatewayRecovery";
 import { totalToMinorUnits } from "../../pos/paymentAllocation";
 import { CheckoutDialog } from "../../pos/components/CheckoutDialog";
+import { useRestaurantPin } from "../pinContext";
 import { useBootstrapData } from "../../pos/hooks/useBootstrapData";
 import { useGatewayPayments } from "../../pos/hooks/useGatewayPayments";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
@@ -50,6 +51,7 @@ export function SessionBill({
   primary?: boolean;
 }) {
   const bootstrap = useBootstrapData().data;
+  const pin = useRestaurantPin();
   const previewCall = useFrappePostCall(vunaMethods.previewSessionBill);
   const checkoutCall = useFrappePostCall(vunaMethods.checkoutSession);
   const confirmCall = useFrappePostCall(vunaMethods.confirmKioskPayment);
@@ -79,6 +81,7 @@ export function SessionBill({
   const kioskLabel = `Kiosk order ${session.order_number ?? ""}`.trim();
   const currency = session.currency || bootstrap?.currency;
   const failed = (cause: unknown) => {
+    pin.failed(cause);
     const message =
       cause instanceof Error
         ? cause.message
@@ -154,6 +157,7 @@ export function SessionBill({
     setError(null);
     try {
       const params = {
+        ...pin.credentials(),
         session: session.name,
         pos_profile: posProfile,
         fingerprint: bill.fingerprint,
@@ -168,6 +172,7 @@ export function SessionBill({
       const result = kioskConfirm
         ? await confirmKioskPayment(confirmCall.call, params)
         : await checkoutSession(checkoutCall.call, params);
+      pin.completed();
       const tablesHeld = result.session.kiosk_status === "Paid";
       toast({
         type: "info",

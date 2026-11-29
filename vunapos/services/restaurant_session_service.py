@@ -491,7 +491,15 @@ def get_session(session):
 
 
 def create_round(
-	session, items, idempotency_key, order_note=None, pos_profile=None, kitchen_routing=None, draft=False
+	session,
+	items,
+	idempotency_key,
+	order_note=None,
+	pos_profile=None,
+	kitchen_routing=None,
+	draft=False,
+	salesperson=None,
+	salesperson_token=None,
 ):
 	from vunapos.services.restaurant_order_service import create_order
 
@@ -519,7 +527,7 @@ def create_round(
 			_("Confirm the kiosk order's payment before adding more items to it."),
 		)
 	profile = resolve_pos_profile(pos_profile or doc.pos_profile)
-	payload = requests.round_payload(doc.name, profile.name, items, order_note, kitchen_routing)
+	payload = requests.round_payload(doc.name, profile.name, items, order_note, kitchen_routing, salesperson)
 	if draft:
 		payload["draft"] = True
 	previous = requests.replay("Place Order", idempotency_key, profile.name, payload)
@@ -560,6 +568,8 @@ def create_round(
 		price_list=doc.get("selling_price_list"),
 		kitchen_routing=kitchen_routing,
 		draft=draft,
+		salesperson=salesperson,
+		salesperson_token=salesperson_token,
 	)
 	if draft:
 		requests.record(
@@ -576,7 +586,9 @@ def create_round(
 	return result
 
 
-def recover_round(pos_profile, idempotency_key, items, order_note=None, kitchen_routing=None, session=None):
+def recover_round(
+	pos_profile, idempotency_key, items, order_note=None, kitchen_routing=None, session=None, salesperson=None
+):
 	"""Read a committed result before retrying an uncertain placement."""
 	from vunapos.services.restaurant_order_service import get_order
 
@@ -593,7 +605,9 @@ def recover_round(pos_profile, idempotency_key, items, order_note=None, kitchen_
 		)
 	order = get_order(receipt.reference_name)
 	visit = order["restaurant_session"]
-	payload = requests.round_payload(session or visit, profile.name, items, order_note, kitchen_routing)
+	payload = requests.round_payload(
+		session or visit, profile.name, items, order_note, kitchen_routing, salesperson
+	)
 	requests.replay("Place Order", idempotency_key, profile.name, payload, for_update=False)
 	return {"session": get_session(visit), "order": order}
 
@@ -748,6 +762,10 @@ def protect_committed_round(doc, method=None):
 		return
 	if not doc.get("vunapos_restaurant_session") and not before.get("vunapos_restaurant_session"):
 		return
+	if [(row.sales_person, row.allocated_percentage) for row in doc.get("sales_team", [])] != [
+		(row.sales_person, row.allocated_percentage) for row in before.get("sales_team", [])
+	]:
+		_fail("ROUND_ALREADY_COMMITTED", _("A placed order's salesperson attribution cannot be changed."))
 	headers = ("customer", "selling_price_list", "currency", "vunapos_restaurant_session")
 	line_fields = (
 		"name",

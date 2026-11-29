@@ -3,15 +3,28 @@ import { LockKeyhole } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
-import { VunaApiError, vunaMethods, verifySalespersonPin } from "../../../services/vunaApi";
+import {
+  VunaApiError,
+  vunaMethods,
+  verifySalespersonPin,
+} from "../../../services/vunaApi";
 
-type PinUser = { sales_person: string; display_name?: string; role: "Salesperson" | "Manager" };
+type PinUser = {
+  sales_person: string;
+  display_name?: string;
+  role: "Salesperson" | "Manager";
+};
 
 type SalespersonPinLockProps = {
   enabled?: boolean;
   posProfile?: string;
   pinUsers?: PinUser[];
-	onVerified: (salesperson: string, displayName: string, token: string, expiresIn: number) => void;
+  onVerified: (
+    salesperson: string,
+    displayName: string,
+    token: string,
+    expiresIn: number
+  ) => void;
 };
 
 export function SalespersonPinLock({
@@ -23,14 +36,16 @@ export function SalespersonPinLock({
   const call = useFrappePostCall(vunaMethods.verifySalespersonPin);
   const salespeople = useMemo(
     () => pinUsers.filter((row) => row.role === "Salesperson"),
-    [pinUsers],
+    [pinUsers]
   );
   const [selected, setSelected] = useState(salespeople[0]?.sales_person || "");
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const selectedSalesperson = salespeople.some((row) => row.sales_person === selected)
+  const selectedSalesperson = salespeople.some(
+    (row) => row.sales_person === selected
+  )
     ? selected
     : salespeople[0]?.sales_person || "";
 
@@ -49,28 +64,53 @@ export function SalespersonPinLock({
         salesperson: selectedSalesperson,
         pin,
       });
-		onVerified(result.salesperson, result.display_name, result.token, result.expires_in);
+      onVerified(
+        result.salesperson,
+        result.display_name,
+        result.token,
+        result.expires_in
+      );
       setPin("");
     } catch (reason) {
-      setError(reason instanceof VunaApiError ? reason.message : "PIN verification failed.");
+      setError(
+        reason instanceof VunaApiError
+          ? reason.message
+          : "PIN verification failed."
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-4">
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Salesperson PIN"
+    >
       <div className="w-full max-w-md rounded-xl border border-outline-variant bg-surface p-6 shadow-2xl">
         <div className="flex items-center gap-3">
-          <span className="rounded-full bg-primary-container p-3 text-on-primary-container"><LockKeyhole className="size-6" /></span>
+          <span className="rounded-full bg-primary-container p-3 text-on-primary-container">
+            <LockKeyhole className="size-6" />
+          </span>
           <div>
-            <h1 className="text-xl font-semibold text-on-surface">Select salesperson</h1>
-            <p className="mt-1 text-sm text-on-surface-variant">Enter the salesperson PIN to unlock this POS.</p>
+            <h1 className="text-xl font-semibold text-on-surface">
+              Select salesperson
+            </h1>
+            <p className="mt-1 text-sm text-on-surface-variant">
+              Enter the salesperson PIN to unlock this POS.
+            </p>
           </div>
         </div>
         {salespeople.length ? (
           <>
-            <label className="mt-6 block text-sm font-medium text-on-surface" htmlFor="salesperson-pin-user">Sales Person</label>
+            <label
+              className="mt-6 block text-sm font-medium text-on-surface"
+              htmlFor="salesperson-pin-user"
+            >
+              Sales Person
+            </label>
             <select
               id="salesperson-pin-user"
               className="mt-2 h-11 w-full rounded-md border border-outline-variant bg-surface-container-low px-3 text-on-surface"
@@ -78,9 +118,18 @@ export function SalespersonPinLock({
               onChange={(event) => setSelected(event.target.value)}
               disabled={isSubmitting}
             >
-              {salespeople.map((row) => <option key={row.sales_person} value={row.sales_person}>{row.display_name || row.sales_person}</option>)}
+              {salespeople.map((row) => (
+                <option key={row.sales_person} value={row.sales_person}>
+                  {row.display_name || row.sales_person}
+                </option>
+              ))}
             </select>
-            <label className="mt-4 block text-sm font-medium text-on-surface" htmlFor="salesperson-pin">PIN</label>
+            <label
+              className="mt-4 block text-sm font-medium text-on-surface"
+              htmlFor="salesperson-pin"
+            >
+              PIN
+            </label>
             <input
               id="salesperson-pin"
               type="password"
@@ -89,17 +138,31 @@ export function SalespersonPinLock({
               autoFocus
               className="mt-2 h-12 w-full rounded-md border border-outline-variant bg-surface-container-low px-3 text-center text-xl tracking-[0.35em] text-on-surface outline-none focus:border-primary"
               value={pin}
-              onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
-              onKeyDown={(event) => { if (event.key === "Enter") void verify(); }}
+              onChange={(event) =>
+                setPin(event.target.value.replace(/\D/g, ""))
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void verify();
+              }}
               disabled={isSubmitting}
             />
-            {error ? <p className="mt-3 rounded-md bg-error-container px-3 py-2 text-sm text-on-error-container">{error}</p> : null}
-            <Button className="mt-5 w-full" onClick={() => void verify()} disabled={isSubmitting || !selected}>
+            {error ? (
+              <p className="mt-3 rounded-md bg-error-container px-3 py-2 text-sm text-on-error-container">
+                {error}
+              </p>
+            ) : null}
+            <Button
+              className="mt-5 w-full"
+              onClick={() => void verify()}
+              disabled={isSubmitting || !selectedSalesperson}
+            >
               {isSubmitting ? "Verifying…" : "Unlock POS"}
             </Button>
           </>
         ) : (
-          <p className="mt-6 rounded-md bg-error-container px-3 py-3 text-sm text-on-error-container">No enabled salesperson PIN is configured for this POS Profile.</p>
+          <p className="mt-6 rounded-md bg-error-container px-3 py-3 text-sm text-on-error-container">
+            No enabled salesperson PIN is configured for this POS Profile.
+          </p>
         )}
       </div>
     </div>

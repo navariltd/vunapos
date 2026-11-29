@@ -44,6 +44,8 @@ def confirm_kiosk_payment(
 	tax_id: str | None = None,
 	shipping_address_name: str | None = None,
 	checkout_fields: dict | str | None = None,
+	salesperson: str | None = None,
+	salesperson_token: str | None = None,
 ):
 	try:
 		return success(
@@ -58,6 +60,8 @@ def confirm_kiosk_payment(
 				tax_id=tax_id,
 				shipping_address_name=shipping_address_name,
 				checkout_fields=checkout_fields,
+				salesperson=salesperson,
+				salesperson_token=salesperson_token,
 			)
 		)
 	except Exception as exc:

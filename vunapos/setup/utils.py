@@ -1430,6 +1430,16 @@ def _restaurant_invoice_fields():
 	"""
 	return [
 		{
+			"fieldname": "vunapos_cashier_sales_person",
+			"label": "Cashier Sales Person",
+			"fieldtype": "Link",
+			"options": "Sales Person",
+			"insert_after": "vunapos_session_cashier",
+			"read_only": 1,
+			"no_copy": 1,
+			"depends_on": "eval:doc.vunapos_restaurant_session",
+		},
+		{
 			"fieldname": "vunapos_restaurant",
 			"label": "Restaurant",
 			"fieldtype": "Link",

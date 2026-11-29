@@ -1,5 +1,7 @@
 import { KitchenPrinting } from "./components/KitchenPrinting";
 import { useKitchenSound } from "./hooks/useKitchenSound";
+import { RestaurantPinProvider } from "./components/RestaurantPinProvider";
+import { useRestaurantPin } from "./pinContext";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "../../components/layout/AppShell";
@@ -38,25 +40,17 @@ import {
 export function RestaurantApp() {
   const bootstrap = useBootstrapData();
   const canTakePayment = Boolean(bootstrap.data?.can_take_payment);
-
-  if (
-    needsRestaurantShift(
-      bootstrap.data?.restaurant_roles,
-      canTakePayment,
-      bootstrap.data?.can_manage_restaurant
-    )
-  ) {
-    return (
-      <PosOpeningGate>
-        <RestaurantShell canTakePayment={canTakePayment} />
-      </PosOpeningGate>
-    );
-  }
-  return <RestaurantShell canTakePayment={false} />;
+	const content = needsRestaurantShift(bootstrap.data?.restaurant_roles, canTakePayment, bootstrap.data?.can_manage_restaurant)
+    ? <PosOpeningGate><RestaurantShell canTakePayment={canTakePayment} /></PosOpeningGate>
+    : <RestaurantShell canTakePayment={false} />;
+	if (!bootstrap.data) return null;
+	return <RestaurantPinProvider key={`${bootstrap.data.current_user}:${bootstrap.data.pos_profile}`} bootstrap={bootstrap.data}
+    kitchenOnly={isKitchenOnlyUser(bootstrap.data.restaurant_roles || [], bootstrap.data.can_manage_restaurant)}>{content}</RestaurantPinProvider>;
 }
 
 function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   const bootstrap = useBootstrapData();
+  const pin = useRestaurantPin();
   const [printerToolbar, setPrinterToolbar] = useState<HTMLDivElement | null>(null);
   const kitchenSound = useKitchenSound("newKot", bootstrap.data?.restaurant?.sound_settings);
   const user = bootstrap.data?.current_user;
@@ -117,6 +111,10 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
         mode="Restaurant"
         kitchenPrintWorker={posProfile && <KitchenPrinting user={user} posProfile={posProfile} kitchenPage={activePage === "Kitchen"} sound={kitchenSound} toolbarTarget={printerToolbar} />}
         cashier={bootstrap.data?.current_user}
+        salesperson={pin.identity ? { name: pin.identity.name, displayName: pin.identity.displayName, token: pin.identity.token } : null}
+        salespersonPinEnabled={bootstrap.data?.enable_salesperson_pin && !kitchenOnly}
+        salespersonLocked={!pin.identity}
+        onLockSalesperson={pin.lock}
         features={features}
         posProfile={posProfile}
         warehouse={bootstrap.data?.warehouse}

@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../features/pos/hooks/useBootstrapData", () => ({ useBootstrapData: () => ({ data: { pos_profile: state.profile, pos_mode: state.mode, current_user: "test@navari.co.ke", restaurant_roles: [], can_take_payment: false, is_kiosk_user: state.kiosk } }) }));
 vi.mock("../../features/pos/hooks/usePosSessionStatus", () => ({ usePosSessionStatus: () => ({ session: state.session, isLoading: state.loading, error: state.error, reload: vi.fn() }) }));
-vi.mock("frappe-react-sdk", () => ({ useFrappeGetCall: () => ({}) }));
+vi.mock("frappe-react-sdk", () => ({ useFrappeGetCall: () => ({}), useFrappePostCall: () => ({ call: vi.fn() }) }));
 vi.mock("../../features/pos/components/PosOpeningEntryDialog", () => ({ PosOpeningEntryDialog: ({ posProfile }: { posProfile: string }) => <div>Open shift: {posProfile}</div> }));
 vi.mock("../../lib/cacheEngine", () => ({ hydrate: vi.fn() }));
 

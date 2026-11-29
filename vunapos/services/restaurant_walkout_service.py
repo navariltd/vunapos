@@ -28,10 +28,17 @@ def authorized(doc, profile):
 	)
 
 
-def record(session, pos_profile, fingerprint, reason):
+def record(session, pos_profile, fingerprint, reason, *, salesperson=None, salesperson_token=None):
 	from vunapos.services.restaurant_billing_service import checkout
 
-	return checkout(session, pos_profile, fingerprint, _walkout_reason=require_manager(reason))
+	return checkout(
+		session,
+		pos_profile,
+		fingerprint,
+		_walkout_reason=require_manager(reason),
+		salesperson=salesperson,
+		salesperson_token=salesperson_token,
+	)
 
 
 def approved_bill(doc):

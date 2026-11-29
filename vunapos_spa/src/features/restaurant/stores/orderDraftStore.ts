@@ -9,6 +9,8 @@ type SavedDraft = {
   pendingPlacement: PendingPlacement | null;
 };
 type OrderDraftStore = SavedDraft & {
+  removalGuard: ((apply: () => void) => void) | null;
+  setRemovalGuard: (guard: ((apply: () => void) => void) | null) => void;
   scope: string | null;
   storageError: string | null;
   storageReadFailed: boolean;
@@ -50,14 +52,36 @@ export const useOrderDraftStore = create<OrderDraftStore>((set, get) => {
   };
   const edit = (draft: OrderDraft | null) => {
     if (get().pendingPlacement || get().storageReadFailed) return;
-    set({ draft });
-    try {
-      write({ draft, pendingPlacement: null });
-    } catch {
-      /* Keep unsent work visible. Placement remains blocked. */
-    }
+    const previous = get().draft;
+    const apply = () => {
+      if (
+        get().draft !== previous ||
+        get().pendingPlacement ||
+        get().storageReadFailed
+      ) {
+        throw new Error(
+          "The cart changed while approval was pending. Review it and try again."
+        );
+      }
+      set({ draft });
+      try {
+        write({ draft, pendingPlacement: null });
+      } catch {
+        /* Keep unsent work visible. Placement remains blocked. */
+      }
+    };
+    const removesItems = previous?.unsent.some(
+      (line) =>
+        !draft?.unsent.some(
+          (next) => next.line_id === line.line_id && next.qty > 0
+        )
+    );
+    if (removesItems && get().removalGuard) get().removalGuard!(apply);
+    else apply();
   };
   return {
+    removalGuard: null,
+    setRemovalGuard: (removalGuard) => set({ removalGuard }),
     scope: null,
     storageError: null,
     storageReadFailed: false,
