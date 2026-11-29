@@ -1,5 +1,27 @@
 const VUNAPOS_CHECKOUT_DOCTYPES = ["Sales Invoice", "POS Invoice", "Sales Order"];
 const VUNAPOS_WORKFLOW_DOCTYPES = [...VUNAPOS_CHECKOUT_DOCTYPES, "Material Request"];
+
+frappe.ui.form.on("POS Profile", {
+	setup(frm) {
+		frm.set_query("vunapos_cancellation_charge_item", () => ({
+			filters: { disabled: 0, is_stock_item: 0, is_sales_item: 1, has_variants: 0 },
+		}));
+		frm.set_query("vunapos_waste_expense_account", () => ({
+			filters: {
+				company: frm.doc.company || "",
+				root_type: "Expense",
+				is_group: 0,
+				disabled: 0,
+			},
+		}));
+		frm.set_query("vunapos_branch", () => ({
+			filters: { vunapos_company: frm.doc.company || "" },
+		}));
+		frm.set_query("vunapos_restaurant", () => ({
+			filters: { company: frm.doc.company || "", enabled: 1 },
+		}));
+	},
+});
 const VUNAPOS_CHECKOUT_FIELD_TYPES = new Set([
 	"Data",
 	"Small Text",

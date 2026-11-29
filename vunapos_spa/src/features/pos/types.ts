@@ -1,3 +1,5 @@
+import type { CachedRestaurantSettings } from "../../lib/types";
+
 export type ModeOfPaymentDTO = {
 	mode_of_payment: string;
 	default?: number | boolean;
@@ -53,6 +55,24 @@ export type CustomerDTO = {
 	default_price_list?: string | null;
 	is_walkin?: boolean | number;
 	tax_id?: string | null;
+};
+
+export type CustomerCreateOptionsDTO = {
+	customer_types: string[];
+	default_customer_type: string;
+	countries: Array<{ country: string; code: string; isd: string }>;
+	default_country?: string | null;
+	customer_group?: string | null;
+	territory?: string | null;
+};
+
+export type CustomerMatchesDTO = {
+	mobile_no?: string | null;
+	mobile_error?: string | null;
+	mobile_matches: CustomerDTO[];
+	// The number is also on customers outside this till's Customer Groups.
+	mobile_elsewhere?: boolean;
+	similar: CustomerDTO[];
 };
 
 export type CustomerContactPhoneDTO = {
@@ -191,6 +211,7 @@ export type POSClosingPreviewDTO = {
 
 
 export type BootstrapData = {
+	can_manage_restaurant?: boolean;
 	user?: unknown;
 	current_user?: string;
 	pos_profile?: string;
@@ -218,6 +239,7 @@ export type BootstrapData = {
 	ignore_pricing_rule?: boolean;
 	item_prices_include_tax?: boolean;
 	default_order_type?: "Sales Invoice" | "Sales Order";
+	pos_mode?: "Retail" | "Restaurant";
 	allow_service_items?: boolean;
 	allow_delivery_charges?: boolean;
 	allow_delivery_charge_change?: boolean;
@@ -252,9 +274,18 @@ export type BootstrapData = {
 	salesperson_pin_session_minutes?: number;
 	pin_users?: Array<{ sales_person: string; display_name?: string; role: "Salesperson" | "Manager" }>;
 	session?: POSSessionDTO;
+	// Restaurant mode: true only with the VunaPOS Cashier role.
+	can_take_payment?: boolean;
+	restaurant_roles?: string[];
+	is_kiosk_user?: boolean;
+	// Null on Retail profiles.
+	restaurant?: CachedRestaurantSettings | null;
 };
 
 export type ItemDTO = {
+	is_qsr?: boolean;
+	ordering_paused?: boolean;
+	availability_reason?: string | null;
 	item_code: string;
 	item_name: string;
 	modified?: string;
@@ -359,6 +390,9 @@ export type BatchAllocationResultDTO = {
 };
 
 export type InvoiceItemDTO = {
+	distributed_discount_amount?: number;
+	restaurant_parent_line_id?: string | null;
+	is_qsr?: boolean;
 	row_name: string;
 	/** Immutable browser-side identity. ERPNext row names may be absent or duplicated in previews. */
 	cart_line_id?: string;
@@ -432,6 +466,8 @@ export type InvoiceDTO = {
 	customer_name?: string;
 	tax_id?: string | null;
 	shipping_address_name?: string | null;
+	restaurant?: string | null;
+	branch?: string | null;
 	selling_price_list?: string;
 	price_list_currency?: string;
 	redeem_loyalty_points?: boolean;
@@ -477,6 +513,12 @@ export type PaymentInput = {
 };
 
 export type GatewayPaymentLinkDTO = {
+	settlement_profile?: string | null;
+	restaurant_session?: string | null;
+	dispatch_state?: string | null;
+	remarks?: string | null;
+	handover_required?: boolean;
+	can_handover?: boolean;
 	name: string;
 	source_doctype: string;
 	source_name: string;

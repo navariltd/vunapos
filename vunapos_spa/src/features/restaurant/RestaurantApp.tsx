@@ -1,0 +1,226 @@
+import { KitchenPrinting } from "./components/KitchenPrinting";
+import { useKitchenSound } from "./hooks/useKitchenSound";
+import { RestaurantPinProvider } from "./components/RestaurantPinProvider";
+import { useRestaurantPin } from "./pinContext";
+import { useEffect, useState } from "react";
+
+import { AppShell } from "../../components/layout/AppShell";
+import {
+  navigateToPosPage,
+  replacePosPage,
+  useNavigationStore,
+  getRestaurantSessionFromPath,
+  getOrderFromPath,
+} from "../../lib/stores/navigationStore";
+import { InstallPrompt } from "../../components/InstallPrompt";
+import { ConnectivityMonitor } from "../../app/ConnectivityMonitor";
+import { useBootstrapData } from "../pos/hooks/useBootstrapData";
+import { PosStartupLoading } from "../pos/components/PosStartupLoading";
+import { CloseShiftPage } from "../pos/components/CloseShiftPage";
+import { UserProfilePage } from "../pos/components/UserProfilePage";
+import { FloorEditor } from "./components/FloorEditor";
+import { QrCodesPage } from "./components/QrCodesPage";
+import { FloorView } from "./components/FloorView";
+import { OrderScreen } from "./components/OrderScreen";
+import { SessionScreen } from "./components/SessionScreen";
+import { OrdersPage } from "./components/OrdersPage";
+import { KitchenPage } from "./components/KitchenPage";
+import { RestaurantToast } from "./components/RestaurantToast";
+import { WaiterReadyAlerts } from "./components/WaiterReadyAlerts";
+import { SharedRestaurantPages } from "./components/SharedRestaurantPages";
+import { draftScope, useOrderDraftStore } from "./stores/orderDraftStore";
+import {
+  isRestaurantPageAllowed,
+  restaurantRoleLabel,
+  isKitchenOnlyUser,
+  needsRestaurantShift,
+} from "./restaurantRoles";
+
+// All selling users own shifts; only kitchen-only operators bypass opening.
+export function RestaurantApp() {
+  const bootstrap = useBootstrapData();
+  const canTakePayment = Boolean(bootstrap.data?.can_take_payment);
+  const requireShift = needsRestaurantShift(
+    bootstrap.data?.restaurant_roles,
+    canTakePayment,
+    bootstrap.data?.can_manage_restaurant
+  );
+  if (!bootstrap.data) return <PosStartupLoading />;
+  return (
+    <RestaurantPinProvider
+      key={`${bootstrap.data.current_user}:${bootstrap.data.pos_profile}`}
+      bootstrap={bootstrap.data}
+      requireShift={requireShift}
+      kitchenOnly={isKitchenOnlyUser(
+        bootstrap.data.restaurant_roles || [],
+        bootstrap.data.can_manage_restaurant
+      )}
+    >
+      <RestaurantShell canTakePayment={requireShift && canTakePayment} />
+    </RestaurantPinProvider>
+  );
+}
+
+function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
+  const bootstrap = useBootstrapData();
+  const pin = useRestaurantPin();
+  const [printerToolbar, setPrinterToolbar] = useState<HTMLDivElement | null>(
+    null
+  );
+  const kitchenSound = useKitchenSound(
+    "newKot",
+    bootstrap.data?.restaurant?.sound_settings
+  );
+  const user = bootstrap.data?.current_user;
+  const profile = bootstrap.data?.pos_profile;
+  const scope = useOrderDraftStore((state) => state.scope);
+  const storageError = useOrderDraftStore((state) => state.storageError);
+  const savedDraft = useOrderDraftStore((state) => state.draft);
+  useEffect(() => {
+    if (user && profile)
+      useOrderDraftStore.getState().activateScope(user, profile);
+  }, [user, profile]);
+  const activePage = useNavigationStore((s) => s.activePage);
+  const currentPath = useNavigationStore((s) => s.currentPath);
+  const sessionName = getRestaurantSessionFromPath(currentPath);
+  const roles = bootstrap.data?.restaurant_roles || [];
+  const canManageShift = needsRestaurantShift(
+    roles,
+    canTakePayment,
+    bootstrap.data?.can_manage_restaurant
+  );
+  const kitchenOnly = isKitchenOnlyUser(
+    roles,
+    bootstrap.data?.can_manage_restaurant
+  );
+  const features = {
+    canTakePayment,
+    canManageShift,
+    kitchenOnly,
+    allowCustomerManagement:
+      bootstrap.data?.allow_customer_management !== false,
+    allowCustomerPayments: bootstrap.data?.allow_customer_payments !== false,
+    allowCustomerCreation: bootstrap.data?.allow_customer_creation !== false,
+  };
+  const isAllowedPage = isRestaurantPageAllowed(
+    activePage,
+    canTakePayment,
+    features
+  );
+
+  useEffect(() => {
+    // Disabled profile features and pages the user can't use return to selling.
+    if (!isAllowedPage) replacePosPage(kitchenOnly ? "Kitchen" : "Home");
+  }, [isAllowedPage, kitchenOnly]);
+
+  const posProfile = bootstrap.data?.pos_profile;
+
+  if (!user || !profile || scope !== draftScope(user, profile))
+    return <PosStartupLoading />;
+
+  return (
+    <>
+      <ConnectivityMonitor />
+      <AppShell
+        headerActions={
+          !kitchenOnly ? (
+            <WaiterReadyAlerts
+              key={`${user}:${profile}`}
+              user={user}
+              soundSettings={bootstrap.data?.restaurant?.sound_settings}
+            />
+          ) : undefined
+        }
+        mode="Restaurant"
+        kitchenPrintWorker={
+          posProfile && (
+            <KitchenPrinting
+              user={user}
+              posProfile={posProfile}
+              kitchenPage={activePage === "Kitchen"}
+              sound={kitchenSound}
+              toolbarTarget={printerToolbar}
+            />
+          )
+        }
+        cashier={bootstrap.data?.current_user}
+        salesperson={
+          pin.identity
+            ? {
+                name: pin.identity.name,
+                displayName: pin.identity.displayName,
+                token: pin.identity.token,
+              }
+            : null
+        }
+        salespersonPinEnabled={
+          bootstrap.data?.enable_salesperson_pin && !kitchenOnly
+        }
+        salespersonLocked={!pin.identity}
+        onLockSalesperson={pin.lock}
+        features={features}
+        posProfile={posProfile}
+        warehouse={bootstrap.data?.warehouse}
+      >
+        {storageError &&
+        !savedDraft &&
+        ["Home", "Order"].includes(activePage) ? (
+          <p role="alert" className="p-6 text-error">
+            {storageError}
+          </p>
+        ) : !isAllowedPage ? null : [
+            "Invoices",
+            "Payments",
+            "Customers",
+          ].includes(activePage) && bootstrap.data ? (
+          <SharedRestaurantPages
+            page={activePage}
+            path={currentPath}
+            bootstrap={bootstrap.data}
+          />
+        ) : activePage === "Profile" ? (
+          <UserProfilePage
+            bootstrap={bootstrap.data}
+            roleLabel={restaurantRoleLabel(bootstrap.data?.restaurant_roles)}
+            onCloseShift={
+              canManageShift
+                ? () => navigateToPosPage("Close Shift")
+                : undefined
+            }
+          />
+        ) : activePage === "Close Shift" && canManageShift && posProfile ? (
+          <CloseShiftPage
+            currency={bootstrap.data?.currency}
+            posProfile={posProfile}
+            onBack={() => navigateToPosPage("Floor")}
+          />
+        ) : activePage === "Floor Editor" ? (
+          <FloorEditor posProfile={posProfile} />
+        ) : activePage === "QR Codes" ? (
+          <QrCodesPage posProfile={posProfile} />
+        ) : activePage === "Orders" ? (
+          <OrdersPage posProfile={posProfile} />
+        ) : activePage === "Kitchen" ? (
+          <KitchenPage
+            posProfile={posProfile}
+            sound={kitchenSound}
+            printerControlsRef={setPrinterToolbar}
+          />
+        ) : activePage === "Order" && getOrderFromPath(currentPath) ? (
+          <OrderScreen posProfile={posProfile} />
+        ) : activePage === "Order" || activePage === "Home" ? (
+          <SessionScreen
+            key={sessionName || "new-sale"}
+            sessionName={sessionName}
+            posProfile={posProfile}
+            allowCustomerCreation={features.allowCustomerCreation}
+          />
+        ) : (
+          <FloorView posProfile={posProfile} />
+        )}
+      </AppShell>
+      <RestaurantToast />
+      <InstallPrompt />
+    </>
+  );
+}

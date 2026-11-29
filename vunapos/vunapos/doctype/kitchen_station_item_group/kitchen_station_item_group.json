@@ -1,0 +1,28 @@
+{
+ "doctype": "DocType",
+ "name": "Kitchen Station Item Group",
+ "module": "VunaPOS",
+ "engine": "InnoDB",
+ "field_order": [
+  "item_group"
+ ],
+ "fields": [
+  {
+   "fieldname": "item_group",
+   "label": "Item Group",
+   "fieldtype": "Link",
+   "options": "Item Group",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "permissions": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "sort_field": "idx",
+ "sort_order": "ASC",
+ "creation": "2026-11-05 07:53:35.000000",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "modified": "2026-11-07 21:31:00.752296"
+}

@@ -1,6 +1,21 @@
 import { create } from "zustand";
 
-export type POSPage = "Home" | "Invoices" | "Payments" | "Customers" | "Close Shift" | "Profile" | "End Transit";
+export type POSPage =
+	| "End Transit"
+	| "Home"
+	| "Invoices"
+	| "Payments"
+	| "Customers"
+	| "Close Shift"
+	| "Profile"
+	| "Floor"
+	| "Floor Editor"
+	| "QR Codes"
+	| "Orders"
+	| "Kitchen"
+	| "Order";
+
+export const RESTAURANT_PAGES: readonly POSPage[] = ["Floor", "Floor Editor", "QR Codes", "Orders", "Order", "Kitchen"];
 
 const PAGE_PATHS: Record<POSPage, string> = {
 	Home: "/vunapos",
@@ -10,6 +25,13 @@ const PAGE_PATHS: Record<POSPage, string> = {
 	"Close Shift": "/vunapos/close-shift",
 	Profile: "/vunapos/profile",
 	"End Transit": "/vunapos/stock-transfers",
+	Floor: "/vunapos/floor",
+	"Floor Editor": "/vunapos/floor/edit",
+	"QR Codes": "/vunapos/floor/qr",
+	Orders: "/vunapos/orders",
+	Kitchen: "/vunapos/kitchen",
+	// A new, unsaved order. A saved one is /vunapos/order/<name> (navigateToOrder).
+	Order: "/vunapos/order",
 };
 
 const PATH_PAGES = new Map(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page as POSPage]));
@@ -29,6 +51,7 @@ export function getPosPageFromPath(pathname: string): POSPage {
 	if (normalized.startsWith("/vunapos/customers/")) return "Customers";
 	if (normalized.startsWith("/vunapos/invoices/")) return "Invoices";
 	if (normalized.startsWith("/vunapos/stock-transfers/")) return "End Transit";
+	if (normalized.startsWith("/vunapos/order/")) return "Order";
 	return PATH_PAGES.get(normalized) || "Home";
 }
 
@@ -48,7 +71,18 @@ export const useNavigationStore = create<NavigationStore>((set) => ({
 	}),
 }));
 
+// Returns false to stop a navigation, e.g. while the floor editor has unsaved
+// changes. The guard is expected to ask the user and navigate again itself.
+export type NavigationGuard = (page: POSPage) => boolean;
+
+let navigationGuard: NavigationGuard | null = null;
+
+export function setNavigationGuard(guard: NavigationGuard | null) {
+	navigationGuard = guard;
+}
+
 export function navigateToPosPage(page: POSPage) {
+	if (navigationGuard && !navigationGuard(page)) return;
 	const path = getPosPagePath(page);
 	if (window.location.pathname !== path || window.location.hash) {
 		window.history.pushState({ vunaposPage: page }, "", path);
@@ -84,6 +118,35 @@ export function getInvoiceDoctypeFromPath(pathname = window.location.pathname): 
 	return /^\/vunapos\/invoices\/order\//.test(pathname) ? "Sales Order" : "";
 }
 
+// Restaurant order screen: a saved order by name, or a new order (no name).
+// Goes through the navigation guard like any page change; `replace` only renames
+// the current screen's URL (a new order that was just saved), so it skips it.
+export function navigateToOrder(order?: string | null, { replace = false } = {}) {
+	if (!replace && navigationGuard && !navigationGuard("Order")) return;
+	const path = order ? `/vunapos/order/${encodeURIComponent(order)}` : getPosPagePath("Order");
+	if (replace) window.history.replaceState({ vunaposPage: "Order", order }, "", path);
+	else if (window.location.pathname !== path) window.history.pushState({ vunaposPage: "Order", order }, "", path);
+	useNavigationStore.getState().setActivePage("Order");
+}
+
+export function getOrderFromPath(pathname = window.location.pathname): string | null {
+	const match = pathname.match(/^\/vunapos\/order\/([^/]+)\/?$/);
+	return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function navigateToRestaurantSession(session: string, { replace = false } = {}) {
+	if (!replace && navigationGuard && !navigationGuard("Order")) return;
+	const path = `/vunapos/order/session/${encodeURIComponent(session)}`;
+	if (replace) window.history.replaceState({ vunaposPage: "Order", session }, "", path);
+	else window.history.pushState({ vunaposPage: "Order", session }, "", path);
+	useNavigationStore.getState().setActivePage("Order");
+}
+
+export function getRestaurantSessionFromPath(pathname: string): string | null {
+	const match = pathname.match(/^\/vunapos\/order\/session\/([^/]+)\/?$/);
+	return match ? decodeURIComponent(match[1]) : null;
+}
+
 export function getCustomerFromPath(pathname = window.location.pathname): string | null {
 	const match = pathname.match(/^\/vunapos\/customers\/([^/]+)\/?$/);
 	return match ? decodeURIComponent(match[1]) : null;
@@ -98,7 +161,13 @@ export function navigateToCustomerPayment(customer: string, invoice?: string) {
 
 export function initPosNavigation() {
 	const syncFromLocation = () => {
-		useNavigationStore.getState().setActivePage(getPosPageFromPath(window.location.pathname));
+		const page = getPosPageFromPath(window.location.pathname);
+		if (navigationGuard && !navigationGuard(page)) {
+			// The browser has already moved; put the guarded page back in the address bar.
+			window.history.pushState({ vunaposPage: useNavigationStore.getState().activePage }, "", useNavigationStore.getState().currentPath);
+			return;
+		}
+		useNavigationStore.getState().setActivePage(page);
 	};
 	window.addEventListener("popstate", syncFromLocation);
 	return () => window.removeEventListener("popstate", syncFromLocation);

@@ -17,6 +17,7 @@ import {
 import { Button } from "../../../components/ui/Button";
 import { useGatewayPaymentRealtime } from "../hooks/useGatewayPaymentRealtime";
 import { missingBankReference } from "../paymentReferences";
+import { recoveredAmounts } from "../gatewayRecovery";
 import {
   allocateAllToMode,
 	allocatePaymentRemainderToNextMode,
@@ -47,6 +48,9 @@ import type {
 import { formatCurrency, getInvoiceTotal } from "../utils";
 
 type CheckoutDialogProps = {
+  presentation?: { invoice: InvoiceDTO | null; isSubmitting: boolean };
+  hideCartActions?: boolean;
+  initialGatewayLinks?: GatewayPaymentLinkDTO[];
   allowCreditSales?: boolean;
   allowPartialPayment?: boolean;
   requireBankPaymentReference?: boolean;
@@ -141,6 +145,9 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
 }
 
 export function CheckoutDialog({
+  presentation,
+  hideCartActions,
+  initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
   requireBankPaymentReference,
@@ -185,6 +192,9 @@ export function CheckoutDialog({
 
   return (
     <CheckoutDialogContent
+      presentation={presentation}
+      hideCartActions={hideCartActions}
+      initialGatewayLinks={initialGatewayLinks}
       key={`${allowCreditSales ? "credit-enabled" : "credit-disabled"}-${orderType}-${allowSalesOrderPayments ? "deposits" : "no-deposits"}`}
       allowCreditSales={allowCreditSales}
       allowPartialPayment={allowPartialPayment}
@@ -227,6 +237,9 @@ export function CheckoutDialog({
 }
 
 function CheckoutDialogContent({
+  presentation,
+  hideCartActions,
+  initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
   requireBankPaymentReference = false,
@@ -264,13 +277,15 @@ function CheckoutDialogContent({
 	onSearchCheckoutLinkOptions,
 	workflow,
 }: Omit<CheckoutDialogProps, "isOpen">) {
-  const invoice = useCartStore((s) => s.invoice);
+  const storedInvoice = useCartStore((s) => s.invoice);
   const storedSubmitting = useCartStore((s) => s.isMutating);
+  const invoice = presentation ? presentation.invoice : storedInvoice;
   const [confirming, setConfirming] = useState(false);
   const confirmInFlight = useRef(false);
-  const isSubmitting = confirming || storedSubmitting;
+  const isSubmitting = confirming || (presentation ? presentation.isSubmitting : storedSubmitting);
   const showToast = useUiFeedbackStore((s) => s.showToast);
   const isSalesOrder = orderType === "Sales Order";
+  const transactionDoctype = isSalesOrder ? "Sales Order" : invoice?.doctype || orderType;
   const requireReference = requireBankPaymentReference || isSalesOrder;
   const referenceId = useId();
   const referenceInputs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -279,7 +294,7 @@ function CheckoutDialogContent({
   );
   const [referenceAttempted, setReferenceAttempted] = useState(false);
   const showSalesOrderPayments = isSalesOrder && Boolean(allowSalesOrderPayments);
-  const activeWorkflow = workflow?.enabled ? workflow.workflows[orderType] : undefined;
+  const activeWorkflow = workflow?.enabled ? workflow.workflows[transactionDoctype] : undefined;
 
   const total = getInvoiceTotal(invoice);
   const precision = normalizeCurrencyPrecision(currencyPrecision ?? 2);
@@ -324,6 +339,9 @@ function CheckoutDialogContent({
   const loyaltyAmountMinor = totalToMinorUnits(appliedLoyaltyAmount, precision);
   const payableMinor = Math.max(totalMinor - loyaltyAmountMinor, 0);
   const [amounts, setAmounts] = useState(() =>
+    initialGatewayLinks?.length
+      ? recoveredAmounts(availableModes, initialGatewayLinks, payableMinor, precision)
+      :
     (allowCreditSales && defaultSaleType === "Credit Sale") ||
     (isSalesOrder && Boolean(allowSalesOrderPayments))
       ? Object.fromEntries(
@@ -354,10 +372,10 @@ function CheckoutDialogContent({
       .then((options) => setLinkOptions((current) => ({ ...current, [field.fieldname]: options })))
       .catch(() => setLinkOptions((current) => ({ ...current, [field.fieldname]: [] })))
       .finally(() => setLinkSearchLoading((current) => current === field.fieldname ? null : current));
-  }, [onSearchCheckoutLinkOptions]);
+  }, [onSearchCheckoutLinkOptions, posProfile]);
 	const configuredFields = useMemo(
-		() => (checkoutFields || []).filter((field) => field.doctype === orderType),
-		[checkoutFields, orderType],
+		() => (checkoutFields || []).filter((field) => field.doctype === transactionDoctype),
+		[checkoutFields, transactionDoctype],
 	);
 	const requiredFieldMissing = configuredFields.find(
 		(field) => field.required && !String(additionalFields[field.fieldname] || "").trim(),
@@ -410,7 +428,7 @@ function CheckoutDialogContent({
   const [checkoutTaxId, setCheckoutTaxId] = useState("");
   const [gatewayLinks, setGatewayLinks] = useState<
     Record<string, GatewayPaymentLinkDTO | undefined>
-  >({});
+  >(() => Object.fromEntries((initialGatewayLinks || []).map((link) => [link.mode_of_payment, link])));
   const [gatewayPhones, setGatewayPhones] = useState<Record<string, string>>(
     () =>
       customer?.mobile_no
@@ -528,6 +546,11 @@ function CheckoutDialogContent({
       amounts[mode.mode_of_payment] || "",
       precision,
     );
+    const existing = gatewayLinks[mode.mode_of_payment];
+    if (existing?.handover_required || (existing?.settlement_profile && existing.settlement_profile !== posProfile)) return true;
+    if (existing && (isPendingGatewayLink(existing) || isSuccessfulGatewayLink(existing))) {
+      return !isSuccessfulGatewayLink(existing) || amountMinor !== totalToMinorUnits(existing.amount, precision);
+    }
     if (!amountMinor || amountMinor <= 0) return false;
     return !isSuccessfulGatewayLink(gatewayLinks[mode.mode_of_payment]);
   });
@@ -661,8 +684,9 @@ function CheckoutDialogContent({
     const currentLink = gatewayLinks[mode.mode_of_payment];
     if (
       currentLink &&
+      !currentLink.restaurant_session &&
       totalToMinorUnits(Number(currentLink.amount || 0), precision) !==
-        payableMinor
+        gatewayAmountMinor(mode.mode_of_payment)
     ) {
       clearGatewayVerification(mode.mode_of_payment);
     }
@@ -727,7 +751,7 @@ function CheckoutDialogContent({
       );
     });
     if (!matchingMode) return;
-    if (event.pos_profile && posProfile && event.pos_profile !== posProfile)
+    if (event.pos_profile && posProfile && event.pos_profile !== posProfile && event.settlement_profile !== posProfile)
       return;
     setPaidGatewayLink(matchingMode.mode_of_payment, event);
   });
@@ -1415,31 +1439,31 @@ function CheckoutDialogContent({
             Finalising checkout… Please wait.
           </p>
         ) : null}
-        <div className="grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6">
+        <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
           <Button
             variant="ghost"
-            className="!hidden min-w-0 px-2 text-xs xl:!inline-flex xl:px-3 xl:text-sm"
+            className={`${hideCartActions ? "" : "!hidden"} min-w-0 px-2 text-xs xl:!inline-flex xl:px-3 xl:text-sm`}
             onClick={onClose}
             disabled={isSubmitting}
           >
             Back
           </Button>
-          <Button
+          {!hideCartActions ? <Button
             variant="danger"
             className="!hidden min-w-0 gap-1 px-2 text-xs xl:!inline-flex xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onClear}
             disabled={isSubmitting}
           >
             <Trash2 className="size-4" /> Clear
-          </Button>
-          <Button
+          </Button> : null}
+          {!hideCartActions ? <Button
             variant="ghost"
             className="min-w-0 gap-1 px-2 text-xs bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onHold}
             disabled={isSubmitting}
           >
             <Pause className="size-4" /> Hold
-          </Button>
+          </Button> : null}
           <Button
             disabled={!isPayable || isSubmitting || deliveryApplying}
             onClick={async () => {
@@ -1641,7 +1665,14 @@ function InvoiceSummary({
               key={item.row_name}
               className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3 text-sm"
             >
-              <span className="truncate text-on-surface">{item.item_name}</span>
+              <span className="min-w-0 text-on-surface">
+                <span className="block truncate">{item.item_name}</span>
+                {Number(item.distributed_discount_amount) > 0 ? (
+                  <span className="block text-xs text-on-surface-variant">
+                    Additional discount (excl. tax): {formatCurrency(item.distributed_discount_amount, currency, precision)}
+                  </span>
+                ) : null}
+              </span>
               <span className="text-on-surface-variant">×{item.qty}</span>
               <span className="font-medium text-on-surface">
                 {formatCurrency(item.amount, currency, precision)}
