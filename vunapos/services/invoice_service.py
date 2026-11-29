@@ -48,12 +48,14 @@ from vunapos.services.profile_service import (
 	require_open_pos_session,
 	resolve_pos_profile,
 )
+from vunapos.services.service_type_service import get_service_type_pricing
 from vunapos.services.stock_reservation_service import (
 	create_invoice_stock_reservations,
 	validate_invoice_stock_reservations,
 )
 from vunapos.services.workflow_service import assert_pos_workflow_editable, workflow_enabled_for
 from vunapos.utils.permissions import require_create, require_read, require_write
+from vunapos.utils.transactions import rollback_savepoint
 
 SUPPORTED_INVOICE_DOCTYPES = ("Sales Invoice", "POS Invoice")
 SUPPORTED_ORDER_DOCTYPES = ("Sales Order",)
@@ -91,6 +93,10 @@ def _stamp_salesperson(doc, profile, salesperson=None, salesperson_token=None):
 	)
 	if not row:
 		_throw("INVALID_SALESPERSON", _("The selected salesperson is not enabled for this POS Profile."))
+	if doc.doctype in SUPPORTED_INVOICE_DOCTYPES and doc.get("vunapos_restaurant_session"):
+		# Sales Team belongs to the waiters who sold the order rounds, not the cashier.
+		_set_if_has_field(doc, "vunapos_cashier_sales_person", salesperson)
+		return
 	if _has_field(doc.doctype, "sales_team"):
 		doc.set("sales_team", [])
 		team_row = doc.append("sales_team", {})
@@ -190,14 +196,17 @@ def _ensure_controller_item_attrs(doc):
 
 
 def _sync_profile_pricing_fields(doc, profile, requested_price_list=None):
+	service_pricing = get_service_type_pricing(profile, doc.get("vunapos_service_type"))
 	price_list = resolve_price_list(
 		profile,
 		customer=doc.get("customer"),
-		requested_price_list=requested_price_list,
+		requested_price_list=requested_price_list or service_pricing["price_list"],
 	)
 	_set_if_has_field(doc, "selling_price_list", price_list)
 	_set_if_has_field(doc, "currency", profile.currency)
-	_set_if_has_field(doc, "taxes_and_charges", profile.get("taxes_and_charges"))
+	_set_if_has_field(
+		doc, "taxes_and_charges", service_pricing["taxes_and_charges"] or profile.get("taxes_and_charges")
+	)
 	_set_if_has_field(doc, "ignore_pricing_rule", profile.get("ignore_pricing_rule"))
 	return doc
 
@@ -382,12 +391,15 @@ def _normalize_credit_sale_flag(is_credit_sale):
 	_throw("INVALID_CREDIT_SALE_FLAG", _("Credit sale must be true or false"))
 
 
-def _validate_credit_sale_request(profile, is_credit_sale=False, customer=None):
+def _validate_credit_sale_request(profile, is_credit_sale=False, customer=None, *, doc=None):
 	is_credit_sale = _normalize_credit_sale_flag(is_credit_sale)
 	if not is_credit_sale:
 		return False
 	if not profile or not profile.get("vunapos_allow_credit_sales"):
-		_throw("CREDIT_SALES_NOT_ALLOWED", _("Credit sales are not allowed for this POS Profile"))
+		from vunapos.services.restaurant_walkout_service import authorized
+
+		if not profile or not authorized(doc, profile):
+			_throw("CREDIT_SALES_NOT_ALLOWED", _("Credit sales are not allowed for this POS Profile"))
 	if not customer:
 		_throw("CREDIT_CUSTOMER_REQUIRED", _("Select a customer before completing a credit sale"))
 	return True
@@ -474,7 +486,7 @@ def validate_payment_rows(
 	opening_entry=None,
 	allow_partial_override=False,
 ):
-	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"))
+	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"), doc=doc)
 	rows = _payment_rows(payments)
 	precision = _currency_precision(doc)
 	expected_total = flt(_invoice_total_for_payment(doc), precision)
@@ -570,6 +582,7 @@ def validate_payment_rows(
 				amount=storage_amount if amount is not None else None,
 				currency=doc.get("currency"),
 				precision=precision,
+				restaurant_session=doc.get("vunapos_restaurant_session"),
 			)
 			storage_amount = flt(gateway_link.amount, precision)
 			amount = Decimal(str(storage_amount))
@@ -1106,7 +1119,9 @@ def _populate_customer_pricing_context(doc, customer):
 	_set_if_has_field(doc, "territory", fields.territory)
 
 
-def _build_invoice_doc(pos_profile=None, customer=None, invoice_doctype=None, price_list=None):
+def _build_invoice_doc(
+	pos_profile=None, customer=None, invoice_doctype=None, price_list=None, service_type=None
+):
 	invoice_doctype = _resolve_invoice_doctype(invoice_doctype)
 	profile = resolve_pos_profile(pos_profile)
 	customer = customer or profile.customer
@@ -1122,6 +1137,7 @@ def _build_invoice_doc(pos_profile=None, customer=None, invoice_doctype=None, pr
 	_set_if_has_field(doc, "update_stock", 1)
 	_set_if_has_field(doc, "pos_profile", profile.name)
 	_set_if_has_field(doc, "disable_rounded_total", profile.get("disable_rounded_total"))
+	_set_if_has_field(doc, "vunapos_service_type", service_type or None)
 	_sync_profile_pricing_fields(doc, profile, price_list)
 	# Populate ERPNext customer defaults (customer group, territory, and related
 	# context) before item pricing rules are evaluated for the first cart row.
@@ -1147,7 +1163,9 @@ def _build_invoice_doc(pos_profile=None, customer=None, invoice_doctype=None, pr
 	return doc, profile
 
 
-def _build_sales_order_doc(pos_profile=None, customer=None, price_list=None, delivery_date=None):
+def _build_sales_order_doc(
+	pos_profile=None, customer=None, price_list=None, delivery_date=None, service_type=None
+):
 	profile = resolve_pos_profile(pos_profile)
 	customer = customer or profile.customer
 	if not customer:
@@ -1166,6 +1184,7 @@ def _build_sales_order_doc(pos_profile=None, customer=None, price_list=None, del
 	_set_if_has_field(doc, "set_warehouse", profile.warehouse)
 	_set_if_has_field(doc, "disable_rounded_total", profile.get("disable_rounded_total"))
 	_set_if_has_field(doc, "vunapos_pos_profile", profile.name)
+	_set_if_has_field(doc, "vunapos_service_type", service_type or None)
 	_sync_profile_pricing_fields(doc, profile, price_list)
 	if hasattr(doc, "set_missing_values"):
 		doc.set_missing_values()
@@ -1311,7 +1330,9 @@ def _validate_existing_pricing_permissions(doc, profile):
 			_throw("DISCOUNT_CHANGE_NOT_ALLOWED", _("Discount changes are not allowed for this POS Profile"))
 
 
-def create_draft_invoice(pos_profile=None, customer=None, price_list=None, invoice_doctype=None):
+def create_draft_invoice(
+	pos_profile=None, customer=None, price_list=None, invoice_doctype=None, service_type=None
+):
 	invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
 	if invoice_doctype == "Sales Order":
 		require_create(invoice_doctype)
@@ -1324,6 +1345,7 @@ def create_draft_invoice(pos_profile=None, customer=None, price_list=None, invoi
 			customer=customer,
 			invoice_doctype=invoice_doctype,
 			price_list=price_list,
+			service_type=service_type,
 		)
 	doc.insert(ignore_mandatory=True)
 	return invoice_to_dict(doc)
@@ -1757,17 +1779,31 @@ def _prepare_invoice_for_checkout(
 	# Preserve the original intentional-hold marker when a held draft is checked
 	# out directly. Editing/restoring a draft clears the active marker separately.
 	held_before_checkout = bool(doc.get(HELD_FIELD))
-	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"))
+	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"), doc=doc)
 	opening_entry = require_open_pos_session(profile.name)
-	validate_cart_items(
-		[{"item_code": item.item_code, "qty": item.qty, "uom": item.uom} for item in doc.get("items", [])],
-		profile,
-		validate_stock=doc.doctype != "Sales Order",
-	)
-	_validate_existing_pricing_permissions(doc, profile)
-	_recalculate(doc, profile, doc.get("selling_price_list"))
+	if doc.get("vunapos_restaurant_session"):
+		from vunapos.services.restaurant_billing_service import (
+			recalculate_bill,
+			validate_billing_invoice,
+			validate_billing_stock,
+		)
+
+		validate_billing_invoice(doc)
+		validate_billing_stock(doc)
+		recalculate_bill(doc)
+	else:
+		validate_cart_items(
+			[
+				{"item_code": item.item_code, "qty": item.qty, "uom": item.uom}
+				for item in doc.get("items", [])
+			],
+			profile,
+			validate_stock=doc.doctype != "Sales Order",
+		)
+		_validate_existing_pricing_permissions(doc, profile)
+		_recalculate(doc, profile, doc.get("selling_price_list"))
 	_apply_loyalty_redemption(doc, loyalty_points)
-	if doc.doctype != "Sales Order":
+	if doc.doctype != "Sales Order" and not doc.get("vunapos_restaurant_session"):
 		validate_invoice_batch_allocations(doc)
 	payment_rows = validate_payment_rows(
 		doc,
@@ -1806,6 +1842,8 @@ def create_invoice_from_cart(
 	loyalty_points=None,
 	idempotency_key=None,
 	invoice_doctype=None,
+	service_type=None,
+	sales_order=None,
 ):
 	savepoint = "vunapos_hold_invoice"
 	frappe.db.savepoint(savepoint)
@@ -1819,20 +1857,34 @@ def create_invoice_from_cart(
 			customer=customer,
 			price_list=price_list,
 			invoice_doctype=invoice_doctype,
+			service_type=service_type,
 		)
 		doc = frappe.get_doc(draft["doctype"], draft["name"])
 		if idempotency_key:
 			_set_if_has_field(doc, IDEMPOTENCY_FIELD, str(idempotency_key).strip())
 
 		_append_cart_items(doc, profile, cart_items)
+		if sales_order:
+			_link_sales_order_rows(doc, cart_items, sales_order)
 		_recalculate(doc, profile, price_list)
 		_apply_loyalty_redemption(doc, loyalty_points)
 
 		_save_invoice(doc)
 		return invoice_to_dict(doc)
 	except Exception:
-		frappe.db.rollback(save_point=savepoint)
+		rollback_savepoint(savepoint)
 		raise
+
+
+def _link_sales_order_rows(doc, cart_items, sales_order):
+	"""Point each invoice line at the Sales Order line it bills (`so_detail` in the cart item).
+
+	Internal callers only (restaurant billing): the public checkout API never
+	passes `sales_order`, so a client cannot bill someone else's order lines.
+	"""
+	for row, item in zip(doc.get("items"), cart_items, strict=False):
+		row.sales_order = sales_order
+		row.so_detail = item.get("so_detail")
 
 
 def create_and_submit_invoice(
@@ -1850,6 +1902,8 @@ def create_and_submit_invoice(
 	salesperson=None,
 	salesperson_token=None,
 	checkout_fields=None,
+	service_type=None,
+	sales_order=None,
 ):
 	existing = find_invoice_by_idempotency_key(idempotency_key, SUPPORTED_INVOICE_DOCTYPES)
 	if existing:
@@ -1932,6 +1986,8 @@ def create_and_submit_invoice(
 			price_list=price_list,
 			loyalty_points=loyalty_points,
 			idempotency_key=idempotency_key,
+			service_type=service_type,
+			sales_order=sales_order,
 		)
 		doc = frappe.get_doc(draft["doctype"], draft["name"])
 		if (
@@ -1972,7 +2028,7 @@ def create_and_submit_invoice(
 			checkout_fields=checkout_fields,
 		)
 	except Exception:
-		frappe.db.rollback(save_point=savepoint)
+		rollback_savepoint(savepoint)
 		raise
 
 
@@ -2077,5 +2133,5 @@ def create_and_submit_sales_order(
 		result["advance_payments"] = advance_payments
 		return result
 	except Exception:
-		frappe.db.rollback(save_point=savepoint)
+		rollback_savepoint(savepoint)
 		raise

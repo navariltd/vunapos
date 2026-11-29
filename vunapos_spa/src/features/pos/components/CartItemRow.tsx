@@ -21,7 +21,11 @@ import { formatCurrency } from "../utils";
 import { getCartLineId } from "../stores/cartStore";
 
 type CartItemRowProps = {
-  additionalUoms?: Array<{ uom: string; conversion_factor: number; rate?: number | null }>;
+  additionalUoms?: Array<{
+    uom: string;
+    conversion_factor: number;
+    rate?: number | null;
+  }>;
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
   currency?: string;
@@ -32,32 +36,32 @@ type CartItemRowProps = {
   onLoadBatches: (
     itemCode: string,
     warehouse: string,
-    isOnline: boolean,
+    isOnline: boolean
   ) => Promise<ItemBatchesDTO>;
   onToggle: (rowName: string) => void;
   onUpdateBatchAllocations: (
     rowName: string,
-    allocations: BatchAllocationDTO[],
+    allocations: BatchAllocationDTO[]
   ) => Promise<void>;
   onUpdateQty: (rowName: string, qty: number) => Promise<void>;
   onUpdatePricing: (
     rowName: string,
-    pricingOverride?: PricingOverrideDTO,
+    pricingOverride?: PricingOverrideDTO
   ) => Promise<void>;
   onUpdateNote: (rowName: string, note: string) => Promise<void>;
   onUpdateUom: (
     rowName: string,
     uom: string,
-    conversionFactor: number,
+    conversionFactor: number
   ) => Promise<void>;
-  onAddItemUom: (
+  onAddItemUom?: (
     rowName: string,
     uom: string,
-    conversionFactor: number,
+    conversionFactor: number
   ) => Promise<void>;
   onUpdateSerialAllocations: (
     rowName: string,
-    allocations: SerialAllocationDTO[],
+    allocations: SerialAllocationDTO[]
   ) => Promise<void>;
   isOnline: boolean;
   warehouse?: string;
@@ -91,7 +95,7 @@ export function CartItemRow({
   isOnline,
   warehouse,
 }: CartItemRowProps) {
-	const lineId = getCartLineId(item);
+  const lineId = getCartLineId(item);
   const [quantityDraft, setQuantityDraft] = useState<{
     rowName: string;
     sourceQty: number;
@@ -106,8 +110,7 @@ export function CartItemRow({
   const [serialExpanded, setSerialExpanded] = useState(false);
   const requestedBatches = useRef<string | null>(null);
   const quantity =
-    quantityDraft?.rowName === lineId &&
-    quantityDraft.sourceQty === item.qty
+    quantityDraft?.rowName === lineId && quantityDraft.sourceQty === item.qty
       ? quantityDraft.value
       : String(item.qty);
   const setQuantity = (value: string, sourceQty = item.qty) => {
@@ -142,10 +145,10 @@ export function CartItemRow({
 
   const description = plainDescription(item.description);
   const isBatchTracked = Boolean(
-    item.has_batch_no || item.batch_no || item.batch_allocations?.length,
+    item.has_batch_no || item.batch_no || item.batch_allocations?.length
   );
   const isSerialTracked = Boolean(
-    item.has_serial_no || item.serial_and_batch_bundle,
+    item.has_serial_no || item.serial_and_batch_bundle
   );
   const itemWarehouse = item.warehouse || warehouse || "";
   const itemDisabled = Boolean(disabled || item.is_free_item);
@@ -169,8 +172,8 @@ export function CartItemRow({
       },
       (error: unknown) =>
         setBatchError(
-          error instanceof Error ? error.message : "Failed to load batches",
-        ),
+          error instanceof Error ? error.message : "Failed to load batches"
+        )
     );
   }, [
     batchData,
@@ -187,7 +190,9 @@ export function CartItemRow({
 
   return (
     <article
-      className={`overflow-hidden rounded-md border bg-surface-container-low transition-colors ${expanded ? "border-primary shadow-sm" : "border-outline-variant"}`}
+      className={`overflow-hidden rounded-md border bg-surface-container-low transition-colors ${
+        expanded ? "border-primary shadow-sm" : "border-outline-variant"
+      }`}
     >
       <div className={expanded ? "bg-surface-container p-3" : "p-3"}>
         <div className="flex items-start justify-between gap-3">
@@ -215,14 +220,27 @@ export function CartItemRow({
                     Bundle
                   </span>
                 ) : null}
+                {item.is_qsr ? (
+                  <span
+                    title="Made to order from recipe ingredients"
+                    className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-semibold text-on-primary-container"
+                  >
+                    QSR
+                  </span>
+                ) : null}
               </span>
               <span className="block truncate text-xs text-on-surface-variant">
                 {item.item_code}
-                <span className="text-on-surface"> · {item.uom || item.stock_uom}</span>
+                <span className="text-on-surface">
+                  {" "}
+                  · {item.uom || item.stock_uom}
+                </span>
               </span>
             </span>
             <ChevronDown
-              className={`mt-1 size-4 shrink-0 text-on-surface-variant transition-transform ${expanded ? "rotate-180" : ""}`}
+              className={`mt-1 size-4 shrink-0 text-on-surface-variant transition-transform ${
+                expanded ? "rotate-180" : ""
+              }`}
             />
           </button>
           <button
@@ -343,13 +361,13 @@ export function CartItemRow({
                   value={item.uom || item.stock_uom || ""}
                   onChange={(event) => {
                     const selected = item.uoms?.find(
-                      (row) => row.uom === event.target.value,
+                      (row) => row.uom === event.target.value
                     );
                     if (selected)
                       void onUpdateUom(
                         lineId,
                         selected.uom,
-                        selected.conversion_factor,
+                        selected.conversion_factor
                       );
                   }}
                 >
@@ -368,10 +386,14 @@ export function CartItemRow({
                   ))}
                 </select>
               </label>
-              {additionalUoms.length ? (
+              {additionalUoms.length && onAddItemUom ? (
                 <button
                   type="button"
-                  className={`flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${addUomOpen ? "border-primary bg-primary-container text-on-primary-container" : "border-outline-variant text-primary hover:border-primary hover:bg-primary-container"}`}
+                  className={`flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${
+                    addUomOpen
+                      ? "border-primary bg-primary-container text-on-primary-container"
+                      : "border-outline-variant text-primary hover:border-primary hover:bg-primary-container"
+                  }`}
                   disabled={itemDisabled}
                   onClick={() => {
                     setAddUomError(null);
@@ -385,7 +407,7 @@ export function CartItemRow({
                 </button>
               ) : null}
             </div>
-            {additionalUoms.length ? (
+            {additionalUoms.length && onAddItemUom ? (
               <>
                 {addUomOpen ? (
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant pt-3">
@@ -396,11 +418,18 @@ export function CartItemRow({
                         className="cursor-pointer rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-xs font-medium text-on-surface hover:border-primary hover:bg-primary-container hover:text-on-primary-container"
                         onClick={() => {
                           setAddUomError(null);
-                          void onAddItemUom(lineId, row.uom, row.conversion_factor).then(
+                          void onAddItemUom(
+                            lineId,
+                            row.uom,
+                            row.conversion_factor
+                          ).then(
                             () => setAddUomOpen(false),
-                            (error: unknown) => setAddUomError(
-                              error instanceof Error ? error.message : "Unable to add this UOM.",
-                            ),
+                            (error: unknown) =>
+                              setAddUomError(
+                                error instanceof Error
+                                  ? error.message
+                                  : "Unable to add this UOM."
+                              )
                           );
                         }}
                       >
@@ -410,7 +439,10 @@ export function CartItemRow({
                   </div>
                 ) : null}
                 {addUomError ? (
-                  <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs font-medium text-error">
+                  <p
+                    role="alert"
+                    className="mt-2 flex items-start gap-1.5 text-xs font-medium text-error"
+                  >
                     <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                     <span>{addUomError}</span>
                   </p>
@@ -420,7 +452,9 @@ export function CartItemRow({
           </div>
 
           <PricingEditor
-            key={`${item.uom}-${item.rate}-${item.discount_percentage || 0}-${item.discount_amount || 0}`}
+            key={`${item.uom}-${item.rate}-${item.discount_percentage || 0}-${
+              item.discount_amount || 0
+            }`}
             allowDiscountChange={Boolean(allowDiscountChange)}
             allowRateChange={Boolean(allowRateChange)}
             currency={currency}
@@ -466,7 +500,9 @@ export function CartItemRow({
                   </span>
                 </span>
                 <ChevronDown
-                  className={`size-4 transition-transform ${serialExpanded ? "rotate-180" : ""}`}
+                  className={`size-4 transition-transform ${
+                    serialExpanded ? "rotate-180" : ""
+                  }`}
                 />
               </button>
               {serialExpanded ? (
@@ -474,9 +510,7 @@ export function CartItemRow({
                   data={batchData}
                   disabled={Boolean(disabled)}
                   item={item}
-                  onSave={(rows) =>
-                    onUpdateSerialAllocations(lineId, rows)
-                  }
+                  onSave={(rows) => onUpdateSerialAllocations(lineId, rows)}
                 />
               ) : null}
             </div>
@@ -495,12 +529,16 @@ export function CartItemRow({
                   </span>
                   <span className="mt-1 block text-xs text-on-surface-variant">
                     {item.batch_allocations?.length
-                      ? `${item.batch_allocations.length} batch${item.batch_allocations.length === 1 ? "" : "es"} selected`
+                      ? `${item.batch_allocations.length} batch${
+                          item.batch_allocations.length === 1 ? "" : "es"
+                        } selected`
                       : "Automatic allocation"}
                   </span>
                 </span>
                 <ChevronDown
-                  className={`size-4 text-on-surface-variant transition-transform ${batchExpanded ? "rotate-180" : ""}`}
+                  className={`size-4 text-on-surface-variant transition-transform ${
+                    batchExpanded ? "rotate-180" : ""
+                  }`}
                 />
               </button>
               {batchExpanded ? (
@@ -557,7 +595,7 @@ function ItemNoteEditor({
       setError(
         saveError instanceof Error
           ? saveError.message
-          : "Failed to save item note",
+          : "Failed to save item note"
       );
     }
   };
@@ -578,7 +616,9 @@ function ItemNoteEditor({
           </span>
         </span>
         <ChevronDown
-          className={`size-4 shrink-0 text-on-surface-variant transition-transform ${expanded ? "rotate-180" : ""}`}
+          className={`size-4 shrink-0 text-on-surface-variant transition-transform ${
+            expanded ? "rotate-180" : ""
+          }`}
         />
       </button>
       {expanded ? (
@@ -625,7 +665,7 @@ function SerialAllocationEditor({
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(
-    () => new Set((item.serial_allocations || []).map((row) => row.serial_no)),
+    () => new Set((item.serial_allocations || []).map((row) => row.serial_no))
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -633,7 +673,7 @@ function SerialAllocationEditor({
   const required = item.qty * Number(item.conversion_factor || 1);
   const serials = data?.serials || [];
   const filtered = serials.filter((row) =>
-    row.serial_no.toLowerCase().includes(query.toLowerCase()),
+    row.serial_no.toLowerCase().includes(query.toLowerCase())
   );
   const persist = (next: Set<string>) => {
     if (next.size !== required || !Number.isInteger(required)) return;
@@ -644,8 +684,8 @@ function SerialAllocationEditor({
         setSaveError(
           error instanceof Error
             ? error.message
-            : "Failed to save serial numbers",
-        ),
+            : "Failed to save serial numbers"
+        )
       )
       .finally(() => setSaving(false));
   };
@@ -658,7 +698,7 @@ function SerialAllocationEditor({
   };
   const scan = () => {
     const exact = serials.find(
-      (row) => row.serial_no.toLowerCase() === query.trim().toLowerCase(),
+      (row) => row.serial_no.toLowerCase() === query.trim().toLowerCase()
     );
     if (exact) {
       toggle(exact.serial_no);
@@ -723,8 +763,8 @@ function SerialAllocationEditor({
           {saving
             ? "Saving…"
             : selected.size === required
-              ? "Saved automatically"
-              : "Select the required serials"}
+            ? "Saved automatically"
+            : "Select the required serials"}
         </span>
       </div>
       {saveError ? (
@@ -752,10 +792,10 @@ function PricingEditor({
   const priceListRate = Number(item.price_list_rate ?? item.rate);
   const [rate, setRate] = useState(String(item.rate));
   const [discountPercentage, setDiscountPercentage] = useState(
-    String(item.discount_percentage || 0),
+    String(item.discount_percentage || 0)
   );
   const [discountAmount, setDiscountAmount] = useState(
-    String(item.discount_amount || 0),
+    String(item.discount_amount || 0)
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -784,7 +824,7 @@ function PricingEditor({
       setError(
         updateError instanceof Error
           ? updateError.message
-          : "Failed to update pricing",
+          : "Failed to update pricing"
       );
     } finally {
       setSaving(false);
@@ -803,7 +843,7 @@ function PricingEditor({
       setError(
         updateError instanceof Error
           ? updateError.message
-          : "Failed to reset pricing",
+          : "Failed to reset pricing"
       );
     } finally {
       setSaving(false);
@@ -816,7 +856,7 @@ function PricingEditor({
     setDiscountAmount(
       rawValue !== "" && Number.isFinite(value)
         ? String(Math.round(priceListRate * value) / 100)
-        : "",
+        : ""
     );
   };
 
@@ -826,7 +866,7 @@ function PricingEditor({
     setDiscountPercentage(
       rawValue !== "" && Number.isFinite(value) && priceListRate > 0
         ? String(Math.round((value / priceListRate) * 10000) / 100)
-        : "",
+        : ""
     );
   };
 
@@ -838,10 +878,10 @@ function PricingEditor({
             mixedTaxTreatment
               ? "Selling rate (partly incl. tax)"
               : taxInclusive
-                ? "Selling rate (incl. tax)"
-                : taxRate > 0
-                  ? "Selling rate (excl. tax)"
-                  : "Selling rate"
+              ? "Selling rate (incl. tax)"
+              : taxRate > 0
+              ? "Selling rate (excl. tax)"
+              : "Selling rate"
           }
           value={rate}
           readOnly={!allowRateChange || disabled}
@@ -947,7 +987,11 @@ function PriceInput({
       </div>
       <input
         aria-label={label}
-        className={`mt-1 h-[34px] w-full rounded-md border border-outline-variant px-2 text-right text-[13px] outline-none ${readOnly ? "bg-surface-container text-on-surface-variant" : "bg-surface focus:border-primary"}`}
+        className={`mt-1 h-[34px] w-full rounded-md border border-outline-variant px-2 text-right text-[13px] outline-none ${
+          readOnly
+            ? "bg-surface-container text-on-surface-variant"
+            : "bg-surface focus:border-primary"
+        }`}
         readOnly={readOnly}
         inputMode="decimal"
         min="0"
@@ -989,8 +1033,8 @@ function BatchAllocationEditor({
       (item.batch_allocations || []).map((row) => [
         row.batch_no,
         String(row.qty),
-      ]),
-    ),
+      ])
+    )
   );
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1002,11 +1046,11 @@ function BatchAllocationEditor({
   const requiredQty = item.qty * Number(item.conversion_factor || 1);
   const allocated = parsed.reduce(
     (sum, batch) => sum + (Number.isFinite(batch.qty) ? batch.qty : 0),
-    0,
+    0
   );
   const remaining = requiredQty - allocated;
   const invalid = parsed.some(
-    (batch) => batch.qty < 0 || batch.qty > Number(batch.available_qty || 0),
+    (batch) => batch.qty < 0 || batch.qty > Number(batch.available_qty || 0)
   );
   const complete = !invalid && Math.abs(remaining) < 0.000001 && allocated > 0;
 
@@ -1022,13 +1066,13 @@ function BatchAllocationEditor({
             qty: row.qty,
             expiry_date: row.expiry_date,
             available_qty: row.available_qty,
-          })),
+          }))
       );
     } catch (saveError) {
       setActionError(
         saveError instanceof Error
           ? saveError.message
-          : "Failed to save the batch allocation",
+          : "Failed to save the batch allocation"
       );
     } finally {
       setSaving(false);
@@ -1045,7 +1089,7 @@ function BatchAllocationEditor({
       setActionError(
         saveError instanceof Error
           ? saveError.message
-          : "Failed to clear the batch allocation",
+          : "Failed to clear the batch allocation"
       );
     } finally {
       setSaving(false);

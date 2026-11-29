@@ -21,9 +21,20 @@ add_to_apps_screen = [
 		"logo": app_logo_url,
 		"title": app_title,
 		"route": "/vunapos",
+		# "desk_route": "/desk/vunapos/pos-profile",
 		"has_permission": "vunapos.permissions.has_app_permission",
-	}
+	},
+	{
+		"name": "vunapos_setup",
+		"logo": "/assets/vunapos/workspace_logo.png",
+		"title": "POS Setup",
+		"route": "/desk/vunapos/pos-profile",
+		"has_permission": "vunapos.permissions.has_app_permission",
+	},
 ]
+
+# Some Desk versions expose only the first hook entry in their desktop payload.
+boot_session = "vunapos.boot.add_setup_app_entry"
 
 fixtures = [
 	{
@@ -55,6 +66,7 @@ app_include_js = ["/assets/vunapos/js/receipt_inspection_context.js"]
 
 # include js in doctype views
 doctype_js = {
+	"Item": "public/js/item_restaurant.js",
 	"POS Profile": "public/js/pos_profile.js",
 	"POS Settings": "public/js/pos_profile.js",
 	"Quality Inspection": "public/js/quality_inspection.js",
@@ -66,7 +78,7 @@ doctype_js = {
 # Svg Icons
 # ------------------
 # include app icons in desk
-# app_include_icons = "vunapos/public/icons.svg"
+app_include_icons = ["/assets/vunapos/icons/vunapos-icons.svg"]
 
 # Home Pages
 # ----------
@@ -149,6 +161,29 @@ after_migrate = "vunapos.setup.utils.ensure_vunapos_custom_fields"
 # has_permission = {
 # 	"Event": "frappe.desk.doctype.event.event.has_permission",
 # }
+permission_query_conditions = {
+	"Restaurant": "vunapos.restaurant_permissions.query_conditions",
+	"Restaurant Floor": "vunapos.restaurant_permissions.floor_conditions",
+	"Restaurant Table": "vunapos.restaurant_permissions.table_conditions",
+	"Restaurant Session": "vunapos.restaurant_permissions.session_conditions",
+	"Kitchen Station": "vunapos.restaurant_permissions.station_conditions",
+	"Restaurant Availability": "vunapos.restaurant_permissions.availability_conditions",
+	"Kitchen Order Ticket": "vunapos.restaurant_permissions.ticket_conditions",
+	"Kitchen Ticket Action": "vunapos.restaurant_permissions.ticket_action_conditions",
+	"Sales Order": "vunapos.restaurant_permissions.order_conditions",
+}
+has_permission = {
+	"VunaPOS Gateway Payment Link": "vunapos.restaurant_permissions.gateway_link_has_permission",
+	"Restaurant": "vunapos.restaurant_permissions.has_permission",
+	"Restaurant Floor": "vunapos.restaurant_permissions.related_has_permission",
+	"Restaurant Table": "vunapos.restaurant_permissions.related_has_permission",
+	"Restaurant Session": "vunapos.restaurant_permissions.related_has_permission",
+	"Kitchen Station": "vunapos.restaurant_permissions.related_has_permission",
+	"Restaurant Availability": "vunapos.restaurant_permissions.related_has_permission",
+	"Kitchen Order Ticket": "vunapos.restaurant_permissions.related_has_permission",
+	"Kitchen Ticket Action": "vunapos.restaurant_permissions.related_has_permission",
+	"Sales Order": "vunapos.restaurant_permissions.related_has_permission",
+}
 
 # Document Events
 # ---------------
@@ -170,18 +205,70 @@ doc_events = {
 		"Price List",
 		"Pricing Rule",
 		"Mode of Payment",
+		"Restaurant",
+		"Restaurant Menu",
+		"Menu Section",
+		"Restaurant Modifier Group",
+		"Kitchen Station",
+		"Restaurant Availability",
 	)
 }
 doc_events["POS Settings"] = {
-	"validate": "vunapos.services.checkout_field_service.validate_global_checkout_fields",
+	"validate": [
+		"vunapos.services.checkout_field_service.validate_global_checkout_fields",
+		"vunapos.services.restaurant_sound_settings.validate_sound_settings",
+	],
 	"on_update": "vunapos.realtime.publish_configuration_change",
 	"on_trash": "vunapos.realtime.publish_configuration_change",
 }
 doc_events["POS Profile"] = {
-	"validate": "vunapos.services.checkout_field_service.validate_global_checkout_fields",
+	"validate": [
+		"vunapos.services.checkout_field_service.validate_global_checkout_fields",
+		"vunapos.services.restaurant_service.validate_profile_restaurant",
+		"vunapos.services.restaurant_sound_settings.validate_sound_settings",
+		"vunapos.services.customer_service.validate_profile_customer_defaults",
+		"vunapos.services.pin_service.name_new_pin_rows",
+	],
 	"before_save": "vunapos.realtime.capture_pos_profile_realtime_recipients",
 	"on_update": "vunapos.realtime.publish_configuration_change",
 	"on_trash": "vunapos.realtime.publish_configuration_change",
+}
+doc_events["Branch"] = {
+	"validate": "vunapos.services.restaurant_service.validate_branch_doc",
+}
+doc_events["Item"]["validate"] = "vunapos.services.modifier_service.validate_item_options"
+doc_events["Sales Order"] = {
+	"validate": [
+		"vunapos.services.restaurant_location_service.validate_location_snapshot",
+		"vunapos.services.restaurant_session_service.protect_session_round",
+	],
+	"on_cancel": "vunapos.services.kitchen_lifecycle_service.allow_cancelled_order_audit_links",
+	"on_submit": "vunapos.services.kitchen_service.generate_tickets",
+	"before_cancel": "vunapos.services.kitchen_service.protect_order_cancellation",
+	"before_update_after_submit": [
+		"vunapos.services.restaurant_location_service.validate_location_snapshot",
+		"vunapos.services.restaurant_session_service.protect_committed_round",
+	],
+}
+doc_events["Stock Entry"] = {
+	"before_insert": [
+		"vunapos.services.restaurant_stop_service.lock_production",
+		"vunapos.services.restaurant_remake_service.lock_native_production",
+	],
+	"before_validate": [
+		"vunapos.services.restaurant_stop_service.lock_production",
+		"vunapos.services.restaurant_remake_service.lock_native_production",
+	],
+	"validate": [
+		"vunapos.services.restaurant_remake_service.protect_issue",
+		"vunapos.services.restaurant_stop_service.protect_entry",
+	],
+	"on_submit": "vunapos.services.restaurant_remake_service.consume_native_output",
+	"before_cancel": [
+		"vunapos.services.restaurant_stop_service.lock_production",
+		"vunapos.services.restaurant_remake_service.protect_issue",
+		"vunapos.services.restaurant_stop_service.protect_entry",
+	],
 }
 # Stock and tracking changes do not publish POS configuration events, but they
 # must invalidate cached catalogue balances immediately.
@@ -208,6 +295,21 @@ doc_events.update(
 # Scheduled Tasks
 # ---------------
 
+for _billing_doctype in ("Sales Invoice", "POS Invoice"):
+	doc_events.setdefault(_billing_doctype, {}).update(
+		{
+			"validate": [
+				"vunapos.services.restaurant_location_service.validate_location_snapshot",
+				"vunapos.services.restaurant_billing_service.validate_billing_invoice",
+				"vunapos.services.restaurant_waste_service.protect_waste_accounting",
+			],
+			"before_update_after_submit": "vunapos.services.restaurant_location_service.validate_location_snapshot",
+			"on_submit": "vunapos.services.restaurant_billing_service.on_submit",
+			"before_submit": "vunapos.services.restaurant_billing_service.before_submit",
+			"before_cancel": "vunapos.services.restaurant_waste_service.protect_waste_accounting",
+		}
+	)
+
 scheduler_events = {
 	"cron": {
 		"*/5 * * * *": ["vunapos.services.checkout_queue_service.recover_stale_checkout_jobs"],
@@ -231,8 +333,14 @@ before_tests = "vunapos.setup.utils.before_tests"
 extend_doctype_class = {
 	"POS Closing Entry": "vunapos.overrides.pos_closing_entry.VunaPOSClosingEntryMixin",
 	"POS Opening Entry": "vunapos.overrides.pos_opening_entry.VunaPOSOpeningEntryMixin",
-	"Sales Invoice": "vunapos.overrides.sales_invoice.VunaPOSSalesInvoiceReservationMixin",
-	"POS Invoice": "vunapos.overrides.credit_sale.VunaPOSCreditSaleMixin",
+	"Sales Invoice": [
+		"vunapos.overrides.sales_invoice.VunaPOSSalesInvoiceReservationMixin",
+		"vunapos.overrides.service_type_pricing.VunaPOSServiceTypePricingMixin",
+	],
+	"POS Invoice": [
+		"vunapos.overrides.credit_sale.VunaPOSCreditSaleMixin",
+		"vunapos.overrides.service_type_pricing.VunaPOSServiceTypePricingMixin",
+	],
 	"Stock Reservation Entry": "vunapos.overrides.stock_reservation_entry.VunaPOSStockReservationEntryMixin",
 }
 
@@ -316,3 +424,10 @@ website_route_rules = [
 	{"from_route": "/vunapos/<path:app_path>", "to_route": "vunapos"},
 	{"from_route": "/vunapos", "to_route": "vunapos"},
 ]
+
+# Delivery records commit atomically with their immutable kitchen source events.
+doc_events["Kitchen Order Ticket"] = {"on_submit": "vunapos.services.kitchen_printing.enqueue_ticket"}
+doc_events["Kitchen Ticket Action"] = {"after_insert": "vunapos.services.kitchen_printing.enqueue_action"}
+permission_query_conditions["Kitchen Print Job"] = "vunapos.restaurant_permissions.print_job_conditions"
+has_permission["Kitchen Print Job"] = "vunapos.restaurant_permissions.related_has_permission"
+scheduler_events["cron"]["* * * * *"] = ["vunapos.services.kitchen_printing.recover"]

@@ -259,6 +259,131 @@ def ensure_test_pos_profile():
 	return profile.name
 
 
+RESTAURANT_TEST_PROFILE = "_Test Restaurant Profile"
+RESTAURANT_TEST = "_Test Restaurant"
+# Plain test service types, so a site's configured Dine In / Takeaway (prices,
+# service charges) never change what the tests see.
+TEST_TABLE_SERVICE = "_Test VunaPOS Table Service"
+TEST_COUNTER_SERVICE = "_Test VunaPOS Counter Service"
+TEST_DELIVERY_SERVICE = "_Test VunaPOS Delivery Service"
+TEST_SERVICE_TYPES = ((TEST_TABLE_SERVICE, 1), (TEST_COUNTER_SERVICE, 0), (TEST_DELIVERY_SERVICE, 0))
+
+
+def ensure_test_service_types():
+	for index, (name, requires_table) in enumerate(TEST_SERVICE_TYPES):
+		if not frappe.db.exists("Restaurant Service Type", name):
+			frappe.get_doc(
+				{
+					"doctype": "Restaurant Service Type",
+					"service_type_name": name,
+					"requires_table": requires_table,
+					# After the seeded types, so their display order is unchanged.
+					"display_order": 200 + index,
+				}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value(
+			"Restaurant Service Type",
+			name,
+			{"enabled": 1, "requires_table": requires_table, "price_list": None, "taxes_and_charges": None},
+		)
+	return [name for name, _requires_table in TEST_SERVICE_TYPES]
+
+
+def ensure_test_restaurant(name=RESTAURANT_TEST):
+	"""A restaurant offering only the plain test service types (table service by default)."""
+	service_types = ensure_test_service_types()
+	branch = f"{name} Branch"
+	if not frappe.db.exists("Branch", branch):
+		frappe.get_doc({"doctype": "Branch", "branch": branch, "vunapos_company": _company()}).insert(
+			ignore_permissions=True
+		)
+	if not frappe.db.exists("Restaurant", name):
+		frappe.get_doc(
+			{
+				"doctype": "Restaurant",
+				"restaurant_name": name,
+				"company": _company(),
+				"service_types": [
+					{"service_type": service_type, "is_default": int(index == 0)}
+					for index, service_type in enumerate(service_types)
+				],
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def ensure_test_restaurant_profile():
+	restaurant = ensure_test_restaurant()
+	if not frappe.db.exists("POS Profile", RESTAURANT_TEST_PROFILE):
+		profile = frappe.copy_doc(frappe.get_doc("POS Profile", ensure_test_pos_profile()))
+		profile.set("__newname", RESTAURANT_TEST_PROFILE)
+		profile.vunapos_pos_mode = "Restaurant"
+		profile.vunapos_restaurant = restaurant
+		profile.vunapos_branch = f"{restaurant} Branch"
+		profile.insert(ignore_permissions=True)
+	frappe.db.set_value(
+		"POS Profile",
+		RESTAURANT_TEST_PROFILE,
+		{
+			"vunapos_pos_mode": "Restaurant",
+			"vunapos_restaurant": restaurant,
+			"vunapos_branch": f"{restaurant} Branch",
+		},
+	)
+	# Generic order fixtures are direct-sale items. QSR tests explicitly opt
+	# into station groups, recipes and ingredient stock.
+	# A prior test/run may leave a submitted order and its UUID-named station
+	# behind. Clearing only the old fixed-name station's groups leaves those
+	# routes active and makes ordinary fixture items unexpectedly require BOMs.
+	frappe.db.set_value("Kitchen Station", {"restaurant": restaurant}, "enabled", 0)
+	station = f"{restaurant} Test Kitchen"
+	if frappe.db.exists("DocType", "Kitchen Station") and not frappe.db.exists(
+		"Kitchen Station", {"restaurant": restaurant, "station_name": station}
+	):
+		frappe.get_doc(
+			{
+				"doctype": "Kitchen Station",
+				"station_name": station,
+				"branch": f"{restaurant} Branch",
+				"restaurant": restaurant,
+				"enabled": 1,
+				"item_groups": [],
+			}
+		).insert(ignore_permissions=True)
+	# Reset older test fixtures that mapped the entire catalogue to preparation.
+	station_name = (
+		frappe.db.get_value("Kitchen Station", {"restaurant": restaurant, "station_name": station}, "name")
+		if frappe.db.exists("DocType", "Kitchen Station")
+		else None
+	)
+	if station_name:
+		frappe.db.delete("Kitchen Station Item Group", {"parent": station_name})
+	return RESTAURANT_TEST_PROFILE
+
+
+def ensure_test_user(email, roles=(), pos_profile=None):
+	if not frappe.db.exists("User", email):
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": email.split("@")[0],
+				"send_welcome_email": 0,
+			}
+		).insert(ignore_permissions=True)
+	user = frappe.get_doc("User", email)
+	existing_roles = {row.role for row in user.roles}
+	missing_roles = [role for role in roles if role not in existing_roles]
+	if missing_roles:
+		user.add_roles(*missing_roles)
+	if pos_profile:
+		profile = frappe.get_doc("POS Profile", pos_profile)
+		if not any(row.user == email for row in profile.get("applicable_for_users", [])):
+			profile.append("applicable_for_users", {"user": email, "default": 0})
+			profile.save(ignore_permissions=True)
+	return email
+
+
 def ensure_sales_tax_template(rate=16, included_in_print_rate=0):
 	company = _company()
 	title = f"_Test Vuna {'Inclusive' if included_in_print_rate else 'Exclusive'} Tax {rate}"

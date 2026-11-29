@@ -4,11 +4,20 @@ import secrets
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
-from vunapos.services.pin_settings import get_salesperson_pin_session_minutes
+from vunapos.services.pin_settings import (
+	MAX_SALESPERSON_PIN_SESSION_MINUTES,
+	get_salesperson_pin_session_minutes,
+)
 from vunapos.services.profile_service import require_pos_profile_assignment, resolve_pos_profile
 
 PIN_PATTERN = re.compile(r"^\d{4,6}$")
+
+
+def name_new_pin_rows(doc, method=None):
+	"""POS Profile validate hook: name new rows before Frappe stores their PINs."""
+	doc.set_name_in_children()
 
 
 def _failure(code, message):
@@ -46,7 +55,7 @@ def _clear_failures(profile, purpose):
 	frappe.cache().delete_value(_attempt_key(profile.name, purpose))
 
 
-def _issue_token(profile, purpose, subject=None):
+def _issue_token(profile, purpose, subject=None, session_key=None):
 	ttl_seconds = get_salesperson_pin_session_minutes() * 60
 	token = secrets.token_urlsafe(32)
 	frappe.cache().set_value(
@@ -56,6 +65,7 @@ def _issue_token(profile, purpose, subject=None):
 			"pos_profile": profile.name,
 			"purpose": purpose,
 			"subject": subject,
+			"session_key": session_key or token,
 		},
 		expires_in_sec=ttl_seconds,
 	)
@@ -71,6 +81,7 @@ def validate_pin_token(token, profile, purpose, subject=None):
 		or state.get("user") != frappe.session.user
 		or state.get("pos_profile") != profile.name
 		or state.get("purpose") != purpose
+		or frappe.cache().get_value(f"vunapos:pin-consumed:{state.get('session_key') or token}")
 	):
 		_failure("PIN_TOKEN_INVALID", _("The PIN verification has expired or is no longer valid."))
 	if subject and state.get("subject") != subject:
@@ -79,9 +90,19 @@ def validate_pin_token(token, profile, purpose, subject=None):
 
 
 def consume_pin_token(token, profile, purpose, subject=None):
+	# Approvals must stay single-use even when two terminals submit together.
 	state = validate_pin_token(token, profile, purpose, subject)
-	frappe.cache().delete_value(f"vunapos:pin-token:{token}")
-	return state
+	session_key = state.get("session_key") or token
+	with frappe.cache().lock(f"vunapos:pin-consume:{session_key}", timeout=10, blocking_timeout=5):
+		state = validate_pin_token(token, profile, purpose, subject)
+		frappe.cache().set_value(
+			f"vunapos:pin-consumed:{session_key}",
+			1,
+			# Cover older tokens even if an administrator shortens the session setting.
+			expires_in_sec=MAX_SALESPERSON_PIN_SESSION_MINUTES * 60,
+		)
+		frappe.cache().delete_value(f"vunapos:pin-token:{token}")
+		return state
 
 
 def verify_salesperson_pin(pos_profile: str, salesperson: str, pin: str) -> dict:
@@ -153,7 +174,9 @@ def refresh_salesperson_pin(pos_profile: str, token: str) -> dict:
 	)
 	if not row:
 		_failure("PIN_TOKEN_INVALID", _("The salesperson PIN session is no longer valid."))
-	new_token = _issue_token(profile, "salesperson", salesperson)
+	new_token = _issue_token(
+		profile, "salesperson", salesperson, session_key=state.get("session_key") or token
+	)
 	return {
 		"token": new_token,
 		"salesperson": salesperson,
@@ -163,11 +186,26 @@ def refresh_salesperson_pin(pos_profile: str, token: str) -> dict:
 	}
 
 
+# Manager approval actions and the token purpose each one issues.
+MANAGER_PIN_PURPOSES = {
+	"item_removal": "manager",
+	"order_cancel": "manager_order_cancel",
+	"kiosk_exit": "manager_kiosk_exit",
+}
+
+
 def verify_manager_pin(pos_profile: str, pin: str, action: str = "item_removal") -> dict:
+	if action not in MANAGER_PIN_PURPOSES:
+		_failure("INVALID_PIN_ACTION", _("Unsupported manager approval action."))
 	profile = resolve_pos_profile(pos_profile)
 	require_pos_profile_assignment(profile.name)
 	if action == "item_removal" and not profile.get("vunapos_require_manager_pin_item_removal"):
 		_failure("MANAGER_PIN_NOT_REQUIRED", _("Manager PIN approval is not enabled for item removal."))
+	if action == "order_cancel" and not profile.get("vunapos_require_manager_pin_order_cancel"):
+		_failure("MANAGER_PIN_NOT_REQUIRED", _("Manager PIN approval is not enabled for order cancellation."))
+	# Leaving a kiosk always needs a manager; the kiosk profile must have a Manager PIN.
+	if action == "kiosk_exit" and not profile.get("vunapos_kiosk_mode"):
+		_failure("MANAGER_PIN_NOT_REQUIRED", _("This POS Profile is not a kiosk."))
 	if not isinstance(pin, str) or not PIN_PATTERN.fullmatch(pin):
 		_failure("INVALID_PIN_FORMAT", _("PIN must contain 4 to 6 digits."))
 	state = _check_lockout(profile, "manager")
@@ -186,7 +224,7 @@ def verify_manager_pin(pos_profile: str, pin: str, action: str = "item_removal")
 		_failure("INVALID_MANAGER_PIN", _("The manager PIN is incorrect."))
 	_clear_failures(profile, "manager")
 	return {
-		"token": _issue_token(profile, "manager", valid_manager.get("sales_person")),
+		"token": _issue_token(profile, MANAGER_PIN_PURPOSES[action], valid_manager.get("sales_person")),
 		"manager": valid_manager.get("sales_person"),
 		"sales_person": valid_manager.get("sales_person"),
 		"display_name": valid_manager.get("display_name") or valid_manager.get("sales_person"),

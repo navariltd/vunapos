@@ -2,6 +2,16 @@ import frappe
 from frappe import _
 
 from vunapos.dto.profile import profile_to_dict
+from vunapos.setup.utils import (
+	CASHIER_ROLE,
+	KIOSK_ROLE,
+	KITCHEN_ROLE,
+	RESTAURANT_MANAGER_ROLE,
+	RESTAURANT_ROLES,
+	WAITER_ROLE,
+)
+
+STAFF_ROLES = (CASHIER_ROLE, WAITER_ROLE, KITCHEN_ROLE, RESTAURANT_MANAGER_ROLE, "System Manager")
 
 SUPPORTED_INVOICE_MODES = ("Sales Invoice", "POS Invoice")
 
@@ -217,6 +227,45 @@ def get_profile_defaults(pos_profile=None):
 	return profile_to_dict(profile, get_invoice_mode())
 
 
+def get_restaurant_user_context():
+	"""The current user's restaurant rights, sent with every bootstrap payload."""
+	roles = set(frappe.get_roles())
+	return {
+		# Payment rights remain cashier-only, independent of waiter shift ownership.
+		"can_take_payment": CASHIER_ROLE in roles,
+		"can_manage_restaurant": bool(roles & {"System Manager", "VunaPOS Restaurant Manager"}),
+		"restaurant_roles": [role for role in RESTAURANT_ROLES if role in roles],
+		"is_kiosk_user": is_kiosk_user(),
+	}
+
+
+def is_kiosk_user(user=None):
+	"""A kiosk device's login: the Kiosk role and no staff role."""
+	roles = set(frappe.get_roles(user))
+	return KIOSK_ROLE in roles and not roles & set(STAFF_ROLES)
+
+
+def is_qr_request():
+	"""A guest's QR table order, which runs as its branch's QR ordering user."""
+	return bool(frappe.flags.get("vunapos_qr_request"))
+
+
+def require_restaurant_staff():
+	"""Kiosk logins only place orders, through the kiosk actions."""
+	if is_kiosk_user():
+		exc = frappe.PermissionError(_("A kiosk can only place orders."))
+		exc.vuna_error_code = "KIOSK_NOT_ALLOWED"
+		raise exc
+
+
+def require_restaurant_staff_shift(pos_profile):
+	"""Match Retail's shift gate for selling users; exempt kitchen-only staff and kiosks."""
+	roles = set(frappe.get_roles())
+	kitchen_only = KITCHEN_ROLE in roles and not roles & set(STAFF_ROLES) - {KITCHEN_ROLE}
+	if not kitchen_only and not is_kiosk_user():
+		return require_open_pos_session(pos_profile)
+
+
 def get_bootstrap_data(pos_profile=None):
 	profile = resolve_pos_profile(pos_profile)
 	invoice_mode = get_invoice_mode()
@@ -226,6 +275,7 @@ def get_bootstrap_data(pos_profile=None):
 			"current_user": frappe.session.user,
 			"pos_profile": profile.name,
 			"session": get_pos_session(frappe.session.user, profile.name, frappe.utils.now_datetime()),
+			**get_restaurant_user_context(),
 		}
 	)
 	return data

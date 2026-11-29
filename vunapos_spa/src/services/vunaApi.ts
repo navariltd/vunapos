@@ -4,7 +4,9 @@ import type {
 	C2BGatewayPaymentDTO,
 	CustomerContactPhoneDTO,
 	CustomerAddressDTO,
+	CustomerCreateOptionsDTO,
 	CustomerDTO,
+	CustomerMatchesDTO,
 	CustomerDirectoryDTO,
 	CustomerDetailsDTO,
 	CustomerLoyaltyDTO,
@@ -17,6 +19,19 @@ import type {
 	POSClosingPreviewDTO,
 	PrintPayload,
 } from "../features/pos/types";
+import type {
+	FloorPlanDTO,
+	MenuDTO,
+	OrderLineInput,
+	OrderPreviewDTO,
+	RestaurantOrderDTO,
+	RestaurantSessionDTO,
+	RestaurantSessionSummaryDTO,
+	RestaurantOrderSummaryDTO,
+	SaveFloorPlanPayload,
+	SaveFloorPlanResultDTO,
+	TableStatusDTO,
+} from "../features/restaurant/types";
 
 type VunaError = {
 	code?: string;
@@ -35,19 +50,25 @@ type VunaEnvelope<T> = {
 export type FrappeCall<T = unknown> = (params: Record<string, unknown>) => Promise<T>;
 
 export class VunaApiError extends Error {
+	// An application error envelope, rather than an uncertain transport failure.
+	serverRejected = false;
 	code?: string;
 	field?: string;
+	// The envelope's meta, e.g. which floor or table label failed validation.
+	meta?: Record<string, unknown>;
 
-	constructor(message: string, code?: string, field?: string) {
+	constructor(message: string, code?: string, field?: string, meta?: Record<string, unknown>) {
 		super(message);
 		this.name = "VunaApiError";
 		this.code = code;
 		this.field = field;
+		this.meta = meta;
 	}
 }
 
 export const vunaMethods = {
 	getBootstrapData: "vunapos.api.profile.get_bootstrap_data",
+	getPosSessionStatus: "vunapos.api.profile.get_pos_session_status",
 	getPosProfilesForUser: "vunapos.api.profile.get_pos_profiles_for_user",
 	applyWorkflowAction: "vunapos.api.profile.apply_workflow_action",
 	getWorkflowActions: "vunapos.api.profile.get_workflow_actions",
@@ -71,11 +92,14 @@ export const vunaMethods = {
 	allocateCustomerPayments: "vunapos.api.payment.allocate_customer_payments",
 	reconcileCustomerPayment: "vunapos.api.payment.reconcile_customer_payment",
 	initiateStkGatewayPayment: "vunapos.api.gateway.initiate_stk_gateway_payment",
+	handoverSessionPayment: "vunapos.api.restaurant.handover_session_payment",
 	getGatewayPaymentStatus: "vunapos.api.gateway.get_gateway_payment_status",
 	cancelGatewayPaymentLink: "vunapos.api.gateway.cancel_gateway_payment_link",
 	attachC2bGatewayPayment: "vunapos.api.gateway.attach_c2b_gateway_payment",
 	searchC2bGatewayPayments: "vunapos.api.gateway.search_c2b_gateway_payments",
 	createCustomer: "vunapos.api.customer.create_customer",
+	getCustomerCreateOptions: "vunapos.api.customer.get_customer_create_options",
+	findCustomerMatches: "vunapos.api.customer.find_customer_matches",
 	getCustomerAddresses: "vunapos.api.customer.get_customer_addresses",
 	createInvoice: "vunapos.api.sales.create_invoice",
 	previewInvoice: "vunapos.api.sales.preview_invoice",
@@ -100,12 +124,61 @@ export const vunaMethods = {
 	clearInvoice: "vunapos.api.sales.clear_invoice",
 	updateInvoiceFromCart: "vunapos.api.sales.update_invoice_from_cart",
 	renderInvoice: "vunapos.api.print.render_invoice",
+	renderKitchenTicket: "vunapos.api.print.render_kitchen_ticket",
 	getCsrfToken: "vunapos.api.auth.get_csrf_token",
 	getClosingPreview: "vunapos.api.pos_closing.get_preview",
 	closePosSession: "vunapos.api.pos_closing.close_session",
 	verifySalespersonPin: "vunapos.api.pin.verify_salesperson",
 	refreshSalespersonPin: "vunapos.api.pin.refresh_salesperson",
 	verifyManagerPin: "vunapos.api.pin.verify_manager",
+	getFloorPlan: "vunapos.api.restaurant.get_floor_plan",
+	openRestaurantSession: "vunapos.api.restaurant.open_session",
+	getRestaurantSession: "vunapos.api.restaurant.get_session",
+	getKitchenTicket: "vunapos.api.restaurant.get_kitchen_ticket",
+	getKitchenBoard: "vunapos.api.restaurant.get_kitchen_board",
+	kitchenAction: "vunapos.api.restaurant.kitchen_action",
+	cancelKitchenOrder: "vunapos.api.restaurant.cancel_kitchen_order",
+  previewItemCancellation: "vunapos.api.restaurant.preview_item_cancellation",
+  cancelOrderItems: "vunapos.api.restaurant.cancel_order_items",
+  previewRestaurantWaste: "vunapos.api.restaurant.preview_restaurant_waste",
+  recordRestaurantWaste: "vunapos.api.restaurant.record_restaurant_waste",
+  previewRemake: "vunapos.api.restaurant.preview_remake",
+  previewRejection: "vunapos.api.restaurant.preview_rejection",
+  previewPreparationStop: "vunapos.api.restaurant.preview_preparation_stop",
+  stopPreparation: "vunapos.api.restaurant.stop_preparation",
+  rejectPreparedItems: "vunapos.api.restaurant.reject_prepared_items",
+  requestRemake: "vunapos.api.restaurant.request_remake",
+	validateRestaurantCart: "vunapos.api.restaurant.validate_cart",
+	previewRestaurantCart: "vunapos.api.restaurant.preview_cart",
+	listRestaurantSessions: "vunapos.api.restaurant.list_sessions",
+	updateRestaurantSession: "vunapos.api.restaurant.update_session",
+	cancelEmptyRestaurantSession: "vunapos.api.restaurant.cancel_empty_session",
+	createSessionRound: "vunapos.api.restaurant.create_session_round",
+	recoverSessionRound: "vunapos.api.restaurant.recover_session_round",
+	previewSessionBill: "vunapos.api.restaurant.preview_session_bill",
+	renderSessionBill: "vunapos.api.restaurant.render_session_bill",
+	checkoutSession: "vunapos.api.restaurant.checkout_session",
+	recordWalkout: "vunapos.api.restaurant.record_walkout",
+	saveFloorPlan: "vunapos.api.restaurant.save_floor_plan",
+	getMenu: "vunapos.api.restaurant.get_menu",
+	getKioskSetup: "vunapos.api.kiosk.get_kiosk_setup",
+	placeKioskOrder: "vunapos.api.kiosk.place_kiosk_order",
+	confirmKioskPayment: "vunapos.api.kiosk.confirm_kiosk_payment",
+	cancelKioskOrder: "vunapos.api.kiosk.cancel_kiosk_order",
+	acceptQrOrder: "vunapos.api.table_order.accept_qr_order",
+	rejectQrOrder: "vunapos.api.table_order.reject_qr_order",
+	getQrTables: "vunapos.api.table_order.get_qr_tables",
+	printTableQrCards: "vunapos.api.table_order.print_table_qr_cards",
+	regenerateTableQr: "vunapos.api.table_order.regenerate_table_qr",
+	clearTable: "vunapos.api.restaurant.clear_table",
+	getTableStatus: "vunapos.api.restaurant.get_table_status",
+	listRestaurantOrders: "vunapos.api.restaurant.list_orders",
+	getRestaurantOrder: "vunapos.api.restaurant.get_order",
+	previewRestaurantOrder: "vunapos.api.restaurant.preview_order",
+	createRestaurantOrder: "vunapos.api.restaurant.create_order",
+	updateRestaurantOrder: "vunapos.api.restaurant.update_order",
+	addRestaurantOrderItems: "vunapos.api.restaurant.add_order_items",
+	updateRestaurantOrderItem: "vunapos.api.restaurant.update_order_item",
 } as const;
 
 export function unwrapVunaResponse<T>(response: unknown): T {
@@ -126,11 +199,14 @@ export function unwrapVunaResponse<T>(response: unknown): T {
 			return envelope.data;
 		}
 		const error = envelope.errors?.[0];
-		throw new VunaApiError(
+		const rejected = new VunaApiError(
 			error?.message || error?.code || "VunaPOS request failed",
 			error?.code,
 			error?.field,
+			envelope.meta,
 		);
+		rejected.serverRejected = true;
+		throw rejected;
 	}
 
 	return payload as T;
@@ -267,7 +343,7 @@ export function allocateBatches(
 	return callAndUnwrap<BatchAllocationResultDTO>(call, params);
 }
 
-export function searchCustomers(call: FrappeCall, params: { query?: string; limit?: number }) {
+export function searchCustomers(call: FrappeCall, params: { query?: string; limit?: number; pos_profile?: string }) {
 	return callAndUnwrap<CustomerDTO[]>(call, params);
 }
 
@@ -307,9 +383,27 @@ export function getCustomerLoyalty(call: FrappeCall, params: { pos_profile?: str
 
 export function createCustomer(
 	call: FrappeCall,
-	params: { customer_name: string; mobile_no?: string; email_id?: string; pos_profile?: string },
+	params: {
+		customer_name: string;
+		mobile_no?: string;
+		email_id?: string;
+		pos_profile?: string;
+		customer_type?: string;
+		mobile_country?: string;
+	},
 ) {
 	return callAndUnwrap<CustomerDTO>(call, params);
+}
+
+export function getCustomerCreateOptions(call: FrappeCall, params: { pos_profile?: string }) {
+	return callAndUnwrap<CustomerCreateOptionsDTO>(call, params);
+}
+
+export function findCustomerMatches(
+	call: FrappeCall,
+	params: { pos_profile?: string; customer_name?: string; mobile_no?: string; mobile_country?: string },
+) {
+	return callAndUnwrap<CustomerMatchesDTO>(call, params);
 }
 
 export function initiateStkGatewayPayment(
@@ -323,6 +417,9 @@ export function initiateStkGatewayPayment(
 		currency?: string;
 		idempotency_key?: string;
 		account_reference?: string;
+		restaurant_session?: string;
+		bill_fingerprint?: string;
+		loyalty_points?: number;
 	},
 ) {
 	return callAndUnwrap<GatewayPaymentLinkDTO>(call, params);
@@ -346,6 +443,9 @@ export function attachC2bGatewayPayment(
 		customer?: string;
 		currency?: string;
 		idempotency_key?: string;
+		restaurant_session?: string;
+		bill_fingerprint?: string;
+		loyalty_points?: number;
 	},
 ) {
 	return callAndUnwrap<GatewayPaymentLinkDTO>(call, params);
@@ -593,4 +693,235 @@ export function renderInvoice(
 	params: { invoice_doctype: string; invoice_name: string; print_format?: string },
 ) {
 	return callAndUnwrap<PrintPayload>(call, params);
+}
+
+export function getFloorPlan(call: FrappeCall, posProfile: string) {
+	return callAndUnwrap<FloorPlanDTO>(call, { pos_profile: posProfile });
+}
+
+export function saveFloorPlan(
+	call: FrappeCall,
+	params: { pos_profile: string; payload: SaveFloorPlanPayload },
+) {
+	return callAndUnwrap<SaveFloorPlanResultDTO>(call, {
+		...params,
+		payload: JSON.stringify(params.payload),
+	});
+}
+
+// ---- restaurant orders (vunapos.api.restaurant). Lists are JSON-encoded. ----
+
+export function getMenu(
+	call: FrappeCall,
+	params: { pos_profile: string; service_type: string; table?: string | null; customer?: string | null; price_list?: string | null },
+) {
+	return callAndUnwrap<MenuDTO>(call, { ...params, table: params.table || undefined });
+}
+
+export function getTableStatus(call: FrappeCall, posProfile: string) {
+	return callAndUnwrap<TableStatusDTO[]>(call, { pos_profile: posProfile });
+}
+
+export function openRestaurantSession(call: FrappeCall, params: {
+	pos_profile: string; idempotency_key: string; tables: string[]; service_type: string;
+	customer: string | null; guest_count: number;
+}) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, { ...params, tables: JSON.stringify(params.tables) });
+}
+
+export function getRestaurantSession(call: FrappeCall, session: string) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, { session });
+}
+
+export function cancelEmptyRestaurantSession(call: FrappeCall, session: string) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, { session });
+}
+
+export function previewSessionBill(call: FrappeCall, params: { session: string; pos_profile: string; loyalty_points?: number }) {
+  return callAndUnwrap<import("../features/restaurant/types").SessionBillDTO>(call, params);
+}
+
+export function renderSessionBill(call: FrappeCall, params: { session: string; pos_profile: string; fingerprint: string }) {
+  return callAndUnwrap<{ html: string; session: string; fingerprint: string }>(call, params);
+}
+
+export function checkoutSession(call: FrappeCall, params: {
+  session: string; pos_profile: string; fingerprint: string; payments: PaymentInput[];
+  is_credit_sale?: boolean; due_date?: string; loyalty_points?: number; tax_id?: string;
+  shipping_address_name?: string; checkout_fields?: Record<string, string | number | boolean | null>;
+  salesperson?: string; salesperson_token?: string;
+}) {
+  return callAndUnwrap<import("../features/restaurant/types").SessionSettlementDTO>(call, params);
+}
+
+export function listRestaurantSessions(call: FrappeCall, pos_profile: string) {
+	return callAndUnwrap<RestaurantSessionSummaryDTO[]>(call, { pos_profile });
+}
+
+export function updateRestaurantSession(call: FrappeCall, params: {
+	session: string; tables?: string[]; guest_count?: number; customer?: string; waiter?: string; expected_modified?: string;
+}) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, {
+		...params, ...(params.tables ? { tables: JSON.stringify(params.tables) } : {}),
+	});
+}
+
+export function createSessionRound(call: FrappeCall, params: {
+	salesperson?: string; salesperson_token?: string;
+	session: string; items: OrderLineInput[]; idempotency_key: string; order_note?: string | null; pos_profile?: string; kitchen_routing?: Record<string, string>;
+}) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, { ...params, items: JSON.stringify(params.items), ...(params.kitchen_routing ? { kitchen_routing: JSON.stringify(params.kitchen_routing) } : {}) });
+}
+
+export function recoverSessionRound(call: FrappeCall, params: {
+  salesperson?: string;
+  pos_profile: string; idempotency_key: string; session?: string;
+  items: OrderLineInput[]; order_note?: string | null; kitchen_routing?: Record<string, string>;
+}) {
+  return callAndUnwrap<{ session: RestaurantSessionDTO | null; order: RestaurantOrderDTO | null }>(call, {
+    ...params, items: JSON.stringify(params.items),
+    ...(params.kitchen_routing ? { kitchen_routing: JSON.stringify(params.kitchen_routing) } : {}),
+  });
+}
+
+export function validateRestaurantCart(call: FrappeCall, params: {
+	pos_profile: string; service_type: string; items: OrderLineInput[]; table?: string | null; customer?: string | null; kitchen_routing?: Record<string, string>; price_list?: string | null;
+}) {
+	return callAndUnwrap<{ valid: boolean; qsr_items: string[]; invoice: InvoiceDTO }>(call, { ...params, items: JSON.stringify(params.items), ...(params.kitchen_routing ? { kitchen_routing: JSON.stringify(params.kitchen_routing) } : {}) });
+}
+
+// ---- kiosk orders (vunapos.api.kiosk) ----
+
+export function getKioskSetup(call: FrappeCall, pos_profile: string) {
+	return callAndUnwrap<import("../features/restaurant/types").KioskSetupDTO>(call, { pos_profile });
+}
+
+export function placeKioskOrder(call: FrappeCall, params: {
+	pos_profile: string; service_type: string; items: OrderLineInput[]; idempotency_key: string;
+	table?: string | null; order_note?: string | null;
+}) {
+	return callAndUnwrap<import("../features/restaurant/types").KioskOrderDTO>(call, { ...params, items: JSON.stringify(params.items) });
+}
+
+// Takes the counter payment: submits the kiosk's draft order (sending it to the kitchen)
+// and bills the visit, all or nothing. The fields match checkoutSession.
+export function confirmKioskPayment(call: FrappeCall, params: Parameters<typeof checkoutSession>[1]) {
+	return callAndUnwrap<import("../features/restaurant/types").SessionSettlementDTO>(call, params);
+}
+
+export function clearTable(call: FrappeCall, session: string) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, { session });
+}
+
+export function cancelKioskOrder(call: FrappeCall, params: { session: string; reason: string; pos_profile: string; manager_pin_token?: string }) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, params);
+}
+
+// ---- QR table orders (vunapos.api.table_order): staff accept or reject, managers print codes ----
+
+// Accepting submits the guest's draft, which sends it to the kitchen; the accepting
+// staff member becomes the visit's waiter. Rejecting deletes it and frees the table.
+export function acceptQrOrder(call: FrappeCall, params: { session: string; pos_profile: string }) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, params);
+}
+
+export function rejectQrOrder(call: FrappeCall, params: { session: string; reason: string; pos_profile: string }) {
+	return callAndUnwrap<RestaurantSessionDTO>(call, params);
+}
+
+export function getQrTables(call: FrappeCall, pos_profile: string) {
+	return callAndUnwrap<import("../features/restaurant/types").QrTablesDTO>(call, { pos_profile });
+}
+
+// The cards' HTML, one A6 card per page. A table without a code gets one now.
+export function printTableQrCards(call: FrappeCall, params: { pos_profile: string; tables: string[] }) {
+	return callAndUnwrap<{ html: string }>(call, { ...params, tables: JSON.stringify(params.tables) });
+}
+
+export function regenerateTableQr(call: FrappeCall, params: { pos_profile: string; table: string }) {
+	return callAndUnwrap<{ table: string; has_code: boolean }>(call, params);
+}
+
+export function getKitchenBoard(call: FrappeCall, params: { pos_profile: string; station?: string; history?: number; start?: number }) {
+	return callAndUnwrap<import("../features/restaurant/types").KitchenBoardDTO>(call, params).then(board => ({
+		...board, tickets: board.tickets.map(ticket => ({...ticket, server_now: board.server_now, received_at: Date.now()}))
+	}));
+}
+
+export function kitchenAction(call: FrappeCall, params: { ticket: string; action: import("../features/restaurant/types").KitchenAction; request_key: string; expected_status: string; expected_modified?: string; quantities?: Record<string, number>; reason?: string }) {
+	return callAndUnwrap<import("../features/restaurant/types").KitchenTicketDTO>(call, params);
+}
+
+export function cancelKitchenOrder(call: FrappeCall, params: { ticket: string; request_key: string; expected_status: string; reason: string; manager_pin_token?: string }) {
+	return callAndUnwrap<import("../features/restaurant/types").KitchenTicketDTO>(call, params);
+}
+
+export function previewItemCancellation(call: FrappeCall, order: string) {
+  return callAndUnwrap<import("../features/restaurant/cancellationCommand").CancellationQuote>(call, { order });
+}
+
+export function cancelOrderItems(call: FrappeCall, params: import("../features/restaurant/cancellationCommand").CancellationCommand & { manager_pin_token?: string }) {
+  return callAndUnwrap<RestaurantOrderDTO>(call, params);
+}
+
+export function previewRestaurantCart(call: FrappeCall, params: {
+	pos_profile: string; service_type: string; items: OrderLineInput[]; table?: string | null; customer?: string | null; price_list?: string | null;
+}) {
+	return callAndUnwrap<InvoiceDTO>(call, { ...params, items: JSON.stringify(params.items) });
+}
+
+export function listRestaurantOrders(
+	call: FrappeCall,
+	params: { pos_profile: string; status?: string; service_type?: string; table?: string },
+) {
+	return callAndUnwrap<RestaurantOrderSummaryDTO[]>(call, params);
+}
+
+export function getRestaurantOrder(call: FrappeCall, order: string) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, { order });
+}
+
+export function previewRestaurantOrder(call: FrappeCall, order: string) {
+	return callAndUnwrap<OrderPreviewDTO>(call, { order });
+}
+
+export function createRestaurantOrder(
+	call: FrappeCall,
+	params: {
+		pos_profile: string;
+		service_type: string;
+		table?: string | null;
+		customer?: string | null;
+		pax?: number;
+		order_note?: string | null;
+		items: OrderLineInput[];
+		idempotency_key: string;
+	},
+) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, {
+		...params,
+		table: params.table || undefined,
+		customer: params.customer || undefined,
+		order_note: params.order_note || undefined,
+		items: JSON.stringify(params.items),
+	});
+}
+
+// Omit a field to leave it unchanged; send "" to clear it.
+export function updateRestaurantOrder(
+	call: FrappeCall,
+	params: { order: string; customer?: string; pax?: number; order_note?: string },
+) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, params);
+}
+
+export function addRestaurantOrderItems(call: FrappeCall, params: { order: string; items: OrderLineInput[] }) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, { ...params, items: JSON.stringify(params.items) });
+}
+
+export function updateRestaurantOrderItem(
+	call: FrappeCall,
+	params: { order: string; line_id: string; qty?: number; note?: string },
+) {
+	return callAndUnwrap<RestaurantOrderDTO>(call, params);
 }

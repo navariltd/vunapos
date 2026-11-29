@@ -1,14 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  CreditCard,
-  Home,
-  LogOut,
+  Ellipsis,
   PanelLeftClose,
   PanelLeftOpen,
-  ReceiptText,
   UserRound,
-  Users,
-  Truck,
 } from "lucide-react";
 
 import { cn } from "../../lib/cn";
@@ -16,35 +11,17 @@ import {
   getPosPagePath,
   navigateToPosPage,
   useNavigationStore,
-  type POSPage,
 } from "../../lib/stores/navigationStore";
+import {
+  bottomNavItems,
+  isItemActive,
+  sidebarFooterItems,
+  sidebarItems,
+  type NavFeatureFlags,
+  type PosMode,
+} from "./navItems";
 
-const items: { label: POSPage; title: string; icon: typeof Home }[] = [
-  { label: "Home", title: "Home", icon: Home },
-  { label: "Invoices", title: "Sales History", icon: ReceiptText },
-  { label: "Payments", title: "Payments", icon: CreditCard },
-  { label: "Customers", title: "Customers", icon: Users },
-  { label: "End Transit", title: "Stock", icon: Truck },
-  { label: "Close Shift", title: "Close Shift", icon: LogOut },
-];
-
-export type NavFeatureFlags = {
-  allowCustomerManagement?: boolean;
-  allowCustomerPayments?: boolean;
-  allowStockReceiving?: boolean;
-};
-
-function visibleItems(features?: NavFeatureFlags) {
-  return items.filter((item) => {
-    if (item.label === "End Transit")
-      return features?.allowStockReceiving === true;
-    if (item.label === "Payments")
-      return features?.allowCustomerPayments !== false;
-    if (item.label === "Customers")
-      return features?.allowCustomerManagement !== false;
-    return true;
-  });
-}
+export type { NavFeatureFlags, PosMode } from "./navItems";
 
 const activeLinkClass =
   "border border-primary bg-primary text-on-primary shadow-sm dark:bg-primary dark:text-on-primary";
@@ -54,6 +31,7 @@ const inactiveLinkClass =
 type SidebarProps = {
   cashier?: string;
   features?: NavFeatureFlags;
+  mode?: PosMode;
   posProfile?: string;
   warehouse?: string;
 };
@@ -61,11 +39,13 @@ type SidebarProps = {
 export function Sidebar({
   cashier,
   features,
+  mode = "Retail",
   posProfile,
   warehouse,
 }: SidebarProps) {
   const activePage = useNavigationStore((s) => s.activePage);
-  const navItems = visibleItems(features);
+  const navItems = sidebarItems(features, mode);
+  const footerItems = sidebarFooterItems(features, mode);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     return window.localStorage.getItem("vunapos_sidebar_collapsed") === "true";
   });
@@ -87,7 +67,7 @@ export function Sidebar({
       <nav className="space-y-0.5">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = item.label === activePage;
+          const isActive = isItemActive(item, activePage);
           return (
             <a
               key={item.label}
@@ -126,6 +106,30 @@ export function Sidebar({
           )}
           {isCollapsed ? null : <span>Collapse</span>}
         </button>
+        {footerItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <a
+              key={item.label}
+              href={getPosPagePath(item.label)}
+              title={isCollapsed ? item.title : undefined}
+              className={cn(
+                "flex h-touch w-full items-center gap-3 rounded-md px-3 text-left text-sm font-medium transition-colors",
+                isItemActive(item, activePage)
+                  ? activeLinkClass
+                  : inactiveLinkClass,
+                isCollapsed && "justify-center px-0"
+              )}
+              onClick={(event) => {
+                event.preventDefault();
+                navigateToPosPage(item.label);
+              }}
+            >
+              <Icon className="size-4" aria-hidden="true" />
+              {isCollapsed ? null : <span>{item.title}</span>}
+            </a>
+          );
+        })}
         <a
           href={getPosPagePath("Profile")}
           title={isCollapsed ? cashier || "User Profile" : undefined}
@@ -178,21 +182,83 @@ export function Sidebar({
   );
 }
 
-export function BottomNav({ features }: { features?: NavFeatureFlags }) {
+export function BottomNav({
+  features,
+  mode = "Retail",
+}: {
+  features?: NavFeatureFlags;
+  mode?: PosMode;
+}) {
   const activePage = useNavigationStore((s) => s.activePage);
-  const navItems = visibleItems(features);
+  const navItems = bottomNavItems(features, mode);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const overflow = mode === "Restaurant" && navItems.length > 5;
+  const primaryItems = overflow ? navItems.slice(0, 4) : navItems;
+  const secondaryItems = overflow ? navItems.slice(4) : [];
+
+  useEffect(() => {
+    const unsubscribe = useNavigationStore.subscribe(() => setMoreOpen(false));
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, []);
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-outline-variant bg-surface px-2 pb-2 pt-1 lg:hidden">
+      {moreOpen ? (
+        <>
+          <button
+            type="button"
+            aria-label="Close more navigation"
+            className="fixed inset-0 -z-10 bg-black/20"
+            onClick={() => setMoreOpen(false)}
+          />
+          <div
+            id="pos-more-navigation"
+            className="absolute bottom-full right-2 mb-2 w-56 rounded-xl border border-outline-variant bg-surface p-2 shadow-xl"
+          >
+            {secondaryItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <a
+                  key={item.label}
+                  href={getPosPagePath(item.label)}
+                  className={cn(
+                    "flex min-h-touch items-center gap-3 rounded-md px-3 text-sm",
+                    isItemActive(item, activePage)
+                      ? activeLinkClass
+                      : inactiveLinkClass
+                  )}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setMoreOpen(false);
+                    navigateToPosPage(item.label);
+                  }}
+                >
+                  <Icon className="size-4" aria-hidden="true" />
+                  {item.title}
+                </a>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
       <div
         className="grid gap-1"
         style={{
-          gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`,
+          gridTemplateColumns: `repeat(${
+            primaryItems.length + (secondaryItems.length ? 1 : 0)
+          }, minmax(0, 1fr))`,
         }}
       >
-        {navItems.map((item) => {
+        {primaryItems.map((item) => {
           const Icon = item.icon;
-          const isActive = item.label === activePage;
+          const isActive = isItemActive(item, activePage);
           return (
             <a
               key={item.label}
@@ -209,12 +275,28 @@ export function BottomNav({ features }: { features?: NavFeatureFlags }) {
               }}
             >
               <Icon className="size-4" aria-hidden="true" />
-              <span className="max-w-full truncate">
-                {item.label === "End Transit" ? item.title : item.label}
-              </span>
+              <span className="max-w-full truncate">{item.label === "Orders" || item.label === "End Transit" ? item.title : item.label}</span>
             </a>
           );
         })}
+        {secondaryItems.length ? (
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls="pos-more-navigation"
+            className={cn(
+              "flex min-h-touch flex-col items-center justify-center gap-1 rounded-md px-1 text-[11px] font-medium",
+              moreOpen ||
+                secondaryItems.some((item) => isItemActive(item, activePage))
+                ? activeLinkClass
+                : inactiveLinkClass
+            )}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            <Ellipsis className="size-4" aria-hidden="true" />
+            <span>More</span>
+          </button>
+        ) : null}
       </div>
     </nav>
   );

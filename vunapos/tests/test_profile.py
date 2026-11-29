@@ -8,7 +8,7 @@ from vunapos.services.checkout_field_service import (
 	get_global_checkout_fields,
 	validate_global_checkout_fields,
 )
-from vunapos.services.profile_service import resolve_pos_profile
+from vunapos.services.profile_service import require_restaurant_staff_shift, resolve_pos_profile
 from vunapos.services.workflow_service import get_pos_workflow_metadata
 from vunapos.setup.utils import ensure_vunapos_custom_fields
 from vunapos.tests.helpers import ensure_test_pos_profile, set_invoice_mode
@@ -32,6 +32,28 @@ class TestVunaPOSProfile(IntegrationTestCase):
 		self.assertIn("Material Request", metadata["workflows"])
 		profile.vunapos_workflow_configuration[0].apply_workflow = 0
 		self.assertFalse(get_pos_workflow_metadata(profile)["enabled"])
+
+	def test_restaurant_selling_shift_is_not_limited_to_restaurant_roles(self):
+		for roles in (
+			["Sales User"],
+			[],
+			["VunaPOS Waiter"],
+			["VunaPOS Cashier"],
+			["VunaPOS Restaurant Manager"],
+			["System Manager", "VunaPOS Kitchen User"],
+		):
+			with (
+				patch("vunapos.services.profile_service.frappe.get_roles", return_value=roles),
+				patch("vunapos.services.profile_service.require_open_pos_session") as opening,
+			):
+				require_restaurant_staff_shift("Counter 1")
+				opening.assert_called_once_with("Counter 1")
+		with (
+			patch("vunapos.services.profile_service.frappe.get_roles", return_value=["VunaPOS Kitchen User"]),
+			patch("vunapos.services.profile_service.require_open_pos_session") as opening,
+		):
+			require_restaurant_staff_shift("Counter 1")
+			opening.assert_not_called()
 
 	def test_unconfigured_checkout_and_workflow_tables_are_empty(self):
 		"""A newly introduced child table may be NULL on an existing POS site."""
@@ -145,7 +167,9 @@ class TestVunaPOSProfile(IntegrationTestCase):
 		self.assertEqual(payment_fields["payment_gateway"].options, "Payment Gateway Account")
 		self.assertEqual(payment_fields["payment_gateway"].insert_after, "mode_of_payment")
 		self.assertEqual(fields["vunapos_tab"].label, "VunaPOS")
-		self.assertEqual(fields["vunapos_sales_section"].insert_after, "vunapos_tab")
+		self.assertEqual(fields["vunapos_pos_mode_section"].insert_after, "vunapos_tab")
+		self.assertEqual(fields["vunapos_pos_mode"].insert_after, "vunapos_pos_mode_section")
+		self.assertEqual(fields["vunapos_sales_section"].insert_after, "vunapos_restaurant")
 		self.assertEqual(fields["vunapos_home_screen_section"].fieldtype, "Section Break")
 		self.assertEqual(fields["vunapos_home_screen_section"].label, "Mobile Settings")
 		self.assertEqual(fields["vunapos_home_screen_section"].insert_after, "vunapos_operations_section")
@@ -195,6 +219,38 @@ class TestVunaPOSProfile(IntegrationTestCase):
 
 		with self.assertRaises(frappe.PermissionError):
 			resolve_pos_profile(profile_name)
+
+	def test_pin_users_show_for_every_pin_feature_but_the_lock_stays_salesperson_only(self):
+		meta = frappe.get_meta("POS Profile")
+		pin_users = meta.get_field("vunapos_pin_users").depends_on
+		for fieldname in (
+			"vunapos_enable_salesperson_pin",
+			"vunapos_require_manager_pin_item_removal",
+			"vunapos_require_manager_pin_order_cancel",
+			"vunapos_kiosk_mode",
+		):
+			self.assertIn(f"doc.{fieldname}", pin_users)
+		self.assertEqual(
+			meta.get_field("vunapos_require_pin_before_every_sale").depends_on,
+			"eval:doc.vunapos_enable_salesperson_pin",
+		)
+
+	def test_a_new_profile_saves_with_a_pin_row(self):
+		manager = frappe.get_doc(
+			{
+				"doctype": "Sales Person",
+				"sales_person_name": f"_Test PIN Manager {frappe.generate_hash(length=6)}",
+			}
+		).insert(ignore_permissions=True)
+		profile = frappe.copy_doc(frappe.get_doc("POS Profile", ensure_test_pos_profile()))
+		profile.set("__newname", f"_Test PIN Profile {frappe.generate_hash(length=6)}")
+		profile.set(
+			"vunapos_pin_users",
+			[{"sales_person": manager.name, "role": "Manager", "pin": "4821", "enabled": 1}],
+		)
+		profile.insert(ignore_permissions=True)
+		row = frappe.get_doc("POS Profile", profile.name).vunapos_pin_users[0]
+		self.assertEqual(row.get_password("pin"), "4821")
 
 	def test_missing_explicit_assignment_has_stable_denial_code(self):
 		with patch("vunapos.services.profile_service.frappe.db.exists", return_value=False):
