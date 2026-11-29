@@ -9,6 +9,7 @@ import { useFrappePostCall } from "frappe-react-sdk";
 import { SalespersonPinLock } from "../../pos/components/SalespersonPinLock";
 import { PinStartupGate } from "../../pos/components/PinStartupGate";
 import { ManagerPinDialog } from "../../pos/components/ManagerPinDialog";
+import { PosOpeningGate } from "../../../app/PosOpeningGate";
 import type { BootstrapData } from "../../pos/types";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import {
@@ -30,10 +31,12 @@ export function RestaurantPinProvider({
   bootstrap,
   children,
   kitchenOnly,
+  requireShift = false,
 }: {
   bootstrap: BootstrapData;
   children: ReactNode;
   kitchenOnly: boolean;
+  requireShift?: boolean;
 }) {
   const enabled = Boolean(bootstrap.enable_salesperson_pin && !kitchenOnly);
   const page = useNavigationStore((state) => state.activePage);
@@ -181,17 +184,18 @@ export function RestaurantPinProvider({
       setPrompt(true);
     },
   };
+  const workspace = (
+    <PinStartupGate
+      locked={
+        enabled && !identity && (prompt || page === "Home" || page === "Order")
+      }
+    >
+      {children}
+    </PinStartupGate>
+  );
   return (
     <RestaurantPinContext.Provider value={control}>
-      <PinStartupGate
-        locked={
-          enabled &&
-          !identity &&
-          (prompt || page === "Home" || page === "Order")
-        }
-      >
-        {children}
-      </PinStartupGate>
+      {requireShift ? <PosOpeningGate>{workspace}</PosOpeningGate> : workspace}
       <SalespersonPinLock
         enabled={
           enabled &&

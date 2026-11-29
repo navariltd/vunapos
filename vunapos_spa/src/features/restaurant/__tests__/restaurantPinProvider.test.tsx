@@ -13,6 +13,16 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   refresh: vi.fn(),
   expires: 1200,
+  shiftReady: false,
+  shiftMounted: vi.fn(),
+}));
+vi.mock("../../../app/PosOpeningGate", () => ({
+  PosOpeningGate: ({ children }: { children: React.ReactNode }) => {
+    useEffect(() => {
+      mocks.shiftMounted();
+    }, []);
+    return mocks.shiftReady ? children : <p>Checking shift</p>;
+  },
 }));
 vi.mock("frappe-react-sdk", () => ({
   useFrappePostCall: (method: string) => ({
@@ -88,6 +98,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.clearAllMocks();
   mocks.expires = 1200;
+  mocks.shiftReady = false;
   mocks.post.mockResolvedValue({
     message: { ok: true, data: { approved: true } },
   });
@@ -112,7 +123,8 @@ afterEach(async () => {
 async function render(
   data = bootstrap,
   kitchenOnly = false,
-  key = "waiter:Till"
+  key = "waiter:Till",
+  requireShift = false
 ) {
   await act(async () =>
     root.render(
@@ -120,6 +132,7 @@ async function render(
         key={key}
         bootstrap={data}
         kitchenOnly={kitchenOnly}
+        requireShift={requireShift}
       >
         <Consumer />
       </RestaurantPinProvider>
@@ -162,6 +175,19 @@ it("requires verification and keeps the token out of saved draft storage", async
   });
   await draft();
   expect(Object.values(sessionStorage).join("")).not.toContain("secret-token");
+});
+it("starts shift verification before PIN unlock without mounting the selling screen", async () => {
+  await render(bootstrap, false, "waiter:Till", true);
+  expect(mocks.shiftMounted).toHaveBeenCalledOnce();
+  expect(node.textContent).toContain("Verify PIN");
+  expect(node.querySelector("span")).toBeNull();
+  await click("Verify PIN");
+  expect(node.textContent).toContain("Checking shift");
+  expect(node.querySelector("span")).toBeNull();
+  mocks.shiftReady = true;
+  await render(bootstrap, false, "waiter:Till", true);
+  expect(node.querySelector("span")?.textContent).toBe("Waiter");
+  expect(mocks.shiftMounted).toHaveBeenCalledOnce();
 });
 it("relocks after each successful sale only when configured", async () => {
   await render();

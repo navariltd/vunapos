@@ -18,11 +18,16 @@ type PosOpeningGateProps = {
 export function PosOpeningGate({ children }: PosOpeningGateProps) {
   const bootstrap = useBootstrapData();
   const posProfile = bootstrap.data?.pos_profile;
-  const { session, isLoading, error, reload } = usePosSessionStatus(posProfile, bootstrap.data?.current_user);
+  const { session, isLoading, error, reload } = usePosSessionStatus(
+    posProfile,
+    bootstrap.data?.current_user
+  );
   const profilesCall = useFrappeGetCall<unknown>(
     vunaMethods.getPosProfilesForUser,
     {},
-    "vunapos_assigned_pos_profiles",
+    session && !session.ready && session.status === "OPENING_REQUIRED"
+      ? "vunapos_assigned_pos_profiles"
+      : null
   );
   const profiles = useMemo(() => {
     if (!profilesCall.data) return [];
@@ -83,7 +88,9 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
           message={
             session.status === "CLOSING"
               ? "ERPNext is consolidating this shift. Sales remain blocked until closing completes."
-              : `Closing entry ${session.closing_entry || ""} failed. Ask a supervisor to resolve or retry it before selling.`
+              : `Closing entry ${
+                  session.closing_entry || ""
+                } failed. Ask a supervisor to resolve or retry it before selling.`
           }
           retry
         />

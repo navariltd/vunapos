@@ -7,30 +7,76 @@ import { RestaurantApp } from "../../features/restaurant/RestaurantApp";
 const state = vi.hoisted(() => ({
   profile: "Katheri Cooler",
   mode: "Retail",
-  session: undefined as undefined | { pos_profile: string; cashier: string; ready: boolean; status: string },
+  session: undefined as
+    | undefined
+    | { pos_profile: string; cashier: string; ready: boolean; status: string },
   loading: false,
   error: null as string | null,
   kiosk: false,
+  get: vi.fn(),
 }));
-vi.mock("../../features/pos/hooks/useBootstrapData", () => ({ useBootstrapData: () => ({ data: { pos_profile: state.profile, pos_mode: state.mode, current_user: "test@navari.co.ke", restaurant_roles: [], can_take_payment: false, is_kiosk_user: state.kiosk } }) }));
-vi.mock("../../features/pos/hooks/usePosSessionStatus", () => ({ usePosSessionStatus: () => ({ session: state.session, isLoading: state.loading, error: state.error, reload: vi.fn() }) }));
-vi.mock("frappe-react-sdk", () => ({ useFrappeGetCall: () => ({}), useFrappePostCall: () => ({ call: vi.fn() }) }));
-vi.mock("../../features/pos/components/PosOpeningEntryDialog", () => ({ PosOpeningEntryDialog: ({ posProfile }: { posProfile: string }) => <div>Open shift: {posProfile}</div> }));
+vi.mock("../../features/pos/hooks/useBootstrapData", () => ({
+  useBootstrapData: () => ({
+    data: {
+      pos_profile: state.profile,
+      pos_mode: state.mode,
+      current_user: "test@navari.co.ke",
+      restaurant_roles: [],
+      can_take_payment: false,
+      is_kiosk_user: state.kiosk,
+    },
+  }),
+}));
+vi.mock("../../features/pos/hooks/usePosSessionStatus", () => ({
+  usePosSessionStatus: () => ({
+    session: state.session,
+    isLoading: state.loading,
+    error: state.error,
+    reload: vi.fn(),
+  }),
+}));
+vi.mock("frappe-react-sdk", () => ({
+  useFrappeGetCall: (...args: unknown[]) => {
+    state.get(...args);
+    return {};
+  },
+  useFrappePostCall: () => ({ call: vi.fn() }),
+}));
+vi.mock("../../features/pos/components/PosOpeningEntryDialog", () => ({
+  PosOpeningEntryDialog: ({ posProfile }: { posProfile: string }) => (
+    <div>Open shift: {posProfile}</div>
+  ),
+}));
 vi.mock("../../lib/cacheEngine", () => ({ hydrate: vi.fn() }));
 
-const render = () => renderToStaticMarkup(<PosOpeningGate><div>Selling workspace</div></PosOpeningGate>);
+const render = () =>
+  renderToStaticMarkup(
+    <PosOpeningGate>
+      <div>Selling workspace</div>
+    </PosOpeningGate>
+  );
 
 describe("personal profile opening gate", () => {
   it("does not bypass opening when changing Retail to Restaurant with ordinary POS roles", () => {
-    for (const [profile, mode] of [["Katheri Cooler", "Retail"], ["Counter 1", "Restaurant"]]) {
+    for (const [profile, mode] of [
+      ["Katheri Cooler", "Retail"],
+      ["Counter 1", "Restaurant"],
+    ]) {
       state.profile = profile;
       state.mode = mode;
-      state.session = { pos_profile: profile, cashier: "test@navari.co.ke", ready: false, status: "OPENING_REQUIRED" };
-      const html = renderToStaticMarkup(<PosModeSwitch
-        retail={<PosOpeningGate>Selling workspace</PosOpeningGate>}
-        restaurant={<RestaurantApp />}
-        kiosk={<div>Kiosk screen</div>}
-      />);
+      state.session = {
+        pos_profile: profile,
+        cashier: "test@navari.co.ke",
+        ready: false,
+        status: "OPENING_REQUIRED",
+      };
+      const html = renderToStaticMarkup(
+        <PosModeSwitch
+          retail={<PosOpeningGate>Selling workspace</PosOpeningGate>}
+          restaurant={<RestaurantApp />}
+          kiosk={<div>Kiosk screen</div>}
+        />
+      );
       expect(html).toContain(`Open shift: ${profile}`);
       expect(html).not.toContain("Selling workspace");
     }
@@ -40,12 +86,19 @@ describe("personal profile opening gate", () => {
     try {
       for (const mode of ["Restaurant", "Retail"]) {
         state.mode = mode;
-        state.session = { pos_profile: state.profile, cashier: "test@navari.co.ke", ready: false, status: "OPENING_REQUIRED" };
-        const html = renderToStaticMarkup(<PosModeSwitch
-          retail={<PosOpeningGate>Selling workspace</PosOpeningGate>}
-          restaurant={<RestaurantApp />}
-          kiosk={<div>Kiosk screen</div>}
-        />);
+        state.session = {
+          pos_profile: state.profile,
+          cashier: "test@navari.co.ke",
+          ready: false,
+          status: "OPENING_REQUIRED",
+        };
+        const html = renderToStaticMarkup(
+          <PosModeSwitch
+            retail={<PosOpeningGate>Selling workspace</PosOpeningGate>}
+            restaurant={<RestaurantApp />}
+            kiosk={<div>Kiosk screen</div>}
+          />
+        );
         expect(html).toBe("<div>Kiosk screen</div>");
       }
     } finally {
@@ -55,7 +108,12 @@ describe("personal profile opening gate", () => {
   it("keeps opening required when switching between profiles with no open session", () => {
     for (const profile of ["Katheri Cooler", "Counter 1", "Katheri Cooler"]) {
       state.profile = profile;
-      state.session = { pos_profile: profile, cashier: "test@navari.co.ke", ready: false, status: "OPENING_REQUIRED" };
+      state.session = {
+        pos_profile: profile,
+        cashier: "test@navari.co.ke",
+        ready: false,
+        status: "OPENING_REQUIRED",
+      };
       const html = render();
       expect(html).toContain(`Open shift: ${profile}`);
       expect(html).not.toContain("Selling workspace");
@@ -69,7 +127,23 @@ describe("personal profile opening gate", () => {
   });
 
   it("opens the workspace after a verified open session", () => {
-    state.session = { pos_profile: state.profile, cashier: "test@navari.co.ke", ready: true, status: "OPEN" };
+    state.session = {
+      pos_profile: state.profile,
+      cashier: "test@navari.co.ke",
+      ready: true,
+      status: "OPEN",
+    };
     expect(render()).toContain("Selling workspace");
+    expect(state.get.mock.lastCall?.[2]).toBeNull();
+  });
+  it("fetches profile choices only when the cashier needs to open a shift", () => {
+    state.session = {
+      pos_profile: state.profile,
+      cashier: "test@navari.co.ke",
+      ready: false,
+      status: "OPENING_REQUIRED",
+    };
+    render();
+    expect(state.get.mock.lastCall?.[2]).toBe("vunapos_assigned_pos_profiles");
   });
 });

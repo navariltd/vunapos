@@ -2,7 +2,7 @@ import frappe
 
 from vunapos.services.checkout_field_service import get_global_checkout_fields
 from vunapos.services.profile_service import get_bootstrap_data as get_bootstrap_data_service
-from vunapos.services.profile_service import get_user_pos_profiles, resolve_pos_profile
+from vunapos.services.profile_service import get_pos_session, get_user_pos_profiles, resolve_pos_profile
 from vunapos.services.workflow_service import apply_pos_workflow_action, get_pos_workflow_actions
 from vunapos.utils.response import failure, success
 
@@ -11,6 +11,18 @@ from vunapos.utils.response import failure, success
 def get_bootstrap_data(pos_profile=None):
 	try:
 		return success(get_bootstrap_data_service(pos_profile=pos_profile))
+	except Exception as exc:
+		return failure(str(exc), code=exc.__class__.__name__)
+
+
+@frappe.whitelist()
+def get_pos_session_status(pos_profile: str):
+	"""Verify the cashier's shift without rebuilding unrelated profile settings."""
+	try:
+		profile = resolve_pos_profile(pos_profile)
+		return success(
+			{"session": get_pos_session(frappe.session.user, profile.name, frappe.utils.now_datetime())}
+		)
 	except Exception as exc:
 		return failure(str(exc), code=exc.__class__.__name__)
 

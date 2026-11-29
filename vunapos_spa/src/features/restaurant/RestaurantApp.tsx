@@ -14,7 +14,6 @@ import {
 } from "../../lib/stores/navigationStore";
 import { InstallPrompt } from "../../components/InstallPrompt";
 import { ConnectivityMonitor } from "../../app/ConnectivityMonitor";
-import { PosOpeningGate } from "../../app/PosOpeningGate";
 import { useBootstrapData } from "../pos/hooks/useBootstrapData";
 import { PosStartupLoading } from "../pos/components/PosStartupLoading";
 import { CloseShiftPage } from "../pos/components/CloseShiftPage";
@@ -41,28 +40,23 @@ import {
 export function RestaurantApp() {
   const bootstrap = useBootstrapData();
   const canTakePayment = Boolean(bootstrap.data?.can_take_payment);
-  const content = needsRestaurantShift(
+  const requireShift = needsRestaurantShift(
     bootstrap.data?.restaurant_roles,
     canTakePayment,
     bootstrap.data?.can_manage_restaurant
-  ) ? (
-    <PosOpeningGate>
-      <RestaurantShell canTakePayment={canTakePayment} />
-    </PosOpeningGate>
-  ) : (
-    <RestaurantShell canTakePayment={false} />
   );
   if (!bootstrap.data) return <PosStartupLoading />;
   return (
     <RestaurantPinProvider
       key={`${bootstrap.data.current_user}:${bootstrap.data.pos_profile}`}
       bootstrap={bootstrap.data}
+      requireShift={requireShift}
       kitchenOnly={isKitchenOnlyUser(
         bootstrap.data.restaurant_roles || [],
         bootstrap.data.can_manage_restaurant
       )}
     >
-      {content}
+      <RestaurantShell canTakePayment={requireShift && canTakePayment} />
     </RestaurantPinProvider>
   );
 }

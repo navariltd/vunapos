@@ -68,6 +68,7 @@ export class VunaApiError extends Error {
 
 export const vunaMethods = {
 	getBootstrapData: "vunapos.api.profile.get_bootstrap_data",
+	getPosSessionStatus: "vunapos.api.profile.get_pos_session_status",
 	getPosProfilesForUser: "vunapos.api.profile.get_pos_profiles_for_user",
 	applyWorkflowAction: "vunapos.api.profile.apply_workflow_action",
 	getWorkflowActions: "vunapos.api.profile.get_workflow_actions",
