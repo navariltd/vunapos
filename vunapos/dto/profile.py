@@ -5,10 +5,40 @@ from frappe.utils import cint
 from vunapos.dto.customer import customer_to_dict
 from vunapos.services.checkout_field_service import get_global_checkout_fields
 from vunapos.services.checkout_queue_service import get_queue_limits
+from vunapos.services.customer_group_service import profile_customer_groups
 from vunapos.services.payment_settings import require_bank_payment_reference
+from vunapos.services.phone_search import profile_isd
 from vunapos.services.pin_settings import get_salesperson_pin_session_minutes
 from vunapos.services.price_list_service import get_permitted_price_lists
+from vunapos.services.restaurant_service import (
+	get_profile_restaurant,
+	kiosk_idle_seconds,
+	kiosk_payment_timing,
+)
+from vunapos.services.restaurant_sound_settings import get_sound_settings
+from vunapos.services.service_type_service import get_profile_service_types
 from vunapos.services.workflow_service import get_pos_workflow_metadata
+
+
+def _restaurant_settings(profile):
+	restaurant = get_profile_restaurant(profile)
+	return {
+		"restaurant": restaurant.name if restaurant else None,
+		"restaurant_name": restaurant.restaurant_name if restaurant else None,
+		"branch": profile.get("vunapos_branch") if restaurant else None,
+		"service_types": get_profile_service_types(profile),
+		"allow_multiple_orders_per_table": bool(
+			cint(restaurant and restaurant.allow_multiple_orders_per_table)
+		),
+		"require_manager_pin_order_cancel": bool(
+			cint(profile.get("vunapos_require_manager_pin_order_cancel"))
+		),
+		"complete_preparation_on_billing": bool(cint(profile.get("vunapos_complete_preparation_on_billing"))),
+		"kiosk_mode": bool(cint(profile.get("vunapos_kiosk_mode"))),
+		"kiosk_payment_timing": kiosk_payment_timing(profile),
+		"kiosk_idle_seconds": kiosk_idle_seconds(profile),
+		"sound_settings": get_sound_settings(profile),
+	}
 
 
 def profile_to_dict(profile, invoice_mode):
@@ -56,6 +86,9 @@ def profile_to_dict(profile, invoice_mode):
 	default_order_type = profile.get("vunapos_default_order_type") or "Sales Invoice"
 	if default_order_type not in ("Sales Invoice", "Sales Order"):
 		default_order_type = "Sales Invoice"
+	pos_mode = profile.get("vunapos_pos_mode") or "Retail"
+	if pos_mode not in ("Retail", "Restaurant"):
+		pos_mode = "Retail"
 
 	return {
 		"name": profile.name,
@@ -85,6 +118,7 @@ def profile_to_dict(profile, invoice_mode):
 		"ignore_pricing_rule": bool(profile.get("ignore_pricing_rule")),
 		"item_prices_include_tax": bool(profile.get("vunapos_item_prices_include_tax")),
 		"default_order_type": default_order_type,
+		"pos_mode": pos_mode,
 		"allow_service_items": bool(profile.get("vunapos_allow_service_items")),
 		"allow_delivery_charges": bool(profile.get("vunapos_allow_delivery_charges")),
 		"allow_delivery_charge_change": bool(profile.get("vunapos_allow_delivery_charge_change")),
@@ -92,6 +126,10 @@ def profile_to_dict(profile, invoice_mode):
 		"allow_order_type_change": enabled("vunapos_allow_order_type_change"),
 		"allow_customer_management": enabled("vunapos_allow_customer_management"),
 		"allow_customer_creation": enabled("vunapos_allow_customer_creation"),
+		# None shows every customer; otherwise the till's search keeps to these groups.
+		"customer_groups": profile_customer_groups(profile),
+		# Lets customer search read 0790 001 011 and +254 790 001 011 as the same number.
+		"phone_isd": profile_isd(profile),
 		"enable_home_customer_selection": bool(profile.get("vunapos_enable_home_customer_selection")),
 		"allow_customer_payments": enabled("vunapos_allow_customer_payments"),
 		"allow_sales_order_payments": enabled("vunapos_allow_customer_payments")
@@ -125,4 +163,5 @@ def profile_to_dict(profile, invoice_mode):
 		"background_submission": queue,
 		"checkout_fields": get_global_checkout_fields(profile),
 		"workflow": get_pos_workflow_metadata(profile),
+		"restaurant": _restaurant_settings(profile) if pos_mode == "Restaurant" else None,
 	}

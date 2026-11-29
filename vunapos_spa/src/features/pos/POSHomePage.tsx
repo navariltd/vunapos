@@ -20,6 +20,7 @@ import {
   navigateToPosPage,
   useNavigationStore,
 } from "../../lib/stores/navigationStore";
+import { printHtml } from "../../lib/printHtml";
 import {
   getItemDetails,
   getCustomerAddresses,
@@ -39,8 +40,8 @@ import { CheckoutDialog } from "./components/CheckoutDialog";
 import { CloseShiftPage } from "./components/CloseShiftPage";
 import { InvoicesPage } from "./components/InvoicesPage";
 import { InvoiceDetailsPage } from "./components/InvoiceDetailsPage";
-import { ItemGrid } from "./components/ItemGrid";
-import { ItemSearch, type CatalogueView } from "./components/ItemSearch";
+import { SellingWorkspace } from "./components/SellingWorkspace";
+import type { CatalogueView } from "./components/ItemSearch";
 import { UserProfilePage } from "./components/UserProfilePage";
 import { BarcodeScannerDialog } from "./components/BarcodeScannerDialog";
 import {
@@ -65,7 +66,6 @@ import { useCustomerLoyalty } from "./hooks/useCustomerLoyalty";
 import { getActiveCustomer, useCartStore } from "./stores/cartStore";
 import { useUiFeedbackStore } from "./stores/uiFeedbackStore";
 import { hydrate } from "../../lib/cacheEngine";
-import { printHtml } from "../../lib/printHtml";
 import type { OrderType } from "../../components/layout/Header";
 
 type POSHomePageProps = {
@@ -76,7 +76,6 @@ type POSHomePageProps = {
 	onSalespersonVerified?: (salesperson: { name: string; displayName: string; token: string; expiresIn: number }) => void;
   onLockSalesperson?: () => void;
 };
-
 
 function getCheckoutErrorMessage(error: unknown) {
   if (error instanceof VunaApiError) {
@@ -259,16 +258,26 @@ export function POSHomePage({
   const customerAddressesCall = useFrappePostCall(vunaMethods.getCustomerAddresses);
   const checkoutLinkOptionsCall = useFrappePostCall(vunaMethods.searchCheckoutLinkOptions);
   const activeCustomerName = activeCustomer?.customer;
+  const [addressContext, setAddressContext] = useState<{
+    customer: string | undefined;
+    posProfile: string | undefined;
+  }>({ customer: undefined, posProfile: undefined });
+
+  // Reset before children render so a new customer/profile never sees stale
+  // addresses or a shipping selection from the previous request.
+  if (
+    addressContext.customer !== activeCustomerName ||
+    addressContext.posProfile !== bootstrap.data?.pos_profile
+  ) {
+    setAddressContext({ customer: activeCustomerName, posProfile: bootstrap.data?.pos_profile });
+    setCustomerAddresses([]);
+    setCustomerAddressesCustomer(null);
+    setShippingAddressName("");
+    setCustomerAddressesLoading(Boolean(activeCustomerName));
+  }
 
   useEffect(() => {
-    if (!activeCustomerName) {
-      setCustomerAddresses([]);
-      setCustomerAddressesCustomer(null);
-      setShippingAddressName("");
-      setCustomerAddressesLoading(false);
-      return;
-    }
-    setCustomerAddressesLoading(true);
+    if (!activeCustomerName) return;
     let cancelled = false;
     void getCustomerAddresses(customerAddressesCall.call, {
       pos_profile: bootstrap.data?.pos_profile,
@@ -1079,6 +1088,7 @@ export function POSHomePage({
             <CustomersPage
               posProfile={bootstrap.data?.pos_profile}
               defaultCurrency={bootstrap.data?.currency}
+              allowCustomerCreation={allowCustomerCreation}
             />
           )
         ) : (
@@ -1104,31 +1114,11 @@ export function POSHomePage({
       ) : activePage === "Profile" ? (
         <UserProfilePage bootstrap={bootstrap.data} />
       ) : (
-        <div className="grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_clamp(32rem,32vw,38rem)]">
-          <section className="flex min-w-0 min-h-0 flex-col p-4">
-            <ItemSearch
-              scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
-              isLoading={items.isLoading}
-              value={itemSearchQuery}
-              onChange={setItemSearchQuery}
-              onScan={handleScanBarcode}
-              onOpenCamera={() => setIsBarcodeScannerOpen(true)}
-              view={catalogueView}
-              onViewChange={setCatalogueView}
-            />
-            <div data-pos-scroll className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-              <ItemGrid
-                currency={bootstrap.data?.currency}
-                hideImages={bootstrap.data?.hide_images}
-                ignoreStock={effectiveOrderType === "Sales Order"}
-                isLoading={items.isLoading}
-                items={items.items}
-                pendingItemCode={pendingItemCode}
-                onAddItem={handleAddItem}
-                view={catalogueView}
-              />
-            </div>
-          </section>
+        <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
+          onScan={handleScanBarcode} onOpenCamera={() => setIsBarcodeScannerOpen(true)}
+          view={catalogueView} onViewChange={setCatalogueView} isLoading={items.isLoading}
+          items={items.items} currency={bootstrap.data?.currency} hideImages={bootstrap.data?.hide_images}
+          ignoreStock={effectiveOrderType === "Sales Order"} pendingItemCode={pendingItemCode} onAddItem={handleAddItem}>
           <CartPanel
             allowCustomerCreation={allowCustomerCreation}
             allowPriceListSwitching={bootstrap.data?.allow_price_list_switching}
@@ -1181,7 +1171,7 @@ export function POSHomePage({
               cartActions.updateCartItemSerialAllocations
             }
           />
-        </div>
+        </SellingWorkspace>
       )}
 
       {activePage === "Home" ? (

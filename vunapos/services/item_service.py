@@ -707,7 +707,14 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 
 
 def _search_items_uncached(
-	query=None, pos_profile=None, customer=None, price_list=None, limit=None, since=None
+	query=None,
+	pos_profile=None,
+	customer=None,
+	price_list=None,
+	limit=None,
+	since=None,
+	item_groups=None,
+	item_codes=None,
 ):
 	profile = resolve_pos_profile(pos_profile)
 	customer = customer or profile.customer
@@ -727,6 +734,10 @@ def _search_items_uncached(
 	# first and choose its concrete variant in the variant picker; barcode scans
 	# still resolve an exact variant through the separate fallback lookup below.
 	filters = {"disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0}
+	if item_groups is not None:
+		# Restaurant menus pass the resolved item groups. An empty list means
+		# nothing is on the menu, so it must not fall through to "no filter".
+		filters["item_group"] = ["in", list(item_groups) or [""]]
 	query_filters = dict(filters)
 	query_filters["variant_of"] = ["is", "not set"]
 	or_filters = []
@@ -784,6 +795,9 @@ def _search_items_uncached(
 				)
 			)
 		query_filters["name"] = ["in", list(changed_item_codes) or [""]]
+	if item_codes is not None:
+		query_filters["name"] = ["in", list(item_codes) or [""]]
+		query_filters.pop("variant_of", None)
 	get_all_args = {
 		"doctype": "Item",
 		"filters": query_filters,
@@ -885,10 +899,21 @@ def _search_items_uncached(
 	]
 
 
-def search_items(query=None, pos_profile=None, customer=None, price_list=None, limit=None, since=None):
+def search_items(
+	query=None,
+	pos_profile=None,
+	customer=None,
+	price_list=None,
+	limit=None,
+	since=None,
+	item_groups=None,
+	item_codes=None,
+):
 	"""Search the POS catalogue, using a short-lived Redis snapshot for stable reads."""
 	if since or frappe.flags.in_test:
-		return _search_items_uncached(query, pos_profile, customer, price_list, limit, since)
+		return _search_items_uncached(
+			query, pos_profile, customer, price_list, limit, since, item_groups, item_codes
+		)
 	profile = resolve_pos_profile(pos_profile)
 	resolved_customer = customer or profile.customer
 	resolved_price_list = resolve_price_list(
@@ -901,11 +926,15 @@ def search_items(query=None, pos_profile=None, customer=None, price_list=None, l
 		resolved_customer,
 		resolved_price_list,
 		cint(limit),
+		item_groups,
+		item_codes,
 	)
 	cached = get_catalogue_cache(key)
 	if cached is not None:
 		return cached
-	result = _search_items_uncached(query, profile.name, resolved_customer, resolved_price_list, limit, None)
+	result = _search_items_uncached(
+		query, profile.name, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
+	)
 	set_catalogue_cache(key, result)
 	return result
 
@@ -968,6 +997,22 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 		attributes.setdefault(row.parent, []).append(
 			{"attribute": row.attribute, "value": row.attribute_value}
 		)
+	variant_items = [
+		{
+			**_to_item_payload(row.name, profile, price_list=price_list),
+			"attributes": attributes.get(row.name, []),
+		}
+		for row in variants
+	]
+	if profile.get("vunapos_pos_mode") == "Restaurant" and profile.get("vunapos_restaurant"):
+		from vunapos.services.kitchen_service import classify_items
+
+		classify_items(profile.vunapos_restaurant, variant_items, branch=profile.vunapos_branch)
+		from vunapos.services.restaurant_availability_service import annotate
+
+		# This endpoint has no table context: apply item/template pauses here;
+		# exact floor station availability is rechecked on restaurant placement.
+		annotate(profile.vunapos_restaurant, profile.vunapos_branch, variant_items, all_floors=True)
 	return {
 		"template": {
 			"item_code": template.name,
@@ -975,11 +1020,5 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 			"description": template.description,
 			"variant_based_on": template.variant_based_on,
 		},
-		"variants": [
-			{
-				**_to_item_payload(row.name, profile, price_list=price_list),
-				"attributes": attributes.get(row.name, []),
-			}
-			for row in variants
-		],
+		"variants": variant_items,
 	}

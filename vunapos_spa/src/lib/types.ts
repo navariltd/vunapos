@@ -109,6 +109,39 @@ export type CachedPaymentMode = {
 	requires_reference?: boolean;
 };
 
+// Restaurant settings from vunapos/dto/profile.py (_restaurant_settings).
+export type CachedServiceType = {
+	name: string;
+	service_type_name: string;
+	requires_table: boolean;
+	display_order: number;
+	description?: string | null;
+	price_list?: string | null;
+	taxes_and_charges?: string | null;
+	is_default: boolean;
+};
+
+export type CachedRestaurantSettings = {
+	sound_settings?: RestaurantSoundSettings;
+	restaurant_name?: string | null;
+	service_types: CachedServiceType[];
+	allow_multiple_orders_per_table: boolean;
+	require_manager_pin_order_cancel: boolean;
+	complete_preparation_on_billing?: boolean;
+	// A self-service kiosk profile (see features/kiosk).
+	kiosk_mode?: boolean;
+	kiosk_payment_timing?: KioskPaymentTiming;
+	kiosk_idle_seconds?: number;
+};
+
+export type KioskPaymentTiming = "Pay at the counter first" | "Bill at the end";
+
+export type RestaurantSoundSettings = Record<"newKot" | "ready", {
+	enabled: boolean;
+	tone: "chime" | "bell" | "double-beep" | "soft-ding";
+	volume: number;
+}>;
+
 export type CachedProfile = {
 	name: string;
 	company?: string;
@@ -135,6 +168,7 @@ export type CachedProfile = {
 	ignore_pricing_rule?: boolean;
 	item_prices_include_tax?: boolean;
 	default_order_type?: "Sales Invoice" | "Sales Order";
+	pos_mode?: "Retail" | "Restaurant";
 	allow_service_items?: boolean;
 	allow_delivery_charges?: boolean;
 	allow_delivery_charge_change?: boolean;
@@ -142,6 +176,10 @@ export type CachedProfile = {
 	allow_order_type_change?: boolean;
 	allow_customer_management?: boolean;
 	allow_customer_creation?: boolean;
+	// The POS Profile's Customer Groups and their descendants; null shows every customer.
+	customer_groups?: string[] | null;
+	// The company country's dialling code digits, e.g. "254".
+	phone_isd?: string;
 	allow_customer_payments?: boolean;
 	allow_sales_order_payments?: boolean;
 	allow_payment_reconciliation?: boolean;
@@ -178,6 +216,14 @@ export type CachedProfile = {
 	salesperson_pin_session_minutes?: number;
 	pin_users?: Array<{ sales_person: string; display_name?: string; role: "Salesperson" | "Manager" }>;
 	taxes_and_charges?: string | null;
+	// Null on Retail profiles.
+	restaurant?: CachedRestaurantSettings | null;
+	// User-level, sent with the profile: true only with the VunaPOS Cashier role.
+	can_take_payment?: boolean;
+	can_manage_restaurant?: boolean;
+	restaurant_roles?: string[];
+	// A kiosk device's login: the VunaPOS Kiosk role and no staff role.
+	is_kiosk_user?: boolean;
 };
 
 export type CachedPosSession = {

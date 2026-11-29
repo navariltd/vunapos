@@ -2,15 +2,18 @@ import type { ReactNode } from "react";
 
 import { Header, type OrderType, type WorkspaceMode } from "./Header";
 import { BottomNav, Sidebar } from "./Sidebar";
-import type { NavFeatureFlags } from "./Sidebar";
+import type { NavFeatureFlags, PosMode } from "./Sidebar";
 
 type AppShellProps = {
+  headerActions?: ReactNode;
   allowOrderTypeChange?: boolean;
   children: ReactNode;
+  kitchenPrintWorker?: ReactNode;
   cashier?: string;
   features?: NavFeatureFlags;
-  onOrderTypeChange: (orderType: WorkspaceMode) => void;
-  orderType: WorkspaceMode;
+  mode?: PosMode;
+  onOrderTypeChange?: (orderType: WorkspaceMode) => void;
+  orderType?: WorkspaceMode;
   allowMaterialRequests?: boolean;
   defaultOrderType?: OrderType;
   posProfile?: string;
@@ -22,10 +25,13 @@ type AppShellProps = {
 };
 
 export function AppShell({
+  headerActions,
   allowOrderTypeChange,
   cashier,
   children,
+  kitchenPrintWorker,
   features,
+  mode = "Retail",
   onOrderTypeChange,
   allowMaterialRequests,
   defaultOrderType,
@@ -40,6 +46,7 @@ export function AppShell({
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
       <Header
+        actions={headerActions}
         allowOrderTypeChange={allowOrderTypeChange}
         orderType={orderType}
         onOrderTypeChange={onOrderTypeChange}
@@ -50,10 +57,12 @@ export function AppShell({
         salespersonLocked={salespersonLocked}
         onLockSalesperson={onLockSalesperson}
       />
+      {kitchenPrintWorker}
       <div className="flex min-h-0 flex-1">
         <Sidebar
           cashier={cashier}
           features={features}
+          mode={mode}
           posProfile={posProfile}
           warehouse={warehouse}
         />
@@ -61,7 +70,7 @@ export function AppShell({
           {children}
         </main>
       </div>
-      <BottomNav features={features} />
+      <BottomNav features={features} mode={mode} />
     </div>
   );
 }

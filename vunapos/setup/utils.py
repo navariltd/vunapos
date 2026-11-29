@@ -1,7 +1,151 @@
 import frappe
 from erpnext.setup.utils import enable_all_roles_and_domains
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from frappe.permissions import setup_custom_perms
 from frappe.utils import now_datetime
+
+POS_MODES = ("Retail", "Restaurant")
+DEFAULT_POS_MODE = "Retail"
+RESTAURANT_MANAGER_ROLE = "VunaPOS Restaurant Manager"
+CASHIER_ROLE = "VunaPOS Cashier"
+WAITER_ROLE = "VunaPOS Waiter"
+KITCHEN_ROLE = "VunaPOS Kitchen User"
+# The login of a self-service kiosk device. It has no Desk access.
+KIOSK_ROLE = "VunaPOS Kiosk"
+# Display order: the Profile page lists a user's roles in this order.
+RESTAURANT_ROLES = (WAITER_ROLE, CASHIER_ROLE, KITCHEN_ROLE, RESTAURANT_MANAGER_ROLE, KIOSK_ROLE)
+KIOSK_PAY_FIRST = "Pay at the counter first"
+KIOSK_BILL_AT_END = "Bill at the end"
+KIOSK_PAYMENT_TIMINGS = (KIOSK_PAY_FIRST, KIOSK_BILL_AT_END)
+DEFAULT_KIOSK_IDLE_SECONDS = 90
+
+_READ = {"read": 1}
+# Catalogue pricing (ERPNext's apply_pricing_rule) needs doctype-level read on
+# the invoice doctype. "Only if creator" passes that check without exposing
+# invoices to users who never create any.
+_OWN_INVOICE_READ = {"read": 1, "if_owner": 1}
+_BILLING = {"read": 1, "write": 1, "create": 1, "submit": 1, "print": 1}
+# A restaurant order is a Sales Order that every till of the restaurant works
+# on, so these rights are not limited to the creator. ERPNext's Update Items
+# (used to change lines) checks write and create on the order.
+_ORDERS = {"read": 1, "write": 1, "create": 1, "submit": 1, "print": 1}
+_SHIFT = {"read": 1, "write": 1, "create": 1, "submit": 1}
+_RESERVATIONS = {"read": 1, "create": 1, "submit": 1, "cancel": 1}
+# The kiosk only places orders: it creates them and reads its own. The server submits
+# them after its checks, so a kiosk login cannot edit or submit an order through the API.
+_KIOSK_ORDERS = {"read": 1, "create": 1, "print": 1, "if_owner": 1}
+# Staff add guests while taking an order; they can't edit existing customers.
+CUSTOMER_CREATE = {"read": 1, "create": 1}
+_MENU_READS = {
+	"Branch": _READ,
+	"POS Profile": _READ,
+	"Item": _READ,
+	"Customer": _READ,
+	# Pricing an order (preview and checkout) resolves the customer's receivable
+	# account; ERPNext only needs "select" for that, not read.
+	"Account": {"select": 1},
+}
+
+# Grants on Frappe/ERPNext doctypes, so each role works without Sales User or
+# Accounts User. Permissions on VunaPOS doctypes live in their DocType JSON.
+ROLE_PERMISSIONS = {
+	KITCHEN_ROLE: {
+		**_MENU_READS,
+		"Sales Invoice": _OWN_INVOICE_READ,
+		"POS Invoice": _OWN_INVOICE_READ,
+	},
+	"Sales User": {"Branch": _READ},
+	WAITER_ROLE: {
+		**_MENU_READS,
+		"Customer": CUSTOMER_CREATE,
+		"POS Opening Entry": _SHIFT,
+		"POS Closing Entry": _SHIFT,
+		"Payment Entry": {"read": 1, "if_owner": 1},
+		"Sales Order": _ORDERS,
+		"Stock Reservation Entry": _RESERVATIONS,
+		"Sales Invoice": _OWN_INVOICE_READ,
+		"POS Invoice": _OWN_INVOICE_READ,
+	},
+	RESTAURANT_MANAGER_ROLE: {
+		**_MENU_READS,
+		"Customer": CUSTOMER_CREATE,
+		"POS Opening Entry": _SHIFT,
+		"POS Closing Entry": _SHIFT,
+		"Payment Entry": {"read": 1, "if_owner": 1},
+		"Branch": {"read": 1, "create": 1, "write": 1},
+		"Sales Order": {**_ORDERS, "cancel": 1},
+		"Stock Reservation Entry": _RESERVATIONS,
+		"Sales Invoice": _OWN_INVOICE_READ,
+		"POS Invoice": _OWN_INVOICE_READ,
+	},
+	CASHIER_ROLE: {
+		**_MENU_READS,
+		"Customer": CUSTOMER_CREATE,
+		"Sales Order": _ORDERS,
+		"Stock Reservation Entry": _RESERVATIONS,
+		"Sales Invoice": _BILLING,
+		"POS Invoice": _BILLING,
+		"POS Opening Entry": _SHIFT,
+		"POS Closing Entry": _SHIFT,
+		# Closing a shift lists the cashier's own customer receipts.
+		"Payment Entry": {"read": 1, "if_owner": 1},
+	},
+	KIOSK_ROLE: {
+		**_MENU_READS,
+		"Sales Order": _KIOSK_ORDERS,
+		# "Bill at the end" sends a kiosk order to the kitchen, which reserves its stock.
+		# Submitting a reservation saves it again, which needs write.
+		"Stock Reservation Entry": {"read": 1, "write": 1, "create": 1, "submit": 1, "if_owner": 1},
+		"Sales Invoice": _OWN_INVOICE_READ,
+		"POS Invoice": _OWN_INVOICE_READ,
+	},
+}
+
+
+def ensure_vunapos_roles():
+	for role in RESTAURANT_ROLES:
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc(
+				{"doctype": "Role", "role_name": role, "desk_access": int(role != KIOSK_ROLE)}
+			).insert(ignore_permissions=True)
+	# DocType sync creates the role first, with Desk access. A kiosk login must never reach
+	# Desk, and lands on the kiosk screen after signing in.
+	kiosk = frappe.db.get_value("Role", KIOSK_ROLE, ["desk_access", "home_page"], as_dict=True)
+	if kiosk.desk_access or not kiosk.home_page:
+		frappe.db.set_value("Role", KIOSK_ROLE, {"desk_access": 0, "home_page": kiosk.home_page or "vunapos"})
+	for role, grants in ROLE_PERMISSIONS.items():
+		for doctype, flags in grants.items():
+			_ensure_role_permission(doctype, role, flags)
+
+
+def _ensure_role_permission(doctype, role, flags):
+	"""Add a level 0 rule for the role, unless the site already has one.
+
+	An existing rule is left alone, so changes made in Role Permissions Manager
+	survive migrate.
+	"""
+	if not frappe.db.exists("DocType", doctype):
+		return
+	if frappe.db.exists("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}):
+		return
+	# The first Custom DocPerm replaces a doctype's standard rules, so copy those
+	# first; existing roles keep exactly the access they had.
+	setup_custom_perms(doctype)
+	frappe.get_doc(
+		{
+			"doctype": "Custom DocPerm",
+			"parent": doctype,
+			"parenttype": "DocType",
+			"parentfield": "permissions",
+			"role": role,
+			"permlevel": 0,
+			# Custom DocPerm defaults read and export to 1; grant only the listed rights.
+			"read": 0,
+			"export": 0,
+			**flags,
+		}
+	).insert(ignore_permissions=True)
+	frappe.clear_cache(doctype=doctype)
 
 
 def ensure_vunapos_custom_fields():
@@ -9,8 +153,41 @@ def ensure_vunapos_custom_fields():
 		custom_field = f"POS Profile-{fieldname}"
 		if frappe.db.exists("Custom Field", custom_field):
 			frappe.delete_doc("Custom Field", custom_field, ignore_permissions=True)
+	ensure_vunapos_roles()
 	custom_fields = {
 		"Stock Entry": [
+			{
+				"fieldname": "vunapos_remake_manufacture_entry",
+				"label": "Replacement Manufacture Entry",
+				"fieldtype": "Link",
+				"options": "Stock Entry",
+				"read_only": 1,
+				"hidden": 1,
+			},
+			{
+				"fieldname": "vunapos_remake_ticket",
+				"label": "Replacement Ticket",
+				"fieldtype": "Link",
+				"options": "Kitchen Order Ticket",
+				"read_only": 1,
+				"hidden": 1,
+			},
+			{
+				"fieldname": "vunapos_stopped_ticket",
+				"label": "Stopped Preparation Ticket",
+				"fieldtype": "Link",
+				"options": "Kitchen Order Ticket",
+				"read_only": 1,
+				"hidden": 1,
+			},
+			{
+				"fieldname": "vunapos_remake_work_order",
+				"label": "Replacement Work Order",
+				"fieldtype": "Link",
+				"options": "Work Order",
+				"read_only": 1,
+				"hidden": 1,
+			},
 			{
 				"fieldname": "vunapos_created_in_pos",
 				"label": "Created through POS",
@@ -101,6 +278,15 @@ def ensure_vunapos_custom_fields():
 				"no_copy": 1,
 			},
 		],
+		"Branch": [
+			{
+				"fieldname": "vunapos_company",
+				"label": "Company",
+				"fieldtype": "Link",
+				"options": "Company",
+				"insert_after": "branch",
+			},
+		],
 		"POS Profile": [
 			{
 				"fieldname": "vunapos_stock_operations_section",
@@ -122,6 +308,237 @@ def ensure_vunapos_custom_fields():
 				"default": "0",
 				"insert_after": "vunapos_allow_stock_requests",
 				"description": "Receive stock transfers targeted at this profile's warehouse. Stock Entry permissions still apply.",
+			},
+			{
+				"fieldname": "custom_run_kitchen_print_worker_on_pos",
+				"label": "Print Kitchen Tickets from POS Terminal",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_restaurant_section",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"description": "Allow an opted-in terminal with kitchen permissions to print while the POS is open.",
+			},
+			{
+				"fieldname": "vunapos_pos_mode_section",
+				"label": "POS Mode",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_tab",
+			},
+			{
+				"fieldname": "vunapos_pos_mode",
+				"label": "POS Mode",
+				"fieldtype": "Select",
+				"options": "\n".join(POS_MODES),
+				"default": DEFAULT_POS_MODE,
+				"reqd": 1,
+				"insert_after": "vunapos_pos_mode_section",
+				"description": "Choose the VunaPOS interface for this profile. Restaurant enables floor plans and table service.",
+			},
+			{
+				"fieldname": "vunapos_restaurant_section",
+				"label": "Restaurant",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_pos_mode",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+			},
+			{
+				"fieldname": "vunapos_restaurant",
+				"label": "Restaurant",
+				"fieldtype": "Link",
+				"options": "Restaurant",
+				"insert_after": "vunapos_restaurant_section",
+				"mandatory_depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+			},
+			{
+				"fieldname": "vunapos_branch",
+				"label": "Restaurant Branch",
+				"fieldtype": "Link",
+				"options": "Branch",
+				"insert_after": "vunapos_restaurant",
+				"fetch_from": "",
+				"read_only": 0,
+				"mandatory_depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+			},
+			{
+				"fieldname": "vunapos_require_manager_pin_order_cancel",
+				"label": "Require Manager PIN to Cancel Orders",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_require_manager_pin_item_removal",
+				"default": "0",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"description": "Require manager approval before staff can cancel a restaurant order. Independent of item removal approval.",
+			},
+			{
+				"fieldname": "vunapos_complete_preparation_on_billing",
+				"label": "Complete Preparation on Billing",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_branch",
+				"default": "0",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"description": "Allow this profile's cashier to bill orders the kitchen has not finished: checkout posts the remaining material transfers and manufacture. Kitchen tickets keep their status, and the kitchen still accepts, starts, readies and serves them without moving stock again. Native stock, tracking, inspection and Job Card checks still apply.",
+			},
+			{
+				"fieldname": "vunapos_kiosk_section",
+				"label": "Kiosk",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_ready_sound_volume",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+			},
+			{
+				"fieldname": "vunapos_kiosk_mode",
+				"label": "Kiosk Mode",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_kiosk_section",
+				"default": "0",
+				"description": "A self-service screen for users with the VunaPOS Kiosk role.",
+			},
+			{
+				"fieldname": "vunapos_kiosk_payment_timing",
+				"label": "Kiosk Payment Timing",
+				"fieldtype": "Select",
+				"options": "\n".join(KIOSK_PAYMENT_TIMINGS),
+				"default": KIOSK_PAY_FIRST,
+				"insert_after": "vunapos_kiosk_mode",
+				"depends_on": "eval:doc.vunapos_kiosk_mode",
+				"mandatory_depends_on": "eval:doc.vunapos_kiosk_mode",
+				"description": (
+					"Pay at the counter first: the kitchen starts once a cashier confirms payment. "
+					"Bill at the end: orders go to the kitchen straight away and are billed when the guests leave."
+				),
+			},
+			{
+				"fieldname": "vunapos_kiosk_idle_seconds",
+				"label": "Kiosk Idle Reset (Seconds)",
+				"fieldtype": "Int",
+				"default": str(DEFAULT_KIOSK_IDLE_SECONDS),
+				"insert_after": "vunapos_kiosk_payment_timing",
+				"depends_on": "eval:doc.vunapos_kiosk_mode",
+				"description": "After this much inactivity the kiosk asks whether the customer is still there, then starts over 15 seconds later.",
+			},
+			{
+				"fieldname": "vunapos_kiosk_column_break",
+				"fieldtype": "Column Break",
+				"insert_after": "vunapos_kiosk_idle_seconds",
+			},
+			{
+				"fieldname": "vunapos_kiosk_service_types",
+				"label": "Kiosk Service Types",
+				"fieldtype": "Table MultiSelect",
+				"options": "Restaurant Service Type Assignment",
+				"insert_after": "vunapos_kiosk_column_break",
+				"depends_on": "eval:doc.vunapos_kiosk_mode",
+				"mandatory_depends_on": "eval:doc.vunapos_kiosk_mode",
+				"description": "For example Dine In and Takeaway. Each must be offered at this restaurant branch.",
+			},
+			{
+				"fieldname": "vunapos_kiosk_floors",
+				"label": "Kiosk Floors",
+				"fieldtype": "Table MultiSelect",
+				"options": "Restaurant Menu Floor",
+				"insert_after": "vunapos_kiosk_service_types",
+				"depends_on": "eval:doc.vunapos_kiosk_mode",
+				"description": "Leave empty to offer every floor of the restaurant branch.",
+			},
+			{
+				"fieldname": "vunapos_waste_expense_account",
+				"label": "Waste Expense Account",
+				"fieldtype": "Link",
+				"options": "Account",
+				"insert_after": "vunapos_complete_preparation_on_billing",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"description": "Expense ledger for reviewed ingredient losses during stopped preparation and for recorded food waste.",
+			},
+			{
+				"fieldname": "vunapos_cancellation_charge_item",
+				"label": "Cancellation Charge Item",
+				"fieldtype": "Link",
+				"options": "Item",
+				"insert_after": "vunapos_waste_expense_account",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+				"description": "Non-stock sales item used when a manager retains the charge for unfinished food; its normal tax settings apply.",
+			},
+			{
+				"fieldname": "vunapos_qr_section",
+				"label": "QR Table Ordering",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_kiosk_floors",
+				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
+			},
+			{
+				"fieldname": "vunapos_qr_ordering",
+				"label": "QR Table Ordering",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_qr_section",
+				"default": "0",
+				"description": (
+					"Guests scan a table's QR code and send an order from their phone. Staff accept it "
+					"before it reaches the kitchen. Covers every table of this restaurant branch; "
+					"only one profile per branch can have it."
+				),
+			},
+			{
+				"fieldname": "vunapos_qr_service_type",
+				"label": "QR Service Type",
+				"fieldtype": "Link",
+				"options": "Restaurant Service Type",
+				"insert_after": "vunapos_qr_ordering",
+				"depends_on": "eval:doc.vunapos_qr_ordering",
+				"mandatory_depends_on": "eval:doc.vunapos_qr_ordering",
+				"description": "QR orders are recorded as this service type, for example Dine In. It must use tables.",
+			},
+			{
+				"fieldname": "vunapos_qr_column_break",
+				"fieldtype": "Column Break",
+				"insert_after": "vunapos_qr_service_type",
+			},
+			{
+				"fieldname": "vunapos_qr_user",
+				"label": "QR Ordering User",
+				"fieldtype": "Link",
+				"options": "User",
+				"read_only": 1,
+				"no_copy": 1,
+				"insert_after": "vunapos_qr_column_break",
+				"depends_on": "eval:doc.vunapos_qr_user",
+				"description": "Created automatically. Guest QR orders are placed as this user, which can never sign in.",
+			},
+			{
+				# Defined in custom/pos_profile.json; re-anchored here so POS Mode
+				# stays first in the VunaPOS tab after a customisation sync.
+				"fieldname": "vunapos_sales_section",
+				"label": "Sales Settings",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_restaurant",
+			},
+			{
+				"fieldname": "vunapos_default_customer_group",
+				"label": "Default Customer Group",
+				"fieldtype": "Link",
+				"options": "Customer Group",
+				"insert_after": "vunapos_allow_customer_creation",
+				"depends_on": "eval:doc.vunapos_allow_customer_creation",
+				"description": (
+					"Group for customers created at this till. If the Customer Groups table has rows, "
+					"it must be one of them or a group under one. If blank, the till uses the only "
+					"Customer Groups row, or else the Selling Settings default when the till shows that group."
+				),
+			},
+			{
+				"fieldname": "vunapos_default_customer_territory",
+				"label": "Default Customer Territory",
+				"fieldtype": "Link",
+				"options": "Territory",
+				"insert_after": "vunapos_default_customer_group",
+				"depends_on": "eval:doc.vunapos_allow_customer_creation",
+				"description": "Territory for customers created at this till. Falls back to Selling Settings.",
+			},
+			{
+				# Defined in custom/pos_profile.json; re-anchored after the customer
+				# defaults so they stay in the first operations column.
+				"fieldname": "vunapos_operations_column_break",
+				"fieldtype": "Column Break",
+				"insert_after": "vunapos_default_customer_territory",
 			},
 			{
 				"fieldname": "vunapos_home_screen_section",
@@ -776,11 +1193,315 @@ def ensure_vunapos_custom_fields():
 			},
 		],
 	}
+	for invoice_doctype in ("Sales Invoice", "POS Invoice"):
+		custom_fields[invoice_doctype].extend(_restaurant_invoice_fields())
+	custom_fields["Sales Order"].extend(_restaurant_order_fields())
+	custom_fields["Sales Order"].append(
+		{
+			"fieldname": "vunapos_restaurant_session",
+			"label": "Restaurant Session",
+			"fieldtype": "Link",
+			"options": "Restaurant Session",
+			"read_only": 1,
+			"no_copy": 1,
+			"insert_after": "vunapos_restaurant",
+			"search_index": 1,
+		}
+	)
+	custom_fields["Sales Order Item"] = _restaurant_order_item_fields()
+	custom_fields["Item"] = [
+		{"fieldname": "vunapos_restaurant_tab", "fieldtype": "Tab Break", "label": "Restaurant"},
+		{
+			"fieldname": "vunapos_restaurant_options_override",
+			"fieldtype": "Check",
+			"label": "Override Template Restaurant Options",
+			"default": "0",
+			"depends_on": "eval:doc.variant_of",
+			"insert_after": "vunapos_restaurant_tab",
+			"description": "Use only this variant's settings, even if both tables below are empty.",
+		},
+		{
+			"fieldname": "vunapos_restaurant_modifiers",
+			"fieldtype": "Table",
+			"label": "Modifier Groups",
+			"options": "Restaurant Item Modifier",
+			"insert_after": "vunapos_restaurant_options_override",
+			"description": "Reusable preparation choices, such as sugar preference or milk choice. Variants inherit template settings unless configured here or overridden.",
+		},
+		{
+			"fieldname": "vunapos_restaurant_addons_section",
+			"fieldtype": "Section Break",
+			"label": "Add-ons",
+			"insert_after": "vunapos_restaurant_modifiers",
+		},
+		{
+			"fieldname": "vunapos_restaurant_addons",
+			"fieldtype": "Table",
+			"label": "Optional Add-ons",
+			"options": "Restaurant Item Addon",
+			"insert_after": "vunapos_restaurant_addons_section",
+			"description": "Extras linked to ERPNext Items, priced using the transaction's selling price list. These choices are optional and apply per main selling unit.",
+		},
+	]
+	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults, sound_custom_fields
+
+	custom_fields["POS Settings"].extend(sound_custom_fields())
+	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
 	create_custom_fields(custom_fields, ignore_validate=True)
 	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
 
 	ensure_bank_payment_reference_default()
+	ensure_sound_defaults()
+	from vunapos.services.restaurant_service import backfill_branch_companies
+
+	backfill_branch_companies()
 	ensure_sales_invoice_stock_reservation_option()
+	ensure_default_service_types()
+
+
+def _restaurant_order_fields():
+	"""A restaurant order is a Sales Order carrying these fields (see restaurant_order_service).
+
+	All are no_copy, so duplicating or amending one in Desk makes a plain Sales
+	Order rather than a second open order on the same table.
+	"""
+
+	def field(fieldname, label, fieldtype, insert_after, **values):
+		return {
+			"fieldname": fieldname,
+			"label": label,
+			"fieldtype": fieldtype,
+			"insert_after": insert_after,
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+			**values,
+		}
+
+	return [
+		{
+			"fieldname": "vunapos_restaurant_order_section",
+			"label": "Restaurant Order",
+			"fieldtype": "Section Break",
+			"insert_after": "vunapos_session_verified_at",
+			"depends_on": "eval:doc.vunapos_restaurant",
+		},
+		field(
+			"vunapos_restaurant",
+			"Restaurant",
+			"Link",
+			"vunapos_restaurant_order_section",
+			options="Restaurant",
+			allow_on_submit=0,
+			search_index=1,
+		),
+		field(
+			"vunapos_branch",
+			"Branch",
+			"Link",
+			"vunapos_restaurant",
+			options="Branch",
+			allow_on_submit=0,
+			search_index=1,
+		),
+		field(
+			"vunapos_service_type",
+			"Service Type",
+			"Link",
+			"vunapos_restaurant",
+			options="Restaurant Service Type",
+		),
+		field(
+			"vunapos_restaurant_table",
+			"Table",
+			"Link",
+			"vunapos_service_type",
+			options="Restaurant Table",
+			search_index=1,
+		),
+		field("vunapos_pax", "Guests", "Int", "vunapos_restaurant_table", read_only=0),
+		field("vunapos_waiter", "Waiter", "Link", "vunapos_pax", options="User"),
+		field("vunapos_opened_at", "Opened At", "Datetime", "vunapos_waiter"),
+		{
+			"fieldname": "vunapos_restaurant_order_column_break",
+			"fieldtype": "Column Break",
+			"insert_after": "vunapos_opened_at",
+		},
+		field(
+			"vunapos_order_note",
+			"Order Note",
+			"Small Text",
+			"vunapos_restaurant_order_column_break",
+			read_only=0,
+		),
+		field("vunapos_billing_doctype", "Billed On", "Link", "vunapos_order_note", options="DocType"),
+		field(
+			"vunapos_billing_invoice",
+			"Billing Invoice",
+			"Dynamic Link",
+			"vunapos_billing_doctype",
+			options="vunapos_billing_doctype",
+		),
+		field("vunapos_billed_by", "Billed By", "Link", "vunapos_billing_invoice", options="User"),
+		field("vunapos_billed_at", "Billed At", "Datetime", "vunapos_billed_by"),
+		field("vunapos_cancel_reason", "Cancel Reason", "Small Text", "vunapos_billed_at"),
+		field("vunapos_cancel_approved_by", "Cancel Approved By", "Data", "vunapos_cancel_reason"),
+		field("vunapos_cancelled_by", "Cancelled By", "Link", "vunapos_cancel_approved_by", options="User"),
+		field("vunapos_cancelled_at", "Cancelled At", "Datetime", "vunapos_cancelled_by"),
+	]
+
+
+def _restaurant_order_item_fields():
+	"""Restaurant order lines. `vunapos_item_note` has the same name as on invoice lines."""
+	return [
+		{
+			"fieldname": "vunapos_kitchen_station",
+			"label": "Kitchen Station",
+			"fieldtype": "Link",
+			"options": "Kitchen Station",
+			"read_only": 1,
+			"insert_after": "vunapos_parent_line_id",
+		},
+		{
+			"fieldname": "vunapos_temporary_kitchen_routing",
+			"label": "Temporary Kitchen Routing",
+			"fieldtype": "Check",
+			"read_only": 1,
+			"insert_after": "vunapos_kitchen_station",
+		},
+		{
+			"fieldname": "vunapos_modifiers",
+			"label": "Modifier Selections",
+			"fieldtype": "Long Text",
+			"read_only": 1,
+			"no_copy": 1,
+			"insert_after": "vunapos_item_note",
+		},
+		{
+			"fieldname": "vunapos_parent_line_id",
+			"label": "Add-on Parent Line",
+			"fieldtype": "Data",
+			"read_only": 1,
+			"no_copy": 1,
+			"insert_after": "vunapos_modifiers",
+		},
+		{
+			"fieldname": "vunapos_line_id",
+			"label": "Line ID",
+			"fieldtype": "Data",
+			"insert_after": "item_name",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "vunapos_item_note",
+			"label": "Item Note",
+			"fieldtype": "Small Text",
+			"insert_after": "vunapos_line_id",
+			"allow_on_submit": 1,
+		},
+		{
+			"fieldname": "vunapos_added_by",
+			"label": "Added By",
+			"fieldtype": "Link",
+			"options": "User",
+			"insert_after": "vunapos_item_note",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "vunapos_added_at",
+			"label": "Added At",
+			"fieldtype": "Datetime",
+			"insert_after": "vunapos_added_by",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		},
+	]
+
+
+def _restaurant_invoice_fields():
+	"""Restaurant context stamped on the invoice that bills a restaurant order.
+
+	The order itself is linked through the invoice lines (`sales_order`/`so_detail`).
+	"""
+	return [
+		{
+			"fieldname": "vunapos_restaurant",
+			"label": "Restaurant",
+			"fieldtype": "Link",
+			"options": "Restaurant",
+			"insert_after": "vunapos_restaurant_section",
+			"read_only": 1,
+			"no_copy": 1,
+			"search_index": 1,
+		},
+		{
+			"fieldname": "vunapos_branch",
+			"label": "Branch",
+			"fieldtype": "Link",
+			"options": "Branch",
+			"insert_after": "vunapos_restaurant",
+			"read_only": 1,
+			"no_copy": 1,
+			"search_index": 1,
+		},
+		{
+			"fieldname": "vunapos_restaurant_session",
+			"label": "Restaurant Session",
+			"fieldtype": "Link",
+			"options": "Restaurant Session",
+			"insert_after": "vunapos_restaurant_section",
+			"read_only": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "vunapos_restaurant_section",
+			"label": "Restaurant",
+			"fieldtype": "Section Break",
+			"insert_after": "vunapos_reservation_fingerprint",
+			"collapsible": 1,
+		},
+		{
+			"fieldname": "vunapos_service_type",
+			"label": "Restaurant Service Type",
+			"fieldtype": "Link",
+			"options": "Restaurant Service Type",
+			"insert_after": "vunapos_restaurant_section",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		},
+		{
+			"fieldname": "vunapos_restaurant_table",
+			"label": "Restaurant Table",
+			"fieldtype": "Link",
+			"options": "Restaurant Table",
+			"insert_after": "vunapos_service_type",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		},
+	]
+
+
+DEFAULT_SERVICE_TYPES = (
+	{"service_type_name": "Dine In", "requires_table": 1, "display_order": 1},
+	{"service_type_name": "Takeaway", "requires_table": 0, "display_order": 2},
+	{"service_type_name": "Delivery", "requires_table": 0, "display_order": 3},
+)
+
+
+def ensure_default_service_types():
+	if not frappe.db.table_exists("Restaurant Service Type") or frappe.db.count("Restaurant Service Type"):
+		return
+	for values in DEFAULT_SERVICE_TYPES:
+		frappe.get_doc({"doctype": "Restaurant Service Type", "enabled": 1, **values}).insert(
+			ignore_permissions=True
+		)
 
 
 def ensure_sales_invoice_stock_reservation_option():
