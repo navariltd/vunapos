@@ -16,6 +16,7 @@ import { PrintFeedback } from "../components/PrintFeedback";
 import { POSHomePage } from "../features/pos/POSHomePage";
 import { SalespersonPinLock } from "../features/pos/components/SalespersonPinLock";
 import { PinStartupGate } from "../features/pos/components/PinStartupGate";
+import { PosStartupLoading } from "../features/pos/components/PosStartupLoading";
 import { useBootstrapData } from "../features/pos/hooks/useBootstrapData";
 import { AppProviders } from "./AppProviders";
 import { AuthGate } from "./AuthGate";
@@ -202,7 +203,7 @@ function AuthenticatedApp() {
 
   // The local profile read is asynchronous. Do not start the selling screen
   // with PIN implicitly disabled while that first read is still pending.
-  if (!bootstrap.data) return null;
+  if (!bootstrap.data) return <PosStartupLoading />;
 
   return (
     <PinStartupGate

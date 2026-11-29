@@ -16,6 +16,7 @@ import { InstallPrompt } from "../../components/InstallPrompt";
 import { ConnectivityMonitor } from "../../app/ConnectivityMonitor";
 import { PosOpeningGate } from "../../app/PosOpeningGate";
 import { useBootstrapData } from "../pos/hooks/useBootstrapData";
+import { PosStartupLoading } from "../pos/components/PosStartupLoading";
 import { CloseShiftPage } from "../pos/components/CloseShiftPage";
 import { UserProfilePage } from "../pos/components/UserProfilePage";
 import { FloorEditor } from "./components/FloorEditor";
@@ -40,19 +41,42 @@ import {
 export function RestaurantApp() {
   const bootstrap = useBootstrapData();
   const canTakePayment = Boolean(bootstrap.data?.can_take_payment);
-	const content = needsRestaurantShift(bootstrap.data?.restaurant_roles, canTakePayment, bootstrap.data?.can_manage_restaurant)
-    ? <PosOpeningGate><RestaurantShell canTakePayment={canTakePayment} /></PosOpeningGate>
-    : <RestaurantShell canTakePayment={false} />;
-	if (!bootstrap.data) return null;
-	return <RestaurantPinProvider key={`${bootstrap.data.current_user}:${bootstrap.data.pos_profile}`} bootstrap={bootstrap.data}
-    kitchenOnly={isKitchenOnlyUser(bootstrap.data.restaurant_roles || [], bootstrap.data.can_manage_restaurant)}>{content}</RestaurantPinProvider>;
+  const content = needsRestaurantShift(
+    bootstrap.data?.restaurant_roles,
+    canTakePayment,
+    bootstrap.data?.can_manage_restaurant
+  ) ? (
+    <PosOpeningGate>
+      <RestaurantShell canTakePayment={canTakePayment} />
+    </PosOpeningGate>
+  ) : (
+    <RestaurantShell canTakePayment={false} />
+  );
+  if (!bootstrap.data) return <PosStartupLoading />;
+  return (
+    <RestaurantPinProvider
+      key={`${bootstrap.data.current_user}:${bootstrap.data.pos_profile}`}
+      bootstrap={bootstrap.data}
+      kitchenOnly={isKitchenOnlyUser(
+        bootstrap.data.restaurant_roles || [],
+        bootstrap.data.can_manage_restaurant
+      )}
+    >
+      {content}
+    </RestaurantPinProvider>
+  );
 }
 
 function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   const bootstrap = useBootstrapData();
   const pin = useRestaurantPin();
-  const [printerToolbar, setPrinterToolbar] = useState<HTMLDivElement | null>(null);
-  const kitchenSound = useKitchenSound("newKot", bootstrap.data?.restaurant?.sound_settings);
+  const [printerToolbar, setPrinterToolbar] = useState<HTMLDivElement | null>(
+    null
+  );
+  const kitchenSound = useKitchenSound(
+    "newKot",
+    bootstrap.data?.restaurant?.sound_settings
+  );
   const user = bootstrap.data?.current_user;
   const profile = bootstrap.data?.pos_profile;
   const scope = useOrderDraftStore((state) => state.scope);
@@ -97,7 +121,8 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
 
   const posProfile = bootstrap.data?.pos_profile;
 
-  if (!user || !profile || scope !== draftScope(user, profile)) return null;
+  if (!user || !profile || scope !== draftScope(user, profile))
+    return <PosStartupLoading />;
 
   return (
     <>
@@ -105,14 +130,38 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
       <AppShell
         headerActions={
           !kitchenOnly ? (
-            <WaiterReadyAlerts key={`${user}:${profile}`} user={user} soundSettings={bootstrap.data?.restaurant?.sound_settings} />
+            <WaiterReadyAlerts
+              key={`${user}:${profile}`}
+              user={user}
+              soundSettings={bootstrap.data?.restaurant?.sound_settings}
+            />
           ) : undefined
         }
         mode="Restaurant"
-        kitchenPrintWorker={posProfile && <KitchenPrinting user={user} posProfile={posProfile} kitchenPage={activePage === "Kitchen"} sound={kitchenSound} toolbarTarget={printerToolbar} />}
+        kitchenPrintWorker={
+          posProfile && (
+            <KitchenPrinting
+              user={user}
+              posProfile={posProfile}
+              kitchenPage={activePage === "Kitchen"}
+              sound={kitchenSound}
+              toolbarTarget={printerToolbar}
+            />
+          )
+        }
         cashier={bootstrap.data?.current_user}
-        salesperson={pin.identity ? { name: pin.identity.name, displayName: pin.identity.displayName, token: pin.identity.token } : null}
-        salespersonPinEnabled={bootstrap.data?.enable_salesperson_pin && !kitchenOnly}
+        salesperson={
+          pin.identity
+            ? {
+                name: pin.identity.name,
+                displayName: pin.identity.displayName,
+                token: pin.identity.token,
+              }
+            : null
+        }
+        salespersonPinEnabled={
+          bootstrap.data?.enable_salesperson_pin && !kitchenOnly
+        }
         salespersonLocked={!pin.identity}
         onLockSalesperson={pin.lock}
         features={features}
@@ -158,7 +207,11 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
         ) : activePage === "Orders" ? (
           <OrdersPage posProfile={posProfile} />
         ) : activePage === "Kitchen" ? (
-          <KitchenPage posProfile={posProfile} sound={kitchenSound} printerControlsRef={setPrinterToolbar} />
+          <KitchenPage
+            posProfile={posProfile}
+            sound={kitchenSound}
+            printerControlsRef={setPrinterToolbar}
+          />
         ) : activePage === "Order" && getOrderFromPath(currentPath) ? (
           <OrderScreen posProfile={posProfile} />
         ) : activePage === "Order" || activePage === "Home" ? (

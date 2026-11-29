@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { LockKeyhole } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
+import { SalespersonSelector } from "./SalespersonSelector";
 import {
   VunaApiError,
   vunaMethods,
@@ -42,6 +43,7 @@ export function SalespersonPinLock({
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const pinInput = useRef<HTMLInputElement>(null);
 
   const selectedSalesperson = salespeople.some(
     (row) => row.sales_person === selected
@@ -89,7 +91,7 @@ export function SalespersonPinLock({
       aria-modal="true"
       aria-label="Salesperson PIN"
     >
-      <div className="w-full max-w-md rounded-xl border border-outline-variant bg-surface p-6 shadow-2xl">
+      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-outline-variant bg-surface p-6 shadow-2xl sm:p-8">
         <div className="flex items-center gap-3">
           <span className="rounded-full bg-primary-container p-3 text-on-primary-container">
             <LockKeyhole className="size-6" />
@@ -111,19 +113,18 @@ export function SalespersonPinLock({
             >
               Sales Person
             </label>
-            <select
+            <SalespersonSelector
               id="salesperson-pin-user"
-              className="mt-2 h-11 w-full rounded-md border border-outline-variant bg-surface-container-low px-3 text-on-surface"
+              people={salespeople}
               value={selectedSalesperson}
-              onChange={(event) => setSelected(event.target.value)}
               disabled={isSubmitting}
-            >
-              {salespeople.map((row) => (
-                <option key={row.sales_person} value={row.sales_person}>
-                  {row.display_name || row.sales_person}
-                </option>
-              ))}
-            </select>
+              onSelect={(person) => {
+                setSelected(person);
+                setPin("");
+                setError(null);
+                pinInput.current?.focus();
+              }}
+            />
             <label
               className="mt-4 block text-sm font-medium text-on-surface"
               htmlFor="salesperson-pin"
@@ -131,6 +132,7 @@ export function SalespersonPinLock({
               PIN
             </label>
             <input
+              ref={pinInput}
               id="salesperson-pin"
               type="password"
               inputMode="numeric"

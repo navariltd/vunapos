@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PinStartupGate } from "../components/PinStartupGate";
 import { SalespersonPinLock } from "../components/SalespersonPinLock";
+import { PosStartupLoading } from "../components/PosStartupLoading";
 
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("frappe-react-sdk", () => ({
@@ -64,6 +65,27 @@ it("mounts selling immediately when PIN is disabled", async () => {
   expect(node.textContent).toBe("Items");
 });
 
+it("shows loading feedback after unlock until the selling screen is ready", async () => {
+  async function render(locked: boolean, ready: boolean) {
+    await act(async () =>
+      root.render(
+        <PinStartupGate locked={locked} fallback={<span>Enter PIN</span>}>
+          {ready ? <span>Items</span> : <PosStartupLoading />}
+        </PinStartupGate>
+      )
+    );
+  }
+  await render(true, false);
+  expect(node.textContent).toBe("Enter PIN");
+  await render(false, false);
+  expect(node.querySelector('[role="status"]')?.textContent).toBe(
+    "Loading POS…"
+  );
+  await render(false, true);
+  expect(node.textContent).toBe("Items");
+  expect(node.querySelector('[role="status"]')).toBeNull();
+});
+
 it("enables Unlock when salesperson options arrive after mount", async () => {
   const onVerified = vi.fn();
   await act(async () =>
@@ -92,7 +114,11 @@ it("enables Unlock when salesperson options arrive after mount", async () => {
       />
     )
   );
-  expect(node.querySelector("button")?.disabled).toBe(false);
+  expect(
+    [...node.querySelectorAll("button")].find(
+      (button) => button.textContent === "Unlock POS"
+    )?.disabled
+  ).toBe(false);
   const input = node.querySelector("input")!;
   expect(input.disabled).toBe(false);
   expect(document.activeElement).toBe(input);
