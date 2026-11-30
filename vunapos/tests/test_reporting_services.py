@@ -471,3 +471,16 @@ class TestReportContracts(TestCase):
 		self.assertEqual(result["summary"]["employee_count"], 1)
 		self.assertEqual(result["summary"]["total_sessions"], 1)
 		self.assertEqual(result["summary"]["total_net_sales"], 100)
+
+	def test_chef_rows_filter_to_prep_actions_only(self):
+		seen_conditions = []
+
+		def read(doctype, conditions, *_args, **_kwargs):
+			seen_conditions.append((doctype, conditions))
+			return []
+
+		with patch.object(shifts, "read_rows", side_effect=read):
+			rows = shifts.chef_rows(filters(employee_role="Chef"))
+
+		self.assertEqual(rows, [])
+		self.assertIn(["action", "in", list(shifts.CHEF_ACTIONS)], seen_conditions[0][1])

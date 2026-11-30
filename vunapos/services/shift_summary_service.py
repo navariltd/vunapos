@@ -27,6 +27,7 @@ from vunapos.services.kitchen_report_service import (
 from vunapos.setup.utils import CASHIER_ROLE, RESTAURANT_MANAGER_ROLE, WAITER_ROLE
 
 MANAGER_ROLES = {RESTAURANT_MANAGER_ROLE, "System Manager"}
+CHEF_ACTIONS = ("Accept", "Start", "Ready")
 
 
 def invoice_map(sessions, company):
@@ -97,7 +98,7 @@ def session_metrics(row, sessions, invoices):
 
 
 def chef_rows(filters):
-	conditions = scoped_filters(filters, "occurred_at")
+	conditions = [*scoped_filters(filters, "occurred_at"), ["action", "in", list(CHEF_ACTIONS)]]
 	if filters.get("user"):
 		conditions.append(["actor", "=", filters["user"]])
 	events = read_rows(ACTION, conditions, order_by="occurred_at, name")
@@ -107,6 +108,8 @@ def chef_rows(filters):
 	if filters.get("pos_profile"):
 		conditions.append(["pos_profile", "=", filters["pos_profile"]])
 	tickets = {row.name: row for row in read_rows(TICKET, conditions)}
+	if not tickets:
+		return []
 	# Include prior start events for a Ready within the window, but attribute only
 	# the selected actor's actual events. Another cook's Ready must not be credited.
 	history = read_rows(
@@ -131,7 +134,7 @@ def chef_rows(filters):
 		processed = {
 			event.kitchen_ticket
 			for event in actions
-			if event.outcome == "Succeeded" and event.action in ("Accept", "Start", "Ready", "Serve")
+			if event.outcome == "Succeeded" and event.action in CHEF_ACTIONS
 		}
 		ready = {
 			event.kitchen_ticket
