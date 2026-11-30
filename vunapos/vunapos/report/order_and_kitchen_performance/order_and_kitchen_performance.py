@@ -7,7 +7,10 @@ from vunapos.vunapos.report.reporting_utils import bar_chart, card, column, curr
 def execute(filters=None):
 	result = kitchen_report_service.get_order_kitchen_report(filters or {})
 	summary, currency = result["summary"], result["meta"]["currency"]
-	rows = [{**row, "currency": currency} for row in result["rows"]]
+	rows = [
+		{**row, "currency": currency, "sla_indicator": sla_indicator(row.get("sla_hit_pct")).lower()}
+		for row in result["rows"]
+	]
 	columns = [
 		column(*args)
 		for args in [
@@ -17,6 +20,7 @@ def execute(filters=None):
 			("tickets", "Tickets", "Int"),
 			("items_qty", "Items Qty"),
 			("avg_accept_mins", "Avg Accept (mins)"),
+			("avg_queue_mins", "Avg Queue (mins)"),
 			("avg_cook_mins", "Avg Cook (mins)"),
 			("avg_serve_mins", "Avg Serve (mins)"),
 			("p90_prep_mins", "P90 Prep (mins)"),
@@ -53,10 +57,19 @@ def execute(filters=None):
 			{"name": _(label), "values": [row.get(key) for row in rows]}
 			for key, label in (
 				("avg_accept_mins", "Accept (mins)"),
+				("avg_queue_mins", "Queue (mins)"),
 				("avg_cook_mins", "Cook (mins)"),
 				("avg_serve_mins", "Serve (mins)"),
 			)
 		],
-		stacked=True,
+		stacked=False,
 	)
-	return columns, rows, None, chart, cards
+	return (
+		columns,
+		rows,
+		_(
+			"Tickets sent in the window; outcomes before the exclusive cutoff. Visits are ticket-associated, including overnight visits; only visits closed before cutoff contribute duration. Stage averages use independently observed samples and are not additive. SLA denominator: tickets with observed preparation duration."
+		),
+		chart,
+		cards,
+	)

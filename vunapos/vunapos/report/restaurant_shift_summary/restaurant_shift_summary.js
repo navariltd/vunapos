@@ -1,46 +1,13 @@
+/* global vunapos */
 frappe.query_reports["Restaurant Shift Summary"] = {
 	filters: [
-		{
-			fieldname: "company",
-			label: __("Company"),
-			default: frappe.defaults.get_user_default("Company"),
-			fieldtype: "Link",
-			options: "Company",
-			reqd: 1,
-		},
-		{
-			fieldname: "restaurant",
-			label: __("Restaurant"),
-			fieldtype: "Link",
-			options: "Restaurant",
-			reqd: 1,
-		},
-		{
-			fieldname: "branch",
-			label: __("Branch"),
-			fieldtype: "Link",
-			options: "Branch",
-			reqd: 1,
-		},
-		{
-			fieldname: "from_datetime",
-			label: __("From"),
-			default: frappe.datetime.get_today() + " 00:00:00",
-			fieldtype: "Datetime",
-			reqd: 1,
-		},
-		{
-			fieldname: "to_datetime",
-			label: __("To (exclusive)"),
-			default: frappe.datetime.add_days(frappe.datetime.get_today(), 1) + " 00:00:00",
-			fieldtype: "Datetime",
-			reqd: 1,
-		},
+		...vunapos.reporting.filters(),
 		{
 			fieldname: "pos_profile",
 			label: __("POS Profile"),
 			fieldtype: "Link",
 			options: "POS Profile",
+			get_query: () => vunapos.reporting.scope(true),
 		},
 		{
 			fieldname: "user",
@@ -76,7 +43,8 @@ frappe.query_reports["Restaurant Shift Summary"] = {
 			data?.[column.fieldname] != null
 		) {
 			const amount = Number(data[column.fieldname]);
-			const color = amount < 0 ? "red" : amount === 0 ? "green" : "orange";
+			const color =
+				data.has_discrepancy || amount < 0 ? "red" : amount === 0 ? "green" : "orange";
 			return `<span class="text-${color}">${formatted}</span>`;
 		}
 		return formatted;

@@ -6,122 +6,26 @@ in company currency. get_list invokes restaurant_permissions via hooks.py.
 """
 
 from collections import defaultdict
-from datetime import datetime
 from math import isfinite
 from statistics import mean
-from zoneinfo import ZoneInfo
 
 import frappe
-from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import get_datetime, get_system_timezone, now_datetime
+from frappe.utils import get_datetime
 
+from vunapos.services.reporting import (
+	metadata,
+	read_rows,
+	report_entry,
+	scoped_filters,
+	timestamp,
+	validate_filters,
+)
 from vunapos.utils.permissions import require_read
 
 TICKET = "Kitchen Order Ticket"
 ACTION = "Kitchen Ticket Action"
 SESSION = "Restaurant Session"
-COMMON = {"company", "restaurant", "branch", "from_datetime", "to_datetime"}
-KITCHEN = {"kitchen_station", "service_type", "sla_target_mins"}
-SHIFT = {"pos_profile", "employee_role", "user", "pos_opening_entry", "include_pin_attribution"}
-LINKS = {
-	"company": "Company",
-	"restaurant": "Restaurant",
-	"branch": "Branch",
-	"kitchen_station": "Kitchen Station",
-	"service_type": "Restaurant Service Type",
-	"pos_profile": "POS Profile",
-	"user": "User",
-	"pos_opening_entry": "POS Opening Entry",
-}
-
-
-def timestamp(value):
-	return get_datetime(value).isoformat() if value else None
-
-
-def validate_filters(filters, *, shift=False):
-	if isinstance(filters, str):
-		try:
-			filters = frappe.parse_json(filters)
-		except (ValueError, TypeError):
-			frappe.throw(_("filters must be a JSON object"))
-	if not isinstance(filters, dict) or set(filters) - (COMMON | (SHIFT if shift else KITCHEN)):
-		frappe.throw(_("Invalid report filters"))
-	result = dict(filters)
-	for key in COMMON:
-		if not isinstance(result.get(key), str) or not result[key].strip():
-			frappe.throw(_("{0} is required").format(key))
-	for key, doctype in LINKS.items():
-		value = result.get(key)
-		if value is not None:
-			if not isinstance(value, str) or not value.strip():
-				frappe.throw(_("Invalid {0}").format(key))
-			require_read(doctype, value)
-	for key in ("from_datetime", "to_datetime"):
-		try:
-			value = datetime.fromisoformat(result[key].replace("Z", "+00:00"))
-			if value.tzinfo:
-				value = value.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
-			result[key] = value.isoformat()
-		except (ValueError, TypeError):
-			frappe.throw(_("{0} must be an ISO-8601 datetime").format(key))
-	if result["from_datetime"] >= result["to_datetime"]:
-		frappe.throw(_("from_datetime must precede to_datetime"))
-	if frappe.get_cached_value("Restaurant", result["restaurant"], "company") != result["company"]:
-		frappe.throw(_("Restaurant does not belong to this company"))
-	if shift:
-		result.setdefault("employee_role", "All")
-		if result["employee_role"] not in ("All", "Waiter", "Cashier", "Chef"):
-			frappe.throw(_("Invalid employee_role"))
-		if result.get("include_pin_attribution", False) not in (True, False, 0, 1):
-			frappe.throw(_("include_pin_attribution must be a boolean"))
-	else:
-		try:
-			if isinstance(result.get("sla_target_mins"), bool):
-				raise ValueError
-			target = float(result.get("sla_target_mins", 15))
-		except (TypeError, ValueError):
-			frappe.throw(_("Invalid sla_target_mins"))
-		if not isfinite(target) or target <= 0:
-			frappe.throw(_("sla_target_mins must be positive and finite"))
-		result["sla_target_mins"] = target
-	return result
-
-
-def read_rows(doctype, filters, fields=None, *, order_by="name", or_filters=None):
-	"""Never use get_all: native permissions and restaurant scope must both apply."""
-	require_read(doctype)
-	return frappe.get_list(
-		doctype,
-		filters=filters,
-		fields=fields or ["*"],
-		order_by=order_by,
-		limit_page_length=0,
-		or_filters=or_filters,
-	)
-
-
-def context_filters(filters):
-	return {key: filters[key] for key in ("company", "restaurant", "branch")}
-
-
-def window_filters(filters, field):
-	return [[field, ">=", filters["from_datetime"]], [field, "<", filters["to_datetime"]]]
-
-
-def scoped_filters(filters, time_field=None):
-	result = [[key, "=", value] for key, value in context_filters(filters).items()]
-	if time_field:
-		result.extend(window_filters(filters, time_field))
-	return result
-
-
-def metadata(filters):
-	return {
-		"currency": frappe.get_cached_value("Company", filters["company"], "default_currency"),
-		"generated_at": timestamp(now_datetime()),
-	}
 
 
 def minutes(start, end):
@@ -187,6 +91,21 @@ def load_kitchen(filters):
 		],
 		order_by="occurred_at, name",
 	)
+	by_ticket = defaultdict(list)
+	for event in events:
+		by_ticket[event.kitchen_ticket].append(event)
+	# Reconstruct cutoff state; current mutable status/checkout flags can include
+	# later events and must never be treated as historical evidence.
+	for ticket in tickets:
+		history = sorted(by_ticket[ticket.name], key=lambda row: (str(row.occurred_at), row.name))
+		ticket.status = "Sent"
+		ticket.production_completed_at_billing = 0
+		for event in history:
+			if event.outcome == "Succeeded":
+				if event.to_status:
+					ticket.status = event.to_status
+				if event.action == "Complete for Billing":
+					ticket.production_completed_at_billing = 1
 	return tickets, events
 
 
@@ -203,11 +122,17 @@ def waste_amount(events, filters):
 	)
 	if not names:
 		return 0.0
+	if not frappe.has_permission("Journal Entry", "read"):
+		return None
 	journals = read_rows(
 		"Journal Entry",
 		{"name": ["in", names], "docstatus": 1, "company": filters["company"]},
 		["name", "total_debit"],
 	)
+	if {row.name for row in journals} != set(names) or any(
+		row.get("total_debit") is None for row in journals
+	):
+		return None
 	return sum(float(row.total_debit or 0) for row in journals)
 
 
@@ -217,6 +142,12 @@ def item_quantities(tickets):
 	# Query through the parent so native permissions and the restaurant branch /
 	# station hooks are applied to the aggregate as well as the ticket list.
 	require_read(TICKET)
+	if len(tickets) > 500:
+		return {
+			key: value
+			for offset in range(0, len(tickets), 500)
+			for key, value in item_quantities(tickets[offset : offset + 500]).items()
+		}
 	item = frappe.qb.DocType("Kitchen Order Ticket Item")
 	rows = frappe.qb.get_query(
 		TICKET,
@@ -238,14 +169,22 @@ def prepared_quantity(ordered_qty, events):
 	for event in events:
 		if event.get("outcome") != "Succeeded" or event.get("action") != "Ready":
 			continue
-		payload = frappe.parse_json(event.get("item_quantities"))
-		if payload is None:
+		if event.get("item_quantities") is None:
 			# Legacy Ready actions advanced the whole ticket.
 			return ordered_qty
-		quantity += sum(float(value or 0) for value in payload.get("deltas", {}).values())
+		try:
+			payload = frappe.parse_json(event.get("item_quantities"))
+			if not isinstance(payload, dict) or not isinstance(payload.get("deltas"), dict):
+				continue
+			values = [float(value or 0) for value in payload["deltas"].values()]
+			if all(isfinite(value) and value >= 0 for value in values):
+				quantity += sum(values)
+		except ValueError, TypeError, OverflowError:
+			continue
 	return min(ordered_qty, max(0.0, quantity))
 
 
+@report_entry
 def get_order_kitchen_report(filters):
 	filters = validate_filters(filters)
 	tickets, events = load_kitchen(filters)
@@ -287,20 +226,19 @@ def get_order_kitchen_report(filters):
 			row[f"median_{stage}_mins"] = percentile(durations, 0.5)
 			row[f"p90_{stage}_mins"] = percentile(durations, 0.9)
 		rows.append(row)
-	session_conditions = scoped_filters(filters, "opened_at")
+	session_conditions = scoped_filters(filters)
 	if filters.get("service_type"):
 		session_conditions.append(["service_type", "=", filters["service_type"]])
 	session_conditions.append(["name", "in", [ticket.restaurant_session for ticket in tickets] or [""]])
 	sessions = read_rows(SESSION, session_conditions)
+	sessions_by_name = {session.name: session for session in sessions}
 	for row, values in zip(rows, groups.values(), strict=True):
 		names = {ticket.restaurant_session for ticket, _, _ in values}
-		group_sessions = [session for session in sessions if session.name in names]
+		group_sessions = [sessions_by_name[name] for name in names if name in sessions_by_name]
 		row["visits"] = len(group_sessions)
 		row["guest_count"] = sum(session.guest_count or 0 for session in group_sessions)
-		row["avg_visit_mins"] = average(
-			minutes(session.opened_at, session.closed_at) for session in group_sessions
-		)
-	visits = [minutes(row.opened_at, row.closed_at) for row in sessions]
+		row["avg_visit_mins"] = average(visit_minutes(session, filters) for session in group_sessions)
+	visits = [visit_minutes(row, filters) for row in sessions]
 	summary = {
 		"total_tickets": len(tickets),
 		"total_items_qty": sum(row["items_qty"] for row in rows),
@@ -325,6 +263,7 @@ def get_order_kitchen_report(filters):
 	return {"filters": filters, "summary": summary, "rows": rows, "meta": metadata(filters)}
 
 
+@report_entry
 def get_kitchen_exceptions_report(filters):
 	filters = validate_filters(filters)
 	tickets, events = load_kitchen(filters)
@@ -333,7 +272,11 @@ def get_kitchen_exceptions_report(filters):
 		if ticket.remake_of or ticket.status == "Cancelled":
 			rows.append(
 				{
-					"kind": "Remake" if ticket.remake_of else "Cancellation",
+					"kind": "Cancelled Remake"
+					if ticket.remake_of and ticket.status == "Cancelled"
+					else "Remake"
+					if ticket.remake_of
+					else "Cancellation",
 					"kitchen_ticket": ticket.name,
 					"kitchen_station": ticket.kitchen_station,
 					"status": ticket.status,
@@ -343,13 +286,7 @@ def get_kitchen_exceptions_report(filters):
 				}
 			)
 	for event in events:
-		if event.outcome != "Succeeded" or event.action in (
-			"Record Waste",
-			"Cancel Order",
-			"Cancel Remake",
-			"Cancel Items",
-			"Stop Preparation",
-		):
+		if event.outcome != "Succeeded" or event.action in EXCEPTION_ACTIONS:
 			rows.append(
 				{
 					"kind": "Error" if event.outcome != "Succeeded" else event.action,
@@ -382,3 +319,23 @@ def get_kitchen_exceptions_report(filters):
 		"rows": rows,
 		"meta": metadata(filters),
 	}
+
+
+EXCEPTION_ACTIONS = {
+	"Record Waste": "Waste",
+	"Cancel Order": "Cancellation",
+	"Cancel Remake": "Cancelled Remake",
+	"Cancel Items": "Cancellation",
+	"Stop Preparation": "Stop Preparation",
+	"Reject Items": "Rejection",
+}
+
+
+def exception_type(kind):
+	return EXCEPTION_ACTIONS.get(kind, kind)
+
+
+def visit_minutes(session, filters):
+	if not session.closed_at or get_datetime(session.closed_at) >= get_datetime(filters["to_datetime"]):
+		return None
+	return minutes(session.opened_at, session.closed_at)

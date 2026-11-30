@@ -12,9 +12,7 @@ def execute(filters=None):
 	rows = []
 	for source in result["rows"]:
 		kind = source["kind"]
-		exception_type = (
-			"Waste" if kind == "Record Waste" else "Cancellation" if kind.startswith("Cancel") else kind
-		)
+		exception_type = kitchen_report_service.exception_type(kind)
 		rows.append(
 			{
 				**source,
@@ -49,7 +47,11 @@ def execute(filters=None):
 			"waste_cost_amount",
 			"Total Waste Cost",
 			"Currency",
-			"Red" if summary.get("waste_cost_amount", 0) > 0 else "Green",
+			"Gray"
+			if summary.get("waste_cost_amount") is None
+			else "Red"
+			if summary["waste_cost_amount"] > 0
+			else "Green",
 			currency,
 		),
 	]

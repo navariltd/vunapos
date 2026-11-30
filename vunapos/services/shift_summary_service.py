@@ -3,30 +3,36 @@
 Session totals in the summary are deduplicated across role rows. Shift financial
 figures cover the complete shift (not a clipped fraction of its reconciliation).
 Only shifts starting in the requested half-open window are selected, unless an
-explicit opening entry is supplied. Chef events always use the requested window.
+explicit opening entry is supplied. Explicit open shifts run through generation
+time; visits belong to the shift in which they opened (cashier visits follow
+verified invoice opening links). Roles describe historical transaction activity,
+not current assignments; idle shifts are Unattributed. Missing finance is N/A.
+Chef events always use the requested window.
 """
 
 from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime
+from frappe.utils import get_datetime, now_datetime
 
 from vunapos.services.kitchen_report_service import (
 	ACTION,
 	SESSION,
 	TICKET,
 	average,
+	ticket_durations,
+)
+from vunapos.services.reporting import (
 	metadata,
 	read_rows,
+	report_entry,
 	scoped_filters,
-	ticket_durations,
 	timestamp,
 	validate_filters,
 )
 from vunapos.setup.utils import CASHIER_ROLE, RESTAURANT_MANAGER_ROLE, WAITER_ROLE
 
-MANAGER_ROLES = {RESTAURANT_MANAGER_ROLE, "System Manager"}
 CHEF_ACTIONS = ("Accept", "Start", "Ready")
 
 
@@ -37,7 +43,7 @@ def invoice_map(sessions, company):
 		names = {
 			row.billing_invoice for row in sessions if row.billing_doctype == doctype and row.billing_invoice
 		}
-		if not names:
+		if not names or not frappe.has_permission(doctype, "read"):
 			continue
 		for row in read_rows(
 			doctype,
@@ -77,6 +83,8 @@ def empty_row(user, role, start, end, shift_ref=None):
 		"walkouts_count": 0,
 		"cancellations_count": 0,
 		"payment_reconciliation": [],
+		"reconciliation_status": "unavailable",
+		"sales_status": "complete",
 		"kitchen_metrics": {"tickets_processed": 0, "avg_cook_mins": None, "remakes": 0, "errors": 0},
 	}
 
@@ -93,8 +101,71 @@ def session_metrics(row, sessions, invoices):
 		(session.billing_doctype, session.billing_invoice): session_invoice(session, invoices)
 		for session in sessions
 	}
-	row["net_sales"] = sum(float(invoice.base_net_total or 0) for invoice in unique.values() if invoice)
-	row["avg_spend_per_cover"] = row["net_sales"] / row["guest_covers"] if row["guest_covers"] else 0.0
+	missing = any(
+		session.status == "Settled"
+		and (
+			not session_invoice(session, invoices)
+			or session_invoice(session, invoices).get("base_net_total") is None
+		)
+		for session in sessions
+	)
+	row["sales_status"] = "restricted_or_unavailable" if missing else "complete"
+	row["net_sales"] = (
+		None if missing else sum(float(invoice.base_net_total or 0) for invoice in unique.values() if invoice)
+	)
+	row["avg_spend_per_cover"] = (
+		None if missing else row["net_sales"] / row["guest_covers"] if row["guest_covers"] else None
+	)
+
+
+def reconciliation_map(closings):
+	"""Project children through permitted parents, retaining child field permissions."""
+	result = defaultdict(list)
+	if not closings:
+		return result
+	for payment in read_rows(
+		"POS Closing Entry",
+		{
+			"name": ["in", [closing.name for closing in closings.values()]],
+			"docstatus": 1,
+			"status": "Submitted",
+			"payment_reconciliation.parentfield": "payment_reconciliation",
+		},
+		["name"]
+		+ [
+			f"payment_reconciliation.{field} as {field}"
+			for field in ("mode_of_payment", "expected_amount", "closing_amount", "difference")
+		],
+	):
+		if any(
+			payment.get(field) is None
+			for field in ("mode_of_payment", "expected_amount", "closing_amount", "difference")
+		):
+			frappe.throw(_("Reconciliation fields are restricted or unavailable"), frappe.PermissionError)
+		if payment.mode_of_payment:
+			result[payment.name].append(
+				{
+					"mode_of_payment": payment.mode_of_payment,
+					"expected": float(payment.expected_amount or 0),
+					"counted": float(payment.closing_amount or 0),
+					"diff": float(payment.difference or 0),
+				}
+			)
+	return result
+
+
+def reconciliation_summary(rows):
+	"""Coverage is per opening, not per role; offsetting amounts remain visible."""
+	shifts = {row["pos_opening_entry"]: row for row in rows if row.get("pos_opening_entry")}
+	reconciled = [row for row in shifts.values() if row["payment_reconciliation"]]
+	payments = [payment for row in reconciled for payment in row["payment_reconciliation"]]
+	return {
+		"total_variance": sum(payment["diff"] for payment in payments) if payments else None,
+		"total_shortages": sum(-min(payment["diff"], 0) for payment in payments) if payments else None,
+		"total_overages": sum(max(payment["diff"], 0) for payment in payments) if payments else None,
+		"reconciled_shifts": len(reconciled),
+		"unreconciled_shifts": len(shifts) - len(reconciled),
+	}
 
 
 def chef_rows(filters):
@@ -156,9 +227,12 @@ def chef_rows(filters):
 	return rows
 
 
+@report_entry
 def get_shift_summary_report(filters):
 	filters = validate_filters(filters, shift=True)
 	rows, used_sessions, invoices = [], {}, {}
+	run_at = now_datetime()
+	finance_complete = True
 	if filters["employee_role"] != "Chef":
 		profiles = read_rows(
 			"POS Profile",
@@ -190,7 +264,9 @@ def get_shift_summary_report(filters):
 					["period_start_date", "<", filters["to_datetime"]],
 				]
 			)
-		openings = read_rows("POS Opening Entry", conditions)
+		openings = read_rows(
+			"POS Opening Entry", conditions, ["name", "user", "pos_profile", "period_start_date", "status"]
+		)
 		closings = (
 			read_rows(
 				"POS Closing Entry",
@@ -199,17 +275,20 @@ def get_shift_summary_report(filters):
 					"docstatus": 1,
 					"status": "Submitted",
 				},
+				["name", "pos_opening_entry", "period_end_date"],
 			)
-			if openings
+			if openings and frappe.has_permission("POS Closing Entry", "read")
 			else []
 		)
 		closings = {row.pos_opening_entry: row for row in closings}
+		payments_by_closing = reconciliation_map(closings)
 		if openings:
 			# Retrieve old visits only when a permitted invoice belongs to a selected
 			# cashier shift. Waiter visits are bounded by the selected shift windows.
 			cashier_sessions = set()
 			for doctype in ("Sales Invoice", "POS Invoice"):
 				if not frappe.has_permission(doctype, "read"):
+					finance_complete = False
 					continue
 				for invoice in read_rows(
 					doctype,
@@ -224,7 +303,7 @@ def get_shift_summary_report(filters):
 						cashier_sessions.add(invoice.vunapos_restaurant_session)
 			earliest = min(get_datetime(row.period_start_date) for row in openings)
 			latest = max(
-				[get_datetime(filters["to_datetime"])]
+				[run_at if filters.get("pos_opening_entry") else get_datetime(filters["to_datetime"])]
 				+ [get_datetime(row.period_end_date) for row in closings.values()]
 			)
 			session_rows = read_rows(
@@ -238,41 +317,38 @@ def get_shift_summary_report(filters):
 			invoices = invoice_map(sessions, filters["company"])
 		else:
 			sessions = []
+		by_waiter = defaultdict(list)
+		by_opening = defaultdict(list)
+		for session in sessions:
+			by_waiter[(session.waiter, session.pos_profile)].append(session)
+			invoice = session_invoice(session, invoices)
+			if invoice and session.status == "Settled":
+				by_opening[invoice.vunapos_opening_entry].append(session)
 		for opening in openings:
 			closing = closings.get(opening.name)
-			end = closing.period_end_date if closing else filters["to_datetime"]
-			roles = set(frappe.get_roles(opening.user))
+			end = (
+				closing.period_end_date
+				if closing
+				else (run_at if filters.get("pos_opening_entry") else filters["to_datetime"])
+			)
 			waiter_sessions = [
 				session
-				for session in sessions
-				if session.waiter == opening.user
-				and session.pos_profile == opening.pos_profile
-				and (
-					get_datetime(opening.period_start_date)
-					<= get_datetime(session.opened_at)
-					< get_datetime(end)
-				)
+				for session in by_waiter[(opening.user, opening.pos_profile)]
+				if get_datetime(opening.period_start_date)
+				<= get_datetime(session.opened_at)
+				< get_datetime(end)
 			]
-			cashier_sessions = [
-				session
-				for session in sessions
-				if (invoice := session_invoice(session, invoices))
-				and invoice.vunapos_opening_entry == opening.name
-				and session.status == "Settled"
-			]
-			role_names = [
-				role
-				for role, required_role in (("Waiter", WAITER_ROLE), ("Cashier", CASHIER_ROLE))
-				if required_role in roles
-			]
-			if not role_names and (opening.user == "Administrator" or roles & MANAGER_ROLES):
-				if waiter_sessions:
-					role_names.append("Waiter")
-				if cashier_sessions or closing or not role_names:
-					role_names.append("Cashier")
+			cashier_sessions = by_opening[opening.name]
+			# Historical activity is evidence; current roles cannot rewrite history.
+			role_names = []
+			if waiter_sessions:
+				role_names.append("Waiter")
+			if cashier_sessions:
+				role_names.append("Cashier")
+			if not role_names:
+				role_names.append("Unattributed")
+			role_names = [role for role in role_names if filters["employee_role"] in ("All", role)]
 			for role in role_names:
-				if filters["employee_role"] not in ("All", role):
-					continue
 				selected = waiter_sessions if role == "Waiter" else cashier_sessions
 				row = empty_row(
 					opening.user,
@@ -283,20 +359,15 @@ def get_shift_summary_report(filters):
 				)
 				row["pos_opening_entry"] = opening.name
 				session_metrics(row, selected, invoices)
-				if role == "Cashier" and closing:
-					# A closing document can contain retail receipts too. Do not expose
-					# any reconciliation unless its complete profile is in this scope.
-					doc = frappe.get_doc("POS Closing Entry", closing.name)
-					doc.check_permission("read")
-					row["payment_reconciliation"] = [
-						{
-							"mode_of_payment": payment.mode_of_payment,
-							"expected": float(payment.expected_amount or 0),
-							"counted": float(payment.closing_amount or 0),
-							"diff": float(payment.difference or 0),
-						}
-						for payment in doc.payment_reconciliation
-					]
+				if role in ("Cashier", "Unattributed") and not finance_complete:
+					row["net_sales"] = row["avg_spend_per_cover"] = None
+					row["sales_status"] = "restricted_or_unavailable"
+				# Attach a closing once, on the last role row for its opening.
+				if role == role_names[-1] and closing:
+					row["payment_reconciliation"] = payments_by_closing.get(closing.name, [])
+					row["reconciliation_status"] = (
+						"complete" if row["payment_reconciliation"] else "unavailable"
+					)
 				if (
 					role == "Cashier"
 					and filters.get("include_pin_attribution")
@@ -337,11 +408,10 @@ def get_shift_summary_report(filters):
 			"employee_count": len(users),
 			"total_sessions": summary["sessions_handled"],
 			"total_covers": summary["guest_covers"],
-			"total_net_sales": summary["net_sales"],
+			"total_net_sales": summary["net_sales"] if finance_complete else None,
+			"sales_status": summary["sales_status"] if finance_complete else "restricted_or_unavailable",
 			"total_walkouts": summary["walkouts_count"],
-			"total_variance": sum(
-				payment["diff"] for row in rows for payment in row["payment_reconciliation"]
-			),
+			**reconciliation_summary(rows),
 		},
 		"rows": rows,
 		"meta": metadata(filters),

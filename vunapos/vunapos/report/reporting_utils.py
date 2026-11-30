@@ -2,12 +2,15 @@
 
 from frappe import _
 
+SLA_GREEN = 85
+SLA_ORANGE = 70
+
 
 def column(fieldname, label, fieldtype="Float", options=None):
 	result = {"fieldname": fieldname, "label": _(label), "fieldtype": fieldtype, "width": 140}
 	if options:
 		result["options"] = options
-	if fieldtype in ("Float", "Percent", "Currency"):
+	if fieldtype in ("Float", "Percent"):
 		result["precision"] = 2
 	return result
 
@@ -34,7 +37,15 @@ def card(summary, key, label, datatype="Int", indicator="Blue", currency=None):
 
 
 def sla_indicator(value):
-	return "Gray" if value is None else "Green" if value >= 85 else "Orange" if value >= 70 else "Red"
+	return (
+		"Gray"
+		if value is None
+		else "Green"
+		if value >= SLA_GREEN
+		else "Orange"
+		if value >= SLA_ORANGE
+		else "Red"
+	)
 
 
 def bar_chart(labels, datasets, stacked=False):

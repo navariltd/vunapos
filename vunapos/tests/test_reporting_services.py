@@ -14,6 +14,7 @@ import frappe
 from vunapos import restaurant_permissions
 from vunapos.patches import add_reporting_indexes
 from vunapos.services import kitchen_report_service as kitchen
+from vunapos.services import reporting
 from vunapos.services import shift_summary_service as shifts
 
 
@@ -47,6 +48,9 @@ def event(action, minute, before, after, **values):
 
 
 class TestReportingMath(TestCase):
+	def setUp(self):
+		self.enterContext(patch.object(frappe, "has_permission", return_value=True))
+
 	def test_prepared_quantities_exclude_failed_and_checkout_actions(self):
 		events = [
 			row(action="Ready", outcome="Succeeded", item_quantities={"deltas": {"dish": 2}}),
@@ -90,7 +94,7 @@ class TestReportingMath(TestCase):
 	def test_waste_journals_are_deduplicated_and_must_be_posted(self):
 		events = [row(action="Record Waste", outcome="Succeeded", journal_entry="JE1") for _ in range(2)]
 		events.append(row(action="Record Waste", outcome="Failed", journal_entry="JE2"))
-		with patch.object(kitchen, "read_rows", return_value=[row(total_debit=125)]) as read:
+		with patch.object(kitchen, "read_rows", return_value=[row(name="JE1", total_debit=125)]) as read:
 			self.assertEqual(kitchen.waste_amount(events, filters()), 125)
 			self.assertEqual(
 				read.call_args.args[1], {"name": ["in", ["JE1"]], "docstatus": 1, "company": "Company"}
@@ -108,6 +112,7 @@ class TestReportingMath(TestCase):
 				self.assertEqual(read.call_args.args[0], doctype)
 			result = shifts.empty_row("user", "Waiter", None, None)
 			shifts.session_metrics(result, [session], invoices)
+			result.get("meta", {}).pop("elapsed_ms", None)
 			results.append(result)
 		self.assertEqual(results[0], results[1])
 		self.assertEqual(results[0]["avg_spend_per_cover"], 50)
@@ -138,9 +143,9 @@ class TestReportingMath(TestCase):
 
 class TestReportingValidation(TestCase):
 	def setUp(self):
-		self.enterContext(patch.object(kitchen, "require_read"))
+		self.enterContext(patch.object(reporting, "require_read"))
 		self.enterContext(patch.object(frappe, "get_cached_value", return_value="Company"))
-		self.enterContext(patch.object(kitchen, "get_system_timezone", return_value="Africa/Nairobi"))
+		self.enterContext(patch.object(reporting, "get_system_timezone", return_value="Africa/Nairobi"))
 		self.enterContext(patch.object(frappe, "parse_json", side_effect=json.loads))
 		self.enterContext(patch.object(frappe, "throw", side_effect=ValueError))
 
@@ -173,17 +178,17 @@ class TestReportingValidation(TestCase):
 class TestReportingPermissions(TestCase):
 	def test_reads_use_native_permissions_and_do_not_truncate(self):
 		with (
-			patch.object(kitchen, "require_read") as require,
+			patch.object(reporting, "require_read") as require,
 			patch.object(frappe, "get_list", return_value=[]) as get_list,
 		):
 			kitchen.read_rows(kitchen.TICKET, {"branch": "B1"})
 			require.assert_called_once_with(kitchen.TICKET)
-			self.assertEqual(get_list.call_args.kwargs["limit_page_length"], 0)
+			self.assertEqual(get_list.call_args.kwargs["limit_page_length"], 10001)
 			self.assertNotIn("ignore_permissions", get_list.call_args.kwargs)
 
 	def test_denied_doctype_stops_query(self):
 		with (
-			patch.object(kitchen, "require_read", side_effect=frappe.PermissionError),
+			patch.object(reporting, "require_read", side_effect=frappe.PermissionError),
 			patch.object(frappe, "get_list") as read,
 		):
 			with self.assertRaises(frappe.PermissionError):
@@ -231,6 +236,12 @@ class TestReportingPermissions(TestCase):
 
 
 class TestReportContracts(TestCase):
+	def setUp(self):
+		self.enterContext(patch.object(reporting, "require_report_access"))
+		self.enterContext(patch.object(frappe, "get_system_settings", return_value="Banker's Rounding"))
+		self.enterContext(patch.object(frappe, "logger", return_value=Mock()))
+		self.enterContext(patch.object(shifts, "now_datetime", return_value=datetime(2026, 11, 30, 16)))
+
 	def test_kitchen_sla_remakes_errors_and_checkout_flags(self):
 		tickets = [
 			row(
@@ -355,6 +366,16 @@ class TestReportContracts(TestCase):
 			)
 
 			def read(kind, conditions, *args, **kwargs):
+				if kind == "POS Closing Entry" and isinstance(conditions, dict) and "name" in conditions:
+					return [
+						row(
+							name="CC",
+							mode_of_payment="M-Pesa",
+							expected_amount=100,
+							closing_amount=95,
+							difference=-5,
+						)
+					]
 				return {
 					"POS Profile": profiles,
 					"POS Opening Entry": openings,
@@ -396,9 +417,15 @@ class TestReportContracts(TestCase):
 					"total_net_sales": 100,
 					"total_walkouts": 1,
 					"total_variance": -5,
+					"sales_status": "complete",
+					"total_shortages": 5,
+					"total_overages": 0,
+					"reconciled_shifts": 1,
+					"unreconciled_shifts": 1,
 				},
 			)
 			json.dumps(result)
+			result.get("meta", {}).pop("elapsed_ms", None)
 			results.append(result)
 		self.assertEqual(results[0], results[1])
 
@@ -411,6 +438,16 @@ class TestReportContracts(TestCase):
 		)
 
 		def read(doctype, *_args, **_kwargs):
+			if doctype == "POS Closing Entry" and isinstance(_args[0], dict) and "name" in _args[0]:
+				return [
+					row(
+						name="MC1",
+						mode_of_payment="Cash",
+						expected_amount=100,
+						closing_amount=100,
+						difference=0,
+					)
+				]
 			if doctype == "POS Profile":
 				return [frappe._dict(name="P1", vunapos_enable_salesperson_pin=0)]
 			if doctype == "POS Opening Entry":

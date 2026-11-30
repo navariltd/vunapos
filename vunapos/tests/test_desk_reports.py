@@ -56,7 +56,8 @@ class TestDeskReports(TestCase):
 				self.assertEqual(result[4][3]["indicator"], color)
 				self.assertIsNone(result[1][0]["avg_cook_mins"])
 				self.assertEqual(result[1][0]["currency"], "EUR")
-				self.assertTrue(result[3]["barOptions"]["stacked"])
+				self.assertFalse(result[3]["barOptions"]["stacked"])
+				self.assertEqual(len(result[3]["data"]["datasets"]), 4)
 
 	def test_exception_mapping_does_not_invent_waste_amounts(self):
 		payload = self.payload(
@@ -109,7 +110,7 @@ class TestDeskReports(TestCase):
 		self.assertEqual(rows[0]["total_variance"], -10)
 		self.assertIsNone(rows[1]["total_variance"])
 		self.assertEqual(cards[3]["value"], 100)
-		self.assertEqual(cards[-1]["indicator"], "Red")
+		self.assertEqual(cards[5]["indicator"], "Red")
 		self.assertEqual(payload, before)
 
 	def test_chef_chart_uses_kitchen_metrics(self):
@@ -129,3 +130,12 @@ class TestDeskReports(TestCase):
 		with patch.object(shifts.shift_summary_service, "get_shift_summary_report", return_value=payload):
 			result = shifts.execute({"employee_role": "Chef"})
 		self.assertEqual(result[3]["data"]["datasets"][0]["values"], [7])
+
+	def test_offsetting_discrepancies_are_not_green(self):
+		payload = self.payload(summary={"total_variance": 0, "total_shortages": 10, "total_overages": 10})
+		with patch.object(shifts.shift_summary_service, "get_shift_summary_report", return_value=payload):
+			self.assertEqual(shifts.execute({})[4][5]["indicator"], "Red")
+		payload = self.payload(summary={"total_variance": None})
+		with patch.object(shifts.shift_summary_service, "get_shift_summary_report", return_value=payload):
+			card = shifts.execute({})[4][5]
+			self.assertEqual((card["value"], card["indicator"]), ("N/A", "Gray"))

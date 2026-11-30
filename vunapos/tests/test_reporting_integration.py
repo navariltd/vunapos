@@ -37,6 +37,19 @@ class TestReportingIntegration(IntegrationTestCase):
 		}
 		self.addCleanup(frappe.set_user, "Administrator")
 
+	def test_direct_api_denies_operational_role_even_with_document_access(self):
+		user = ensure_test_user(
+			f"report-denied-{self.token}@example.com", roles=["VunaPOS Waiter"], pos_profile=self.profile.name
+		)
+		frappe.set_user(user)
+		for method in (
+			reports.get_order_kitchen_report,
+			reports.get_kitchen_exceptions_report,
+			reports.get_shift_summary_report,
+		):
+			with self.assertRaises(frappe.PermissionError):
+				method(self.filters)
+
 	def _check_invoice_mode(self, mode):
 		set_invoice_mode(mode)
 		waiter = ensure_test_user(
