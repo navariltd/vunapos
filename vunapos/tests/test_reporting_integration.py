@@ -97,6 +97,13 @@ class TestReportingIntegration(IntegrationTestCase):
 		other.kitchen_station = other_station
 		other.event_key = str(uuid4())
 		other.db_insert()
+		for item in other.items:
+			item.name = str(uuid4())
+			item.parent = other.name
+			item.parenttype = "Kitchen Order Ticket"
+			item.parentfield = "items"
+			item.db_insert()
+		self.assertEqual(kitchen.item_quantities([other]), {other.name: 2})
 		user = ensure_test_user(
 			f"report-reader-{self.token}@example.com",
 			roles=["VunaPOS Restaurant Manager", "Accounts User"],
@@ -117,6 +124,7 @@ class TestReportingIntegration(IntegrationTestCase):
 			"Kitchen Order Ticket", {"name": ["in", [allowed_ticket, other.name]]}, ["name"]
 		)
 		self.assertEqual([ticket.name for ticket in visible], [allowed_ticket])
+		self.assertEqual(kitchen.item_quantities([frappe._dict(name=other.name)]), {})
 		result = reports.get_order_kitchen_report(self.filters)
 		self.assertEqual({r["kitchen_station"] for r in result["rows"]}, {self.station})
 		with self.assertRaises(frappe.PermissionError):
@@ -139,5 +147,6 @@ class TestReportingIntegration(IntegrationTestCase):
 			"Kitchen Order Ticket", {"name": ["in", [allowed_ticket, other.name]]}, ["name"]
 		)
 		self.assertEqual([ticket.name for ticket in visible], [allowed_ticket])
+		self.assertEqual(kitchen.item_quantities([frappe._dict(name=other.name)]), {})
 		with self.assertRaises(frappe.PermissionError):
 			reports.get_order_kitchen_report({**self.filters, "branch": branch.name})

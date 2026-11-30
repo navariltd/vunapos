@@ -190,17 +190,19 @@ class TestReportingPermissions(TestCase):
 				kitchen.read_rows(kitchen.TICKET, {})
 			read.assert_not_called()
 
-	def test_children_repeat_station_hook_and_bind_parent_names(self):
-		database = Mock()
-		database.sql.return_value = [row(name="T1", qty=3)]
+	def test_children_use_permission_aware_parent_aggregate(self):
+		query = Mock()
+		query.run.return_value = [row(name="T1", qty=3)]
 		with (
-			patch.object(frappe, "db", database, create=True),
-			patch.object(restaurant_permissions, "ticket_conditions", return_value="1=0") as hook,
+			patch.object(kitchen, "require_read") as require,
+			patch.object(frappe.qb, "get_query", return_value=query) as get_query,
 		):
 			self.assertEqual(kitchen.item_quantities([row(name="T1")]), {"T1": 3})
-			hook.assert_called_once_with()
-			self.assertIn("AND (1=0)", database.sql.call_args.args[0])
-			self.assertEqual(database.sql.call_args.args[1], {"names": ("T1",)})
+			require.assert_called_once_with(kitchen.TICKET)
+			self.assertEqual(get_query.call_args.args, (kitchen.TICKET,))
+			self.assertIs(get_query.call_args.kwargs["ignore_permissions"], False)
+			self.assertIn(["name", "in", ["T1"]], get_query.call_args.kwargs["filters"])
+			self.assertEqual(get_query.call_args.kwargs["group_by"], "name")
 
 	def test_branch_and_station_conditions_are_intersected(self):
 		database = Mock()

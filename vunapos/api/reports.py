@@ -6,15 +6,15 @@ from vunapos.services import kitchen_report_service, shift_summary_service
 
 
 @frappe.whitelist()
-def get_order_kitchen_report(filters):
+def get_order_kitchen_report(filters: dict | str):
 	return kitchen_report_service.get_order_kitchen_report(filters)
 
 
 @frappe.whitelist()
-def get_kitchen_exceptions_report(filters):
+def get_kitchen_exceptions_report(filters: dict | str):
 	return kitchen_report_service.get_kitchen_exceptions_report(filters)
 
 
 @frappe.whitelist()
-def get_shift_summary_report(filters):
+def get_shift_summary_report(filters: dict | str):
 	return shift_summary_service.get_shift_summary_report(filters)

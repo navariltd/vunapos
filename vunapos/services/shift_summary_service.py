@@ -9,6 +9,7 @@ explicit opening entry is supplied. Chef events always use the requested window.
 from collections import defaultdict
 
 import frappe
+from frappe import _
 from frappe.utils import get_datetime
 
 from vunapos.services.kitchen_report_service import (
@@ -304,7 +305,7 @@ def get_shift_summary_report(filters):
 		if filters.get("pos_opening_entry"):
 			# Explicit selling-shift filters do not describe a kitchen-only shift.
 			if filters["employee_role"] == "Chef":
-				frappe.throw("Chef reports use datetime windows, not POS opening entries")
+				frappe.throw(_("Chef reports use datetime windows, not POS opening entries"))
 		else:
 			rows.extend(chef_rows(filters))
 	users = {row["user"] for row in rows}

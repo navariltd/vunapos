@@ -12,9 +12,10 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 
 import frappe
+from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import get_datetime, get_system_timezone, now_datetime
 
-from vunapos import restaurant_permissions
 from vunapos.utils.permissions import require_read
 
 TICKET = "Kitchen Order Ticket"
@@ -44,18 +45,18 @@ def validate_filters(filters, *, shift=False):
 		try:
 			filters = frappe.parse_json(filters)
 		except ValueError, TypeError:
-			frappe.throw("filters must be a JSON object")
+			frappe.throw(_("filters must be a JSON object"))
 	if not isinstance(filters, dict) or set(filters) - (COMMON | (SHIFT if shift else KITCHEN)):
-		frappe.throw("Invalid report filters")
+		frappe.throw(_("Invalid report filters"))
 	result = dict(filters)
 	for key in COMMON:
 		if not isinstance(result.get(key), str) or not result[key].strip():
-			frappe.throw(f"{key} is required")
+			frappe.throw(_("{0} is required").format(key))
 	for key, doctype in LINKS.items():
 		value = result.get(key)
 		if value is not None:
 			if not isinstance(value, str) or not value.strip():
-				frappe.throw(f"Invalid {key}")
+				frappe.throw(_("Invalid {0}").format(key))
 			require_read(doctype, value)
 	for key in ("from_datetime", "to_datetime"):
 		try:
@@ -64,26 +65,26 @@ def validate_filters(filters, *, shift=False):
 				value = value.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
 			result[key] = value.isoformat()
 		except ValueError, TypeError:
-			frappe.throw(f"{key} must be an ISO-8601 datetime")
+			frappe.throw(_("{0} must be an ISO-8601 datetime").format(key))
 	if result["from_datetime"] >= result["to_datetime"]:
-		frappe.throw("from_datetime must precede to_datetime")
+		frappe.throw(_("from_datetime must precede to_datetime"))
 	if frappe.get_cached_value("Restaurant", result["restaurant"], "company") != result["company"]:
-		frappe.throw("Restaurant does not belong to this company")
+		frappe.throw(_("Restaurant does not belong to this company"))
 	if shift:
 		result.setdefault("employee_role", "All")
 		if result["employee_role"] not in ("All", "Waiter", "Cashier", "Chef"):
-			frappe.throw("Invalid employee_role")
+			frappe.throw(_("Invalid employee_role"))
 		if result.get("include_pin_attribution", False) not in (True, False, 0, 1):
-			frappe.throw("include_pin_attribution must be a boolean")
+			frappe.throw(_("include_pin_attribution must be a boolean"))
 	else:
 		try:
 			if isinstance(result.get("sla_target_mins"), bool):
 				raise ValueError
 			target = float(result.get("sla_target_mins", 15))
 		except TypeError, ValueError:
-			frappe.throw("Invalid sla_target_mins")
+			frappe.throw(_("Invalid sla_target_mins"))
 		if not isfinite(target) or target <= 0:
-			frappe.throw("sla_target_mins must be positive and finite")
+			frappe.throw(_("sla_target_mins must be positive and finite"))
 		result["sla_target_mins"] = target
 	return result
 
@@ -213,24 +214,21 @@ def waste_amount(events, filters):
 def item_quantities(tickets):
 	if not tickets:
 		return {}
-	# The parent set already has native document permissions. Repeat the branch
-	# and station hook on this child-table aggregate rather than querying children
-	# without their parent. All caller-provided values remain bound parameters.
-	condition = restaurant_permissions.ticket_conditions()
-	rows = frappe.db.sql(
-		f"""
-		SELECT `tabKitchen Order Ticket`.name, SUM(item.qty) AS qty
-		FROM `tabKitchen Order Ticket`
-		JOIN `tabKitchen Order Ticket Item` item
-		  ON item.parent = `tabKitchen Order Ticket`.name
-		 AND item.parenttype = 'Kitchen Order Ticket' AND item.parentfield = 'items'
-		WHERE `tabKitchen Order Ticket`.name IN %(names)s
-		  AND COALESCE(item.parent_line_id, '') = '' AND ({condition})
-		GROUP BY `tabKitchen Order Ticket`.name
-	""",
-		{"names": tuple(row.name for row in tickets)},
-		as_dict=True,
-	)
+	# Query through the parent so native permissions and the restaurant branch /
+	# station hooks are applied to the aggregate as well as the ticket list.
+	require_read(TICKET)
+	item = frappe.qb.DocType("Kitchen Order Ticket Item")
+	rows = frappe.qb.get_query(
+		TICKET,
+		fields=["name", Sum(item.qty).as_("qty")],
+		filters=[
+			["name", "in", [row.name for row in tickets]],
+			["Kitchen Order Ticket Item", "parent_line_id", "is", "not set"],
+			["Kitchen Order Ticket Item", "parentfield", "=", "items"],
+		],
+		group_by="name",
+		ignore_permissions=False,
+	).run(as_dict=True)
 	return {row.name: float(row.qty or 0) for row in rows}
 
 
