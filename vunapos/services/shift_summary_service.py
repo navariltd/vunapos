@@ -267,6 +267,7 @@ def get_shift_summary_report(filters):
 		openings = read_rows(
 			"POS Opening Entry", conditions, ["name", "user", "pos_profile", "period_start_date", "status"]
 		)
+		can_read_closings = frappe.has_permission("POS Closing Entry", "read")
 		closings = (
 			read_rows(
 				"POS Closing Entry",
@@ -277,7 +278,7 @@ def get_shift_summary_report(filters):
 				},
 				["name", "pos_opening_entry", "period_end_date"],
 			)
-			if openings and frappe.has_permission("POS Closing Entry", "read")
+			if openings and can_read_closings
 			else []
 		)
 		closings = {row.pos_opening_entry: row for row in closings}
