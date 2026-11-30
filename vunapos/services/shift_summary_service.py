@@ -24,7 +24,9 @@ from vunapos.services.kitchen_report_service import (
 	timestamp,
 	validate_filters,
 )
-from vunapos.setup.utils import CASHIER_ROLE, WAITER_ROLE
+from vunapos.setup.utils import CASHIER_ROLE, RESTAURANT_MANAGER_ROLE, WAITER_ROLE
+
+MANAGER_ROLES = {RESTAURANT_MANAGER_ROLE, "System Manager"}
 
 
 def invoice_map(sessions, company):
@@ -237,30 +239,38 @@ def get_shift_summary_report(filters):
 			closing = closings.get(opening.name)
 			end = closing.period_end_date if closing else filters["to_datetime"]
 			roles = set(frappe.get_roles(opening.user))
-			for role, required_role in (("Waiter", WAITER_ROLE), ("Cashier", CASHIER_ROLE)):
-				if required_role not in roles or filters["employee_role"] not in ("All", role):
+			waiter_sessions = [
+				session
+				for session in sessions
+				if session.waiter == opening.user
+				and session.pos_profile == opening.pos_profile
+				and (
+					get_datetime(opening.period_start_date)
+					<= get_datetime(session.opened_at)
+					< get_datetime(end)
+				)
+			]
+			cashier_sessions = [
+				session
+				for session in sessions
+				if (invoice := session_invoice(session, invoices))
+				and invoice.vunapos_opening_entry == opening.name
+				and session.status == "Settled"
+			]
+			role_names = [
+				role
+				for role, required_role in (("Waiter", WAITER_ROLE), ("Cashier", CASHIER_ROLE))
+				if required_role in roles
+			]
+			if not role_names and (opening.user == "Administrator" or roles & MANAGER_ROLES):
+				if waiter_sessions:
+					role_names.append("Waiter")
+				if cashier_sessions or closing or not role_names:
+					role_names.append("Cashier")
+			for role in role_names:
+				if filters["employee_role"] not in ("All", role):
 					continue
-				selected = []
-				for session in sessions:
-					invoice = session_invoice(session, invoices)
-					if role == "Waiter":
-						matches = (
-							session.waiter == opening.user
-							and session.pos_profile == opening.pos_profile
-							and (
-								get_datetime(opening.period_start_date)
-								<= get_datetime(session.opened_at)
-								< get_datetime(end)
-							)
-						)
-					else:
-						matches = bool(
-							invoice
-							and invoice.vunapos_opening_entry == opening.name
-							and session.status == "Settled"
-						)
-					if matches:
-						selected.append(session)
+				selected = waiter_sessions if role == "Waiter" else cashier_sessions
 				row = empty_row(
 					opening.user,
 					role,

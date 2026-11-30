@@ -44,7 +44,7 @@ def validate_filters(filters, *, shift=False):
 	if isinstance(filters, str):
 		try:
 			filters = frappe.parse_json(filters)
-		except ValueError, TypeError:
+		except (ValueError, TypeError):
 			frappe.throw(_("filters must be a JSON object"))
 	if not isinstance(filters, dict) or set(filters) - (COMMON | (SHIFT if shift else KITCHEN)):
 		frappe.throw(_("Invalid report filters"))
@@ -64,7 +64,7 @@ def validate_filters(filters, *, shift=False):
 			if value.tzinfo:
 				value = value.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
 			result[key] = value.isoformat()
-		except ValueError, TypeError:
+		except (ValueError, TypeError):
 			frappe.throw(_("{0} must be an ISO-8601 datetime").format(key))
 	if result["from_datetime"] >= result["to_datetime"]:
 		frappe.throw(_("from_datetime must precede to_datetime"))
@@ -81,7 +81,7 @@ def validate_filters(filters, *, shift=False):
 			if isinstance(result.get("sla_target_mins"), bool):
 				raise ValueError
 			target = float(result.get("sla_target_mins", 15))
-		except TypeError, ValueError:
+		except (TypeError, ValueError):
 			frappe.throw(_("Invalid sla_target_mins"))
 		if not isfinite(target) or target <= 0:
 			frappe.throw(_("sla_target_mins must be positive and finite"))

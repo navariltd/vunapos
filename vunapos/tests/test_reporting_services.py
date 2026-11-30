@@ -401,3 +401,73 @@ class TestReportContracts(TestCase):
 			json.dumps(result)
 			results.append(result)
 		self.assertEqual(results[0], results[1])
+
+	def test_manager_operated_shift_uses_activity_fallback(self):
+		manager_doc = frappe._dict(
+			check_permission=lambda *_args, **_kwargs: None,
+			payment_reconciliation=[
+				frappe._dict(mode_of_payment="Cash", expected_amount=100, closing_amount=100, difference=0)
+			],
+		)
+
+		def read(doctype, *_args, **_kwargs):
+			if doctype == "POS Profile":
+				return [frappe._dict(name="P1", vunapos_enable_salesperson_pin=0)]
+			if doctype == "POS Opening Entry":
+				return [
+					frappe._dict(
+						name="MO1",
+						user="manager",
+						pos_profile="P1",
+						period_start_date="2026-11-30 08:00:00",
+					)
+				]
+			if doctype == "POS Closing Entry":
+				return [
+					frappe._dict(
+						name="MC1",
+						pos_opening_entry="MO1",
+						period_end_date="2026-11-30 16:00:00",
+					)
+				]
+			if doctype == shifts.SESSION:
+				return [
+					frappe._dict(
+						name="S1",
+						waiter="manager",
+						pos_profile="P1",
+						opened_at="2026-11-30 09:00:00",
+						closed_at="2026-11-30 09:30:00",
+						guest_count=2,
+						status="Settled",
+						billing_doctype="Sales Invoice",
+						billing_invoice="SI-1",
+					)
+				]
+			if doctype == "Sales Invoice":
+				return [
+					frappe._dict(
+						name="SI-1",
+						vunapos_restaurant_session="S1",
+						vunapos_opening_entry="MO1",
+						base_net_total=100,
+						net_total=100,
+					)
+				]
+			return []
+
+		with (
+			patch.object(shifts, "validate_filters", return_value=filters(employee_role="All")),
+			patch.object(shifts, "read_rows", side_effect=read),
+			patch.object(shifts, "chef_rows", return_value=[]),
+			patch.object(shifts, "metadata", return_value={}),
+			patch.object(frappe, "get_roles", return_value=[shifts.RESTAURANT_MANAGER_ROLE]),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(frappe, "get_doc", return_value=manager_doc),
+		):
+			result = shifts.get_shift_summary_report({})
+
+		self.assertEqual([row["role"] for row in result["rows"]], ["Waiter", "Cashier"])
+		self.assertEqual(result["summary"]["employee_count"], 1)
+		self.assertEqual(result["summary"]["total_sessions"], 1)
+		self.assertEqual(result["summary"]["total_net_sales"], 100)
