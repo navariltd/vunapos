@@ -129,7 +129,48 @@ def links(session, *, legacy=True):
 	return result
 
 
-def register(link):
+def lookup_attempt(session_name, pos_profile, request_key):
+	"""Inspect a cashier's original attempt after transport failure; never dispatch a prompt."""
+	from vunapos.services.profile_service import resolve_pos_profile
+
+	profile = resolve_pos_profile(pos_profile)
+	session = context(session_name, profile)
+	if not isinstance(request_key, str) or not request_key.strip():
+		gateway._gateway_error("GATEWAY_PAYMENT_REQUIRED", _("Choose a payment attempt to review."))
+	row = frappe.db.get_value(
+		LINK,
+		{
+			"restaurant_session": session.name,
+			"pos_profile": profile.name,
+			"cashier": frappe.session.user,
+			"idempotency_key": request_key,
+		},
+		["name", "status"],
+		as_dict=True,
+		for_update=True,
+	)
+	return {"link": row.name, "status": row.status} if row else {"link": None}
+
+
+def reviewed_points(session, links, requested):
+	"""An active payment keeps the redemption the cashier originally reviewed."""
+	active = {link.get("name") for link in links}
+	points = {
+		cint(row["loyalty_points"])
+		for row in frappe.parse_json(session.get("gateway_attempts") or "[]")
+		if isinstance(row, dict) and row.get("name") in active and "loyalty_points" in row
+	}
+	if not points:
+		return requested
+	if len(points) != 1 or (requested is not None and cint(requested) not in points):
+		gateway._gateway_error(
+			"SESSION_PAYMENT_REVIEW_REQUIRED",
+			_("Resolve the existing payment before changing loyalty redemption."),
+		)
+	return points.pop()
+
+
+def register(link, loyalty_points=None):
 	if not link.get("restaurant_session"):
 		return
 	current = frappe.db.get_value(
@@ -138,7 +179,12 @@ def register(link):
 	names = frappe.parse_json(current or "[]")
 	if link.name not in [row if isinstance(row, str) else row["name"] for row in names]:
 		names.append(
-			{"name": link.name, "source_doctype": link.source_doctype, "source_name": link.source_name}
+			{
+				"name": link.name,
+				"source_doctype": link.source_doctype,
+				"source_name": link.source_name,
+				"loyalty_points": cint(loyalty_points),
+			}
 		)
 		frappe.db.set_value(
 			"Restaurant Session",
@@ -188,6 +234,7 @@ def prepare(
 			"SESSION_PREPARATION_PENDING", _("Complete preparation before taking payment.")
 		)
 	current = links(session)
+	reviewed_points(session, current, loyalty_points or 0)
 	total = flt(bill.rounded_total or bill.grand_total)
 	if (
 		len({link.mode_of_payment for link in current}) != len(current)

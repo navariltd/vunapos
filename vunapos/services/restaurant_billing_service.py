@@ -401,6 +401,10 @@ def preview(session, pos_profile=None, loyalty_points=None):
 		fail("SESSION_NOT_OPEN", _("Only an open visit can be billed."))
 	require_qr_order_accepted(session)
 	orders = _orders(session)
+	from vunapos.services.restaurant_payment_service import reviewed_points
+
+	receipts = _recover_payments(session, profile, orders)
+	loyalty_points = reviewed_points(session, receipts, loyalty_points)
 	bill = _build(session, profile, orders, loyalty_points)
 	if session.get("kiosk_status") == KIOSK_AWAITING_PAYMENT:
 		# Confirming submits the drafts, so their tickets and Work Orders do not exist yet.
@@ -410,7 +414,7 @@ def preview(session, pos_profile=None, loyalty_points=None):
 			"invoice": invoice_to_dict(bill),
 			"fingerprint": _review_fingerprint(orders, bill),
 			"account_reference": orders[0].name,
-			"gateway_links": _recover_payments(session, profile, orders),
+			"gateway_links": receipts,
 			"can_checkout": True,
 			"will_complete_preparation": needs_preparation(orders),
 			"checkout_block_reason": None,
@@ -424,7 +428,7 @@ def preview(session, pos_profile=None, loyalty_points=None):
 		"invoice": invoice_to_dict(bill),
 		"fingerprint": _review_fingerprint(orders, bill),
 		"account_reference": orders[0].name,
-		"gateway_links": _recover_payments(session, profile, orders),
+		"gateway_links": receipts,
 		"can_checkout": not pending or auto_complete,
 		"will_complete_preparation": bool(pending and auto_complete),
 		"can_record_walkout": bool(
@@ -772,6 +776,10 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 	_stamp_salesperson(verification, profile, options.get("salesperson"), options.get("salesperson_token"))
 	_require_kiosk_payment_confirmed(session)
 	orders = _orders(session, lock=True)
+	if session.get("gateway_attempts"):
+		from vunapos.services.restaurant_payment_service import links, reviewed_points
+
+		options["loyalty_points"] = reviewed_points(session, links(session), options.get("loyalty_points"))
 	doc = _build(session, profile, orders, options.get("loyalty_points"))
 	if not fingerprint or fingerprint != _review_fingerprint(orders, doc):
 		fail(
