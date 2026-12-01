@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "check:desktop-parity": "node scripts/check-desktop-parity.mjs",
+    "build:desktop": "vite build --config vite.desktop.config.ts && vite build --config vite.selling.config.ts",
     "build": "tsc -b && vite build --base=/assets/vunapos/vunapos/ && npm run copy-html-entry && npm run copy-service-worker",
     "copy-html-entry": "cp ../vunapos/public/vunapos/index.html ../vunapos/www/vunapos.html",
     "copy-service-worker": "cp ../vunapos/public/vunapos/sw.js ../vunapos/www/sw.js",
