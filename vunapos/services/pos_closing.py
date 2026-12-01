@@ -327,12 +327,14 @@ def _validate_closing_balances(closing_entry, closing_balances):
 	return provided
 
 
-def close_pos_session(pos_profile, closing_balances):
+def close_pos_session(pos_profile, closing_balances, opening_entry=None):
 	require_create("POS Closing Entry")
 	if not frappe.has_permission("POS Closing Entry", "submit"):
 		frappe.throw(_("Not permitted to submit POS Closing Entry"), frappe.PermissionError)
 
 	closing_entry = _prepare_closing_entry(pos_profile)
+	if opening_entry is not None and opening_entry != closing_entry.pos_opening_entry:
+		frappe.throw(_("The active shift changed. Refresh the closing preview."))
 	provided = _validate_closing_balances(closing_entry, closing_balances)
 	for row in closing_entry.get("payment_reconciliation", []):
 		row.closing_amount = provided[row.mode_of_payment]

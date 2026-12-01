@@ -27,6 +27,7 @@ def close_session():
 		result = close_pos_session(
 			pos_profile=data.get("pos_profile"),
 			closing_balances=data.get("closing_balances"),
+			opening_entry=data.get("opening_entry"),
 		)
 		frappe.db.commit()
 		return success(result)
