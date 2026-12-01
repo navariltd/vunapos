@@ -51,6 +51,7 @@ const cached: Required<CachedProfile> = {
   default_customer: "Walk-in Customer",
   modes_of_payment: [{ mode_of_payment: "Cash", default: true }],
   print_format: null,
+  retail_receipt_printer: "Counter",
   invoice_mode: "Sales Invoice",
   background_submission: {
     enabled: false,

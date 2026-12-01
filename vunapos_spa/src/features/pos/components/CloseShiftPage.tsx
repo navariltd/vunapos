@@ -38,12 +38,6 @@ export function CloseShiftPage({
     },
   );
   const closeCall = useFrappePostCall(vunaMethods.closePosSession);
-  const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [error, setError] = useState("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const countedAmount = (modeOfPayment: string, expectedAmount: number) =>
-    amounts[modeOfPayment] ?? formatAmountInput(expectedAmount);
-
   const preview = useMemo(() => {
     if (!previewCall.data) return null;
     try {
@@ -62,7 +56,73 @@ export function CloseShiftPage({
     }
   }, [previewCall.data]);
 
-  const blocker = !isReachable
+  const loadError =
+    previewCall.error?.message ||
+    (!previewCall.isLoading && !preview
+      ? "Unable to load closing summary"
+      : "");
+  return (
+    <ClosingShiftForm
+      posProfile={posProfile}
+      currency={currency}
+      onBack={onBack}
+      preview={preview}
+      loadError={loadError}
+      loading={previewCall.isLoading}
+      busy={closeCall.loading}
+      reachable={isReachable}
+      refresh={() => void previewCall.mutate()}
+      submitCounts={async (opening_entry, closing_balances) => {
+        const result = await closePosSession(closeCall.call, {
+          pos_profile: posProfile,
+          opening_entry,
+          closing_balances,
+        });
+        if (result.session) {
+          await cachePosSession(result.session as CachedPosSession);
+        }
+        // Re-run the top-level session gate immediately. The cached server result
+        // already marks this session as closed, so sales stay blocked even if the
+        // live session check is briefly unavailable during the reload.
+        window.location.reload();
+      }}
+    />
+  );
+}
+
+export function ClosingShiftForm({
+  posProfile,
+  currency,
+  onBack,
+  preview,
+  loadError,
+  loading,
+  busy,
+  reachable,
+  refresh,
+  submitCounts,
+  requireCount = false,
+}: CloseShiftPageProps & {
+  preview: POSClosingPreviewDTO | null;
+  loadError?: string;
+  loading: boolean;
+  busy: boolean;
+  reachable: boolean;
+  refresh: () => void;
+  requireCount?: boolean;
+  submitCounts: (
+    opening: string,
+    balances: { mode_of_payment: string; closing_amount: number }[],
+  ) => Promise<void>;
+}) {
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const countedAmount = (modeOfPayment: string, expectedAmount: number) =>
+    amounts[modeOfPayment] ??
+    (requireCount ? "" : formatAmountInput(expectedAmount));
+
+  const blocker = !reachable
     ? "Reconnect to the server before closing this shift."
     : null;
 
@@ -98,7 +158,7 @@ export function CloseShiftPage({
   async function confirmClose() {
     if (!preview) return;
     setError("");
-    if (!isReachable || navigator.onLine === false) {
+    if (!reachable || navigator.onLine === false) {
       setError("Reconnect to the server before closing this shift.");
       return;
     }
@@ -109,17 +169,7 @@ export function CloseShiftPage({
           countedAmount(row.mode_of_payment, row.expected_amount),
         ),
       }));
-      const result = await closePosSession(closeCall.call, {
-        pos_profile: posProfile,
-        closing_balances: closingBalances,
-      });
-      if (result.session) {
-        await cachePosSession(result.session as CachedPosSession);
-      }
-      // Re-run the top-level session gate immediately. The cached server result
-      // already marks this session as closed, so sales stay blocked even if the
-      // live session check is briefly unavailable during the reload.
-      window.location.reload();
+      await submitCounts(preview.opening_entry, closingBalances);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to close POS session",
@@ -127,11 +177,6 @@ export function CloseShiftPage({
     }
   }
 
-  const loadError =
-    previewCall.error?.message ||
-    (!previewCall.isLoading && !preview
-      ? "Unable to load closing summary"
-      : "");
   return (
     <section className="h-full overflow-y-auto p-4 pb-[84px] lg:pb-4">
       <div className="mx-auto max-w-4xl space-y-4">
@@ -152,7 +197,7 @@ export function CloseShiftPage({
           </div>
         ) : null}
 
-        {previewCall.isLoading ? (
+        {loading ? (
           <p className="py-12 text-center text-sm text-on-surface-variant">
             Loading shift totals...
           </p>
@@ -187,14 +232,15 @@ export function CloseShiftPage({
                       </div>
                       <input
                         inputMode="decimal"
+                        aria-label={row.mode_of_payment + " counted amount"}
                         placeholder="Counted amount"
                         value={rawAmount}
                         onChange={(event) =>
                           setAmounts((current) => ({
                             ...current,
-                            [row.mode_of_payment]: formatAmountInput(
-                              event.target.value,
-                            ),
+                            [row.mode_of_payment]: requireCount
+                              ? event.target.value
+                              : formatAmountInput(event.target.value),
                           }))
                         }
                         className="rounded-md border border-outline-variant bg-surface px-3 py-2 text-sm"
@@ -211,16 +257,16 @@ export function CloseShiftPage({
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => previewCall.mutate()}>
+              <Button variant="ghost" onClick={refresh}>
                 <RefreshCw className="mr-2 size-4" />
                 Refresh totals
               </Button>
               <Button
                 variant="danger"
-                disabled={Boolean(blocker) || closeCall.loading}
+                disabled={Boolean(blocker) || busy}
                 onClick={handleClose}
               >
-                {closeCall.loading ? "Closing..." : "Close POS Shift"}
+                {busy ? "Closing..." : "Close POS Shift"}
               </Button>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -307,7 +353,7 @@ export function CloseShiftPage({
                   {preview.invoice_count} total
                 </span>
               </div>
-              {preview.invoices.length ? (
+              {preview.invoices?.length ? (
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full min-w-[640px] text-left text-sm">
                     <thead className="text-xs text-on-surface-variant">
@@ -362,7 +408,7 @@ export function CloseShiftPage({
         confirmDisabled={Boolean(blocker)}
         danger
         size="lg"
-        loading={closeCall.loading}
+        loading={busy}
         onCancel={() => {
           setConfirmOpen(false);
           setError("");

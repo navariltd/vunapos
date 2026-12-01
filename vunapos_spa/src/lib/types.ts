@@ -200,6 +200,7 @@ export type CachedProfile = {
 	default_customer?: unknown;
 	modes_of_payment?: CachedPaymentMode[];
 	print_format?: string | null;
+	retail_receipt_printer?: string;
 	invoice_mode?: string;
 	background_submission?: {
 		enabled: boolean;

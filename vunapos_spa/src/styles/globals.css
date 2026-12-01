@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../";
 
 /* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
 @theme {

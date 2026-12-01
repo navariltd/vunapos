@@ -15,12 +15,12 @@ type Props = {
   query: string;
   onQueryChange: (value: string) => void;
   view: CatalogueView;
-  onViewChange: (view: CatalogueView) => void;
-  onScan: (value: string) => void;
-  onOpenCamera: () => void;
-  onAddItem: (item: ItemDTO) => void;
+  onViewChange?: (view: CatalogueView) => void;
+  onScan?: (value: string) => void;
+  onOpenCamera?: () => void;
+  onAddItem?: (item: ItemDTO) => void;
   categories?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   mobileCart?: ReactNode;
   cartQuantity?: number;
   mobileCartOpen?: boolean;
@@ -34,7 +34,9 @@ export function SellingWorkspace(props: Props) {
   const setCartOpen = props.onMobileCartOpenChange || setLocalCartOpen;
   return (
     <>
-      <div className="grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_clamp(32rem,32vw,38rem)]">
+      <div
+        className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_clamp(32rem,32vw,38rem)]" : ""}`}
+      >
         <section className="flex min-w-0 min-h-0 flex-col p-4">
           <ItemSearch
             scannerEnabled={props.scannerEnabled}

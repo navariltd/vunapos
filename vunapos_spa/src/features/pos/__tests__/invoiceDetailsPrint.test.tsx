@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { InvoiceDetailsPage } from "../components/InvoiceDetailsPage";
@@ -12,8 +12,11 @@ const mocks = vi.hoisted(() => ({
   },
   profileLoading: false,
   render: vi.fn(),
+  printHtml: vi.fn(),
   print: null as null | (() => Promise<void>),
 }));
+
+vi.mock("../../../lib/printHtml", () => ({ printHtml: mocks.printHtml }));
 
 vi.mock("../hooks/useBootstrapData", () => ({
   useBootstrapData: () => ({
@@ -55,12 +58,6 @@ vi.mock("../../../components/ui/Button", () => ({
 }));
 
 describe("invoice detail receipt printing", () => {
-  const frame = {
-    opener: {},
-    document: { write: vi.fn(), close: vi.fn() },
-    focus: vi.fn(),
-    print: vi.fn(),
-  };
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.print = null;
@@ -85,9 +82,7 @@ describe("invoice detail receipt printing", () => {
     mocks.render.mockResolvedValue({
       message: { ok: true, data: { html: "<p>Profile receipt</p>" } },
     });
-    vi.stubGlobal("window", { open: vi.fn(() => frame) });
   });
-  afterEach(() => vi.unstubAllGlobals());
 
   it.each(["Sales Invoice", "POS Invoice", "Sales Order"])(
     "passes the active POS Profile format when reprinting a %s",
@@ -109,10 +104,9 @@ describe("invoice detail receipt printing", () => {
         invoice_name: "SINV-1",
         print_format: "Counter Receipt",
       });
-      expect(frame.document.write).toHaveBeenCalledWith(
+      expect(mocks.printHtml).toHaveBeenCalledExactlyOnceWith(
         "<p>Profile receipt</p>"
       );
-      expect(frame.print).toHaveBeenCalledOnce();
     }
   );
 
@@ -151,7 +145,7 @@ describe("invoice detail receipt printing", () => {
     expect(mocks.print).not.toBeNull();
     await mocks.print!();
     expect(mocks.render).not.toHaveBeenCalled();
-    expect(frame.print).not.toHaveBeenCalled();
+    expect(mocks.printHtml).not.toHaveBeenCalled();
   });
 
   it("does not apply another profile's cached print format", async () => {

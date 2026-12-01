@@ -42,9 +42,10 @@ export async function downloadKitchenTrustCertificate(posProfile: string) {
 // operation. Never offer an endpoint that blindly signs arbitrary supplied hashes.
 export async function configureKitchenSigning(
   qz: QzSigning,
-  posProfile: string
+  posProfile: string,
+  purpose?: "retail"
 ) {
-  const { message: config } = await getKitchenSigningCertificate(posProfile);
+  const { message: config } = await (purpose ? getKitchenSigningCertificate(posProfile, purpose) : getKitchenSigningCertificate(posProfile));
   if (!config.enabled) {
     qz.security.setCertificatePromise((resolve) => resolve(null));
     qz.security.setSignaturePromise(() => (resolve) => resolve(""));
@@ -81,6 +82,6 @@ export async function configureKitchenSigning(
       );
       return;
     }
-    void signKitchenRequest(message, posProfile).then(resolve, reject);
+    void (purpose ? signKitchenRequest(message, posProfile, purpose) : signKitchenRequest(message, posProfile)).then(resolve, reject);
   });
 }

@@ -602,7 +602,7 @@ class TestRestaurantConcurrency(RestaurantConcurrencyFixture):
 		)
 		self.assertTrue(results[0]["ok"], results[0])
 		if not results[1]["ok"]:
-			self.assertEqual(results[1]["errors"][0]["code"], "KITCHEN_ORDER_NOT_OPEN")
+			self.assertIn(results[1]["errors"][0]["code"], ("KITCHEN_STALE_STATE", "KITCHEN_ORDER_NOT_OPEN"))
 		wo = frappe.db.get_value("Kitchen Order Ticket Item", {"parent": ticket}, "work_order")
 		self.assertEqual(
 			frappe.db.count("Stock Entry", {"work_order": wo, "purpose": "Manufacture", "docstatus": 1}), 1

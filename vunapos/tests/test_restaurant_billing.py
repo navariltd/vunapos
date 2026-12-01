@@ -298,10 +298,9 @@ class TestRestaurantBilling(IntegrationTestCase):
 		response = self._checkout()
 		self.assertTrue(response["ok"], response)
 		current = restaurant.get_kitchen_ticket(ticket)["data"]
-		# Billing completes stock production, not the kitchen's real progress.
-		self.assertEqual((current["status"], current["production_completed_at_billing"]), ("Preparing", 1))
-		self.assertEqual(current["items"][0]["served_qty"], 1)
-		self.assertEqual(current["items"][0]["ready_to_serve_qty"], 1)
+		self.assertEqual((current["status"], current["production_completed_at_billing"]), ("Served", 1))
+		self.assertEqual(current["items"][0]["served_qty"], 4)
+		self.assertEqual(current["items"][0]["ready_to_serve_qty"], 0)
 		self.assertEqual(
 			frappe.db.get_value("Work Order", current["items"][0]["work_order"], "produced_qty"), 4
 		)
@@ -343,10 +342,13 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(response["data"]["invoice"]["docstatus"], 0)
 		self.assertEqual(response["data"]["session"]["status"], "Settling")
+		ticket = self._tickets()[0]
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Ready")
 		self.assertFalse(self._send()["ok"])
 		doc = frappe.get_doc("Sales Invoice", response["data"]["invoice"]["name"])
 		doc.submit()
 		self.assertEqual(frappe.db.get_value("Restaurant Session", self.session, "status"), "Settled")
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Served")
 
 	def test_workflow_bill_rows_cannot_be_edited_after_review(self):
 		self._ready()
@@ -417,26 +419,33 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Sent")
 		result = self._checkout(preview)
 		self.assertTrue(result["ok"], result)
-		# Billing posts the production but leaves the ticket for the kitchen.
+		# Billing both posts production and closes the remaining service stages.
 		self.assertEqual(
 			frappe.db.get_value(
 				"Kitchen Order Ticket", ticket, ["status", "production_completed_at_billing"]
 			),
-			("Sent", 1),
+			("Served", 1),
 		)
 		actions = frappe.get_all(
 			"Kitchen Ticket Action",
 			filters={"kitchen_ticket": ticket, "outcome": "Succeeded"},
 			fields=["action", "actor", "reason", "from_status", "to_status"],
+			order_by="creation asc",
 		)
 		self.assertEqual(
 			[(row.action, row.from_status, row.to_status) for row in actions],
-			[("Complete for Billing", "Sent", "Sent")],
+			[
+				("Complete for Billing", "Sent", "Sent"),
+				("Accept", "Sent", "Accepted"),
+				("Start", "Accepted", "Preparing"),
+				("Ready", "Preparing", "Ready"),
+				("Serve", "Ready", "Served"),
+			],
 		)
-		self.assertTrue(all(row.actor == user and self.profile.name in row.reason for row in actions))
+		self.assertTrue(all(row.actor == user and row.reason for row in actions))
 		self.assertTrue(self._checkout(preview)["ok"])
 		self.assertEqual(
-			frappe.db.count("Kitchen Ticket Action", {"kitchen_ticket": ticket, "outcome": "Succeeded"}), 1
+			frappe.db.count("Kitchen Ticket Action", {"kitchen_ticket": ticket, "outcome": "Succeeded"}), 5
 		)
 		self.assertEqual(
 			frappe.db.count(
@@ -570,15 +579,10 @@ class TestRestaurantBilling(IntegrationTestCase):
 			frappe.db.get_value(
 				"Kitchen Order Ticket", ticket, ["status", "production_completed_at_billing"]
 			),
-			("Sent", 1),
+			("Served", 1),
 		)
-		# The POS Invoice keeps the finished reservation until consolidation; Ready still
-		# moves no stock and does not check it.
-		for action, expected in (("Accept", "Sent"), ("Start", "Accepted"), ("Ready", "Preparing")):
-			result = restaurant.kitchen_action(ticket, action, str(uuid4()), expected)
-			self.assertTrue(result["ok"], result)
 
-	def test_kitchen_finishes_a_ticket_billed_early_without_moving_stock(self):
+	def test_submitted_bill_removes_ticket_from_active_board_but_keeps_history(self):
 		self.assertTrue(self._send()["ok"])
 		ticket = self._tickets()[0]
 		self._enable_billing_preparation()
@@ -587,45 +591,31 @@ class TestRestaurantBilling(IntegrationTestCase):
 		entries = frappe.db.count("Stock Entry", {"work_order": work_order, "docstatus": 1})
 		self.assertEqual(frappe.db.get_value("Work Order", work_order, "status"), "Completed")
 		board = restaurant.get_kitchen_board(self.profile.name)["data"]["tickets"]
-		row = next(row for row in board if row.name == ticket)
-		self.assertEqual((row.status, row.production_completed_at_billing), ("Sent", 1))
-		self.assertFalse(row.can_cancel_order)
-		self.assertFalse(restaurant.get_kitchen_ticket(ticket)["data"]["can_cancel_order"])
-		for action, expected in (
-			("Accept", "Sent"),
-			("Start", "Accepted"),
-			("Ready", "Preparing"),
-			("Serve", "Ready"),
-		):
-			result = restaurant.kitchen_action(ticket, action, str(uuid4()), expected)
-			self.assertTrue(result["ok"], result)
+		self.assertNotIn(ticket, [row.name for row in board])
+		history = restaurant.get_kitchen_board(self.profile.name, history=1)["data"]["tickets"]
+		self.assertEqual(next(row.status for row in history if row.name == ticket), "Served")
 		self.assertEqual(frappe.db.count("Stock Entry", {"work_order": work_order, "docstatus": 1}), entries)
 		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Served")
 
-	def test_billed_early_ticket_supports_partial_progress_without_producing_twice(self):
+	def test_final_billing_does_not_send_a_ready_alert(self):
 		self.assertTrue(self._send(items=[{"item_code": self.item, "qty": 4, "line_id": "meal"}])["ok"])
 		ticket = self._tickets()[0]
 		self._enable_billing_preparation()
-		result = self._checkout()
+		with patch("vunapos.services.kitchen_lifecycle_service._notify_waiter_ready") as notify:
+			result = self._checkout()
+		notify.assert_not_called()
 		self.assertTrue(result["ok"], result)
 		work_order = frappe.db.get_value("Kitchen Order Ticket Item", {"parent": ticket}, "work_order")
 		entries = frappe.db.count("Stock Entry", {"work_order": work_order, "docstatus": 1})
-		for action, qty in (("Accept", 4), ("Start", 3), ("Ready", 2), ("Serve", 1)):
-			snapshot = restaurant.get_kitchen_ticket(ticket)["data"]
-			key = str(uuid4())
-			args = (ticket, action, key, snapshot["status"], {"meal": qty}, str(snapshot["modified"]))
-			result = restaurant.kitchen_action(*args)
-			self.assertTrue(result["ok"], result)
-			self.assertTrue(restaurant.kitchen_action(*args)["ok"])
-		line = result["data"]["items"][0]
+		line = restaurant.get_kitchen_ticket(ticket)["data"]["items"][0]
 		self.assertEqual(
 			[line[field] for field in ("waiting_qty", "preparing_qty", "ready_to_serve_qty", "served_qty")],
-			[1, 1, 1, 1],
+			[0, 0, 0, 4],
 		)
 		self.assertEqual(frappe.db.get_value("Work Order", work_order, "produced_qty"), 4)
 		self.assertEqual(frappe.db.count("Stock Entry", {"work_order": work_order, "docstatus": 1}), entries)
 
-	def test_waiter_order_billed_after_ready_is_unchanged(self):
+	def test_waiter_order_billed_after_ready_is_served_without_new_stock_entries(self):
 		self.assertTrue(self._send()["ok"])
 		ticket = self._tickets()[0]
 		self._enable_billing_preparation()
@@ -640,7 +630,7 @@ class TestRestaurantBilling(IntegrationTestCase):
 			frappe.db.get_value(
 				"Kitchen Order Ticket", ticket, ["status", "production_completed_at_billing"]
 			),
-			("Ready", 0),
+			("Served", 0),
 		)
 		self.assertEqual(frappe.db.count("Stock Entry", {"work_order": work_order, "docstatus": 1}), entries)
 		self.assertFalse(

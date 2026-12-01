@@ -2,7 +2,13 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import nowdate
 
-from vunapos.api.sales import checkout_invoice
+from vunapos.api.sales import (
+	checkout_invoice,
+	hold_invoice,
+	list_held_invoices,
+	restore_invoice,
+	update_invoice_from_cart,
+)
 from vunapos.services.invoice_history_service import (
 	_sales_order_status,
 	get_invoice_details,
@@ -59,6 +65,30 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		self.assertEqual(details["cashier"], frappe.session.user)
 		self.assertTrue(details["items"])
 		self.assertEqual(details["payments"][0]["mode_of_payment"], mode)
+
+	def test_held_draft_reaches_paid_history_with_edited_quantity(self):
+		invoice = create_invoice_with_item("Sales Invoice")
+		key = (invoice["doctype"], invoice["name"])
+		self.assertTrue(hold_invoice(*key)["ok"])
+		self.assertIn(key[1], [row["name"] for row in list_held_invoices(pos_profile=self.profile)["data"]])
+		self.assertTrue(restore_invoice(*key)["ok"])
+		updated = update_invoice_from_cart(
+			*key, items=[{"item_code": invoice["items"][0]["item_code"], "qty": 2}]
+		)
+		self.assertTrue(updated["ok"], updated)
+		totals = updated["data"]["totals"]
+		amount = totals["rounded_total"] or totals["grand_total"]
+		mode = frappe.get_doc("POS Profile", self.profile).payments[0].mode_of_payment
+		result = checkout_invoice(*key, payments=[{"mode_of_payment": mode, "amount": amount}])
+		self.assertTrue(result["ok"], result)
+		self.assertNotIn(
+			key[1], [row["name"] for row in list_held_invoices(pos_profile=self.profile)["data"]]
+		)
+		history = get_invoice_history(pos_profile=self.profile, current_shift=1, invoice=key[1])
+		self.assertEqual([(row["name"], row["status"]) for row in history["invoices"]], [(key[1], "Paid")])
+		details = get_invoice_details(pos_profile=self.profile, invoice_name=key[1])
+		self.assertEqual(details["items"][0]["qty"], 2)
+		self.assertEqual(details["payments"][0]["amount"], amount)
 
 	def test_filters_history_by_customer_and_invoice_number(self):
 		history = get_invoice_history(

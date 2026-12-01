@@ -6,9 +6,9 @@ import type { BootstrapConfigPayload, BootstrapPayload } from "./types";
 // useFrappeGetCall/useFrappePostCall hooks that the rest of the app calls the API with.
 const API_BASE = "/api/method";
 
-export async function getKitchenSigningCertificate(posProfile: string) {
+export async function getKitchenSigningCertificate(posProfile: string, purpose?: "retail") {
   return (await getJson("vunapos.api.kitchen_printing.signing_certificate", {
-    pos_profile: posProfile,
+    pos_profile: posProfile, purpose,
   })) as {
     message: { enabled: boolean; certificate: string | null };
   };
@@ -16,7 +16,8 @@ export async function getKitchenSigningCertificate(posProfile: string) {
 
 export async function signKitchenRequest(
   message: string,
-  posProfile: string
+  posProfile: string,
+  purpose?: "retail"
 ): Promise<string> {
   const response = await fetch(
     `${API_BASE}/vunapos.api.kitchen_printing.sign_request`,
@@ -28,7 +29,7 @@ export async function signKitchenRequest(
         Accept: "application/json",
         "X-Frappe-CSRF-Token": window.csrf_token || "",
       },
-      body: JSON.stringify({ message, pos_profile: posProfile }),
+      body: JSON.stringify({ message, pos_profile: posProfile, purpose }),
     }
   );
   if (!response.ok)
@@ -111,4 +112,16 @@ export async function fetchBootstrapConfig(
     pos_profile: posProfile,
   });
   return unwrapVunaResponse(json);
+}
+
+export async function retailPrintStatus(profile: string, doctype: string, name: string) {
+  return unwrapVunaResponse<{docstatus: number; queue_status?: string}>(await getJson(
+    "vunapos.api.sales.get_invoice_details", {pos_profile: profile, invoice_doctype: doctype, invoice_name: name}
+  ));
+}
+
+export async function retailReceiptHtml(doctype: string, name: string, format?: string | null) {
+  return unwrapVunaResponse<{html: string}>(await getJson("vunapos.api.print.render_invoice", {
+    invoice_doctype: doctype, invoice_name: name, print_format: format || undefined,
+  })).html;
 }

@@ -60,6 +60,7 @@ export function toBootstrapData(
       profile.default_customer as BootstrapData["default_customer"],
     modes_of_payment: profile.modes_of_payment,
     print_format: profile.print_format,
+    retail_receipt_printer: profile.retail_receipt_printer,
     invoice_mode: profile.invoice_mode,
     checkout_fields: profile.checkout_fields,
     workflow: profile.workflow,

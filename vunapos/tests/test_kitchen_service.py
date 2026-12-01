@@ -20,7 +20,7 @@ class TestKitchenService(IntegrationTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		self.profile = frappe.get_doc("POS Profile", ensure_test_restaurant_profile())
-		ensure_open_pos_opening_entry(self.profile.name)
+		ensure_open_pos_opening_entry(self.profile.name, period_start_date=frappe.utils.now_datetime())
 		self.token = uuid4().hex[:8]
 		frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
 		frappe.db.set_single_value("Stock Settings", "auto_reserve_stock", 0)

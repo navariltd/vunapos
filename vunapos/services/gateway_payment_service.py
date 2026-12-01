@@ -697,6 +697,7 @@ def _create_gateway_link(
 	restaurant_session=None,
 	payment_fingerprint=None,
 	dispatch_state=None,
+	loyalty_points=None,
 ):
 	existing = _find_existing_link(
 		profile,
@@ -732,7 +733,7 @@ def _create_gateway_link(
 	if restaurant_session:
 		from vunapos.services.restaurant_payment_service import register
 
-		register(link)
+		register(link, loyalty_points)
 	return _sync_link_from_source(link)
 
 
@@ -830,6 +831,7 @@ def initiate_stk_gateway_payment(
 		restaurant_session=visit.name if visit else None,
 		payment_fingerprint=bill_fingerprint if visit else None,
 		dispatch_state="Queued" if visit else None,
+		loyalty_points=loyalty_points,
 	)
 	if visit:
 		enqueue_dispatch(link.name)
@@ -943,6 +945,7 @@ def attach_c2b_gateway_payment(
 		idempotency_key=idempotency_key,
 		restaurant_session=visit.name if visit else None,
 		payment_fingerprint=bill_fingerprint if visit else None,
+		loyalty_points=loyalty_points,
 	)
 	return gateway_payment_link_to_dict(link)
 

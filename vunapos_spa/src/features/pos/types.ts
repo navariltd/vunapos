@@ -258,6 +258,7 @@ export type BootstrapData = {
 	checkout_fields?: CheckoutFieldDefinition[];
 	workflow?: { enabled: boolean; workflows: Record<string, { name: string; state_field: string; transitions: Array<{ action: string; next_state: string }> }> };
 	print_format?: string | null;
+	retail_receipt_printer?: string;
 	invoice_mode?: "Sales Invoice" | "POS Invoice" | string;
 	background_submission?: {
 		enabled: boolean;

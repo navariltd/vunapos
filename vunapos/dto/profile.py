@@ -159,6 +159,9 @@ def profile_to_dict(profile, invoice_mode):
 			)
 		],
 		"print_format": profile.get("print_format"),
+		"retail_receipt_printer": (profile.get("vunapos_retail_receipt_printer") or "").strip()
+		if pos_mode == "Retail"
+		else "",
 		"invoice_mode": invoice_mode,
 		"background_submission": queue,
 		"checkout_fields": get_global_checkout_fields(profile),
