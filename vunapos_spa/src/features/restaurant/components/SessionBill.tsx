@@ -469,7 +469,7 @@ export function SessionBill({
               >
                 {kioskConfirm
                   ? "Taking the payment sends this order to the kitchen and bills it at once. Stock for its prepared dishes moves now; the kitchen still accepts, starts and readies each ticket."
-                  : "This profile completes pending preparation during checkout. Remaining transfers and manufacturing run now; kitchen tickets keep their status, and the kitchen still accepts, starts and readies them. Stock and production validations still apply."}
+                  : "Checkout completes the remaining stock transfers and manufacturing. Submitting the final bill marks the remaining dishes served and clears their tickets from the kitchen board."}
               </p>
             ) : null}
             {bill.checkout_block_reason ? (

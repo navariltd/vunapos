@@ -249,7 +249,7 @@ def _pending_production(order_names):
 				"sales_order": ["in", order_names],
 				"docstatus": 1,
 				"status": ["not in", ["Ready", "Served", "Completed", "Cancelled"]],
-				# Production finished at billing; the kitchen finishes the ticket later.
+				# Stock was already posted when preparing the settlement document.
 				"production_completed_at_billing": 0,
 			},
 			pluck="name",
@@ -883,6 +883,10 @@ def on_submit(doc, method=None):
 		fail("SESSION_BILL_CONTEXT_MISMATCH", _("This is not the visit's settlement document."))
 	if session.status == "Settled":
 		return
+	if session.get("kiosk_status") != KIOSK_PAID:
+		from vunapos.services.kitchen_lifecycle_service import close_billed_tickets
+
+		close_billed_tickets(doc)
 	# Native Sales Invoice submission already consumed stock/reservations. Do not
 	# manufacture, issue ingredients, or create another reservation here.
 	session.status = "Settled"
