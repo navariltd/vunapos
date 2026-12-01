@@ -466,3 +466,22 @@ previous result while loading the next one, including switches within one floor.
   expose another context's items or reuse incorrect prices and restrictions.
 - Test concurrent sales, missed realtime events, refresh failures and recovery;
   stale cache data cannot bypass server-side permissions or stock validation.
+
+
+## PR #109 — Background reporting
+
+- **Status:** Deferred by approval of live-only scope (2026-12-01).
+- **Related PR:** https://github.com/navariltd/vunapos/pull/109
+- **Current behavior:** Bounded live reports only; background execution and Auto
+  Email generation are rejected for all users. Native preparation automation is
+  disabled. No reporting-specific File or Prepared Report overrides.
+- **Intended outcome:** If requested later, support large asynchronous reports
+  with an explicitly approved audience and native permission design that cannot
+  expose saved branch/station aggregates to unauthorized users.
+- **Decisions to resolve:** Audience, saved-result access after permission changes,
+  retention, and any new names require user approval.
+- **Completion checks:** Real-user branch/station isolation, custom reports,
+  attachment access, revoked permissions, native export/print and load testing.
+- **Deployment prerequisite:** Inventory existing snapshots, attachments and
+  queued/running jobs before removal of the previous guards. Do not delete saved
+  results without approval; see [reporting contract](reporting-contract.md).

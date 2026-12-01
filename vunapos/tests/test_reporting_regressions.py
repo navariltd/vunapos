@@ -1,5 +1,7 @@
-"""Bounds, cutoff, missing-field and cached-result authorization regressions."""
+"""Bounds, cutoff, missing fields and native live-report access regressions."""
 
+import json
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -15,19 +17,84 @@ from vunapos.utils import permissions
 
 class TestReportingRegressions(TestCase):
 	def test_direct_api_and_service_require_reporting_role(self):
-		with (
-			patch.object(frappe, "session", row(user="cashier")),
-			patch.object(frappe, "get_roles", return_value=["VunaPOS Cashier"]),
-			patch.object(frappe, "throw", side_effect=frappe.PermissionError),
-		):
-			for call in (
-				reports.get_order_kitchen_report,
-				reports.get_kitchen_exceptions_report,
-				reports.get_shift_summary_report,
-				kitchen.get_order_kitchen_report,
+		with patch("frappe.desk.query_report.get_report_doc", side_effect=frappe.PermissionError) as access:
+			for call, report_name in (
+				(reports.get_order_kitchen_report, "Order and Kitchen Performance"),
+				(reports.get_kitchen_exceptions_report, "Kitchen Exceptions and Waste"),
+				(reports.get_shift_summary_report, "Restaurant Shift Summary"),
+				(kitchen.get_order_kitchen_report, "Order and Kitchen Performance"),
 			):
 				with self.assertRaises(frappe.PermissionError):
 					call({})
+				access.assert_called_with(report_name)
+
+	def test_native_report_roles_reference_permissions_and_disabled_state(self):
+		for allowed, reference_allowed, disabled in (
+			(True, True, False),
+			(False, True, False),
+			(True, False, False),
+			(True, True, True),
+		):
+			doc = Mock(
+				name="Report",
+				report_type="Script Report",
+				ref_doctype="Kitchen Order Ticket",
+				disabled=disabled,
+			)
+			doc.is_permitted.return_value = allowed
+			with (
+				patch.object(frappe, "get_doc", return_value=doc),
+				patch.object(frappe, "has_permission", return_value=reference_allowed) as reference,
+				patch.object(frappe, "throw", side_effect=frappe.PermissionError),
+			):
+				if allowed and reference_allowed and not disabled:
+					self.assertIs(permissions.require_report_access("Order and Kitchen Performance"), doc)
+					reference.assert_called_with("Kitchen Order Ticket", "report")
+				else:
+					with self.assertRaises(frappe.PermissionError):
+						permissions.require_report_access("Order and Kitchen Performance")
+
+	def test_background_execution_is_rejected_for_all_users_and_custom_reports(self):
+		with (
+			patch.object(reporting, "require_report_access"),
+			patch.object(reporting, "_", side_effect=lambda value: value),
+			patch.object(frappe, "throw", side_effect=frappe.PermissionError),
+		):
+			for user in ("Administrator", "manager"):
+				for report_name in ("Restaurant Shift Summary", "Custom Shift"):
+					with (
+						patch.object(frappe, "session", row(user=user)),
+						patch.object(
+							frappe.local,
+							"job",
+							row(
+								method="frappe.core.doctype.prepared_report.prepared_report.generate_report",
+								kwargs={"prepared_report": report_name},
+							),
+							create=True,
+						),
+					):
+						for call in (
+							reports.get_order_kitchen_report,
+							reports.get_kitchen_exceptions_report,
+							reports.get_shift_summary_report,
+						):
+							with self.assertRaises(frappe.PermissionError):
+								call({})
+
+	def test_native_live_configuration_and_no_global_overrides(self):
+		from vunapos import hooks
+
+		root = Path(__file__).resolve().parents[1]
+		for name in permissions.RESTAURANT_REPORTS.values():
+			slug = name.lower().replace(" ", "_")
+			doc = json.loads((root / "vunapos" / "report" / slug / f"{slug}.json").read_text())
+			self.assertEqual(doc["prepared_report"], 0)
+			self.assertEqual(doc["disable_prepared_report_automation"], 1)
+		self.assertNotIn("File", hooks.has_permission)
+		self.assertNotIn("Prepared Report", hooks.has_permission)
+		self.assertNotIn("File", hooks.extend_doctype_class)
+		self.assertFalse(hasattr(reports, "prepare_restaurant_report"))
 
 	def test_bounds_and_no_partial_result(self):
 		with (
@@ -122,18 +189,6 @@ class TestReportingRegressions(TestCase):
 		):
 			shifts.reconciliation_map({"O": row(name="C")})
 
-	def test_prepared_snapshots_and_attachments_are_not_shared_by_report_role(self):
-		doc = row(report_name="Restaurant Shift Summary")
-		self.assertIs(permissions.prepared_report_permission(doc, "manager"), False)
-		self.assertIsNone(permissions.prepared_report_permission(doc, "Administrator"))
-		with patch.object(frappe, "get_doc", return_value=doc):
-			self.assertIs(
-				permissions.prepared_file_permission(
-					row(attached_to_doctype="Prepared Report", attached_to_name="P"), "manager"
-				),
-				False,
-			)
-
 	def test_currency_precision_preserves_missing(self):
 		payload = {
 			"meta": {"currency_precision": 3},
@@ -145,23 +200,13 @@ class TestReportingRegressions(TestCase):
 		self.assertEqual(payload["rows"][0]["net_sales"], 1.235)
 		self.assertIsNone(payload["summary"]["total_net_sales"])
 
-	def test_custom_prepared_report_cannot_hide_restricted_reference(self):
-		with patch.object(
-			frappe, "db", Mock(get_value=Mock(return_value="Restaurant Shift Summary")), create=True
-		):
-			self.assertIs(
-				permissions.prepared_report_permission(row(report_name="Custom Shift"), "manager"), False
-			)
-
-	def test_direct_download_checks_permission_before_native_owner_shortcut(self):
-		from vunapos.overrides.reporting_file import RestaurantReportFileMixin
-
-		class NativeFile:
-			def is_downloadable(self):
-				return True
-
-		class ReportFile(RestaurantReportFileMixin, NativeFile):
-			pass
-
-		with patch("vunapos.overrides.reporting_file.prepared_file_permission", return_value=False):
-			self.assertIs(ReportFile().is_downloadable(), False)
+	def test_kitchen_report_roles_have_native_report_permission(self):
+		root = Path(__file__).resolve().parents[1]
+		for name in ("kitchen_order_ticket", "kitchen_ticket_action"):
+			doc = json.loads((root / "vunapos" / "doctype" / name / f"{name}.json").read_text())
+			for permission in doc["permissions"]:
+				if permission["role"] in ("System Manager", "VunaPOS Restaurant Manager"):
+					self.assertEqual(permission.get("report"), 1)
+					self.assertEqual(permission.get("read"), 1)
+				else:
+					self.assertFalse(permission.get("report"))

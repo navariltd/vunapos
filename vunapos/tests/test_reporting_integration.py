@@ -138,8 +138,12 @@ class TestReportingIntegration(IntegrationTestCase):
 		)
 		self.assertEqual([ticket.name for ticket in visible], [allowed_ticket])
 		self.assertEqual(kitchen.item_quantities([frappe._dict(name=other.name)]), {})
+		for doctype in ("Kitchen Order Ticket", "Kitchen Ticket Action"):
+			self.assertTrue(frappe.has_permission(doctype, "report"))
 		result = reports.get_order_kitchen_report(self.filters)
 		self.assertEqual({r["kitchen_station"] for r in result["rows"]}, {self.station})
+		exceptions = reports.get_kitchen_exceptions_report(self.filters)
+		self.assertTrue(all(r["kitchen_station"] == self.station for r in exceptions["rows"]))
 		with self.assertRaises(frappe.PermissionError):
 			reports.get_order_kitchen_report({**self.filters, "kitchen_station": other_station})
 		frappe.set_user("Administrator")

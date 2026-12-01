@@ -1,8 +1,6 @@
 import frappe
 from frappe import _
 
-from vunapos.setup.utils import RESTAURANT_MANAGER_ROLE
-
 
 def require_read(doctype, name=None):
 	if not frappe.has_permission(doctype, "read", doc=name):
@@ -19,40 +17,17 @@ def require_create(doctype):
 		frappe.throw(_("Not permitted to create {0}").format(doctype), frappe.PermissionError)
 
 
-# Same audience as native Report role lists; underlying DocType permissions apply.
-REPORT_ROLES = frozenset({"System Manager", RESTAURANT_MANAGER_ROLE, "Accounts Manager", "Accounts User"})
-
-
-def require_report_access():
-	if frappe.session.user != "Administrator" and not REPORT_ROLES.intersection(frappe.get_roles()):
-		frappe.throw(_("Not permitted to run restaurant reports"), frappe.PermissionError)
-
-
+# Resolve the existing service names to their native Report documents.
 RESTAURANT_REPORTS = {
-	"Order and Kitchen Performance",
-	"Kitchen Exceptions and Waste",
-	"Restaurant Shift Summary",
+	"get_order_kitchen_report": "Order and Kitchen Performance",
+	"get_kitchen_exceptions_report": "Kitchen Exceptions and Waste",
+	"get_shift_summary_report": "Restaurant Shift Summary",
 }
 
 
-def prepared_report_permission(doc, user=None, **kwargs):
-	# Native Prepared Report permission is report-wide, not branch/station scoped.
-	# Until snapshots can be re-authorized, only Administrator may access ours.
-	if (user or frappe.session.user) == "Administrator":
-		return None
-	name = doc.report_name
-	seen = set()
-	while name and name not in seen:
-		if name in RESTAURANT_REPORTS:
-			return False
-		seen.add(name)
-		name = frappe.db.get_value("Report", name, "reference_report")
-	if name:  # Fail closed on a cyclic custom-report reference.
-		return False
-	return None
+def require_report_access(report_name):
+	from frappe.desk.query_report import get_report_doc
 
-
-def prepared_file_permission(doc, user=None, **kwargs):
-	if doc.attached_to_doctype == "Prepared Report" and doc.attached_to_name:
-		return prepared_report_permission(frappe.get_doc("Prepared Report", doc.attached_to_name), user)
-	return None
+	# Native Report roles (including Custom Role), disabled state and reference
+	# DocType report permission apply equally to Desk and direct service/API calls.
+	return get_report_doc(report_name)

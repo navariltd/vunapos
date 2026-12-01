@@ -176,8 +176,6 @@ permission_query_conditions = {
 	"Sales Order": "vunapos.restaurant_permissions.order_conditions",
 }
 has_permission = {
-	"Prepared Report": "vunapos.utils.permissions.prepared_report_permission",
-	"File": "vunapos.utils.permissions.prepared_file_permission",
 	"VunaPOS Gateway Payment Link": "vunapos.restaurant_permissions.gateway_link_has_permission",
 	"Restaurant": "vunapos.restaurant_permissions.has_permission",
 	"Restaurant Floor": "vunapos.restaurant_permissions.related_has_permission",
@@ -336,7 +334,6 @@ before_tests = "vunapos.setup.utils.before_tests"
 # 	"Task": "vunapos.custom.task.CustomTaskMixin"
 # }
 extend_doctype_class = {
-	"File": "vunapos.overrides.reporting_file.RestaurantReportFileMixin",
 	"POS Closing Entry": "vunapos.overrides.pos_closing_entry.VunaPOSClosingEntryMixin",
 	"POS Opening Entry": "vunapos.overrides.pos_opening_entry.VunaPOSOpeningEntryMixin",
 	"Sales Invoice": [

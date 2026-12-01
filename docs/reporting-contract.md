@@ -2,9 +2,11 @@
 
 ## Audience and permissions
 
-Live Desk and API services require Administrator or one of System Manager,
-VunaPOS Restaurant Manager, Accounts Manager, Accounts User. A reporting role is
-not a grant of underlying document permissions. Native read, branch, station,
+Live Desk and API services use Frappe's native Report access check, including
+Report/Custom Role configuration, disabled state and reference-DocType report
+permission. The supplied reports list System Manager, VunaPOS Restaurant Manager,
+Accounts Manager and Accounts User; site configuration remains authoritative.
+A reporting role is not a grant of underlying document permissions. Native read, branch, station,
 field, export and print permissions still apply. Accounts-only users may lack
 restaurant document access; Restaurant Managers may lack POS Opening Entry
 access. Site administrators must provision the necessary native rights. Services
@@ -59,21 +61,33 @@ never returns partial totals. Projections replace wildcard reads. Logs contain
 report identifier, elapsed milliseconds and output row count, not filters or data.
 These are conservative safety limits, not measured capacity claims.
 
-`vunapos.api.reports.prepare_restaurant_report(report_name, filters)` schedules a
-native Prepared Report for **Administrator only**, with 366-day / 100,000-record
-limits. Desk remains live by default. Non-Administrator background generation,
-cached report access and attached file download are denied for these reports.
-This intentionally excludes broad prepared-report/Auto Email access: native
-Frappe prepared permissions are report-wide and cannot safely reauthorize a
-saved branch/station aggregate. File's direct-download mixin also guards native
-owner shortcuts. No background path switches to a more privileged user.
+All three reports are live-only: `prepared_report = 0` and
+`disable_prepared_report_automation = 1`. The services reject background execution
+for every user, including Administrator, so direct native preparation requests,
+custom reports using these services and Auto Email cannot generate snapshots.
+No custom preparation API, File extension, or reporting-specific File/Prepared
+Report permission hooks remain. Native Frappe controls live export and print.
+Large asynchronous reporting is outside the approved scope; users must narrow
+filters when a live request exceeds its limits.
+
+### Deployment prerequisite: existing saved results
+
+Before deploying removal of the old guards, inventory Prepared Report records
+for these three reports and any Custom Report references, plus their File
+attachments and queued/running generation jobs. Check each deployment site;
+absence on a development site does not establish absence in production.
+Resolve existing snapshots and jobs before enabling the new code. Any deletion
+requires the owner's approval. This change does not delete saved results.
+
+The local database is offline, so the saved-result inventory could not be
+completed in this session. Do not treat this code push as deployment clearance.
 
 ## Validation status
 
 The change adds unit regressions for authorization, date/record limits, batched
 ID deduplication, cutoff state, overnight visits, historical/idle/multiple roles,
 missing/restricted finance fields, reconciliation coverage and offsetting amounts,
-exception taxonomy, legacy JSON, precision and cached-result permissions.
+exception taxonomy, legacy JSON, precision, native Report access and live-only execution.
 An additional database integration test rejects direct API access by an
 operational Waiter role.
 
@@ -82,15 +96,15 @@ and Redis services are stopped. Docker startup is unavailable to this session.
 Consequently these acceptance checks remain required before merge:
 
 - Run all reporting database integration tests on a migrated Frappe v16 site,
-  including the native child projection and File mixin/download path.
+  including the native child projection, Report access and background rejection.
 - Verify Desk, API, native CSV/XLSX and print under each advertised role, with
   required native document rights and with branch/station/finance restrictions.
 - Measure representative large windows and concurrent requests (latency, peak
-  memory and query counts), including rejected limits and Administrator workers.
+  memory and query counts), including rejected limits and native export/print permissions.
 - Run EXPLAIN with/without station filters and inspect existing event-history,
   actor-window, invoice-opening and shift indexes. No new indexes or migrations
   were added without measurements; assess write/migration costs before adding any.
-- Confirm the chosen business contracts and decide whether scoped background
-  reporting needs a separately designed snapshot-reauthorization mechanism.
+- The user approved live-only scope. Background reporting remains deferred;
+  confirm its audience and authorization design before any future implementation.
 
 PR 109 is not ready to merge solely on unit-test results.

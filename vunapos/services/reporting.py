@@ -11,16 +11,18 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime
 
-from vunapos.utils.permissions import require_read, require_report_access
+from vunapos.utils.permissions import RESTAURANT_REPORTS, require_read, require_report_access
 
 
 def report_entry(fn):
 	@wraps(fn)
 	def run(*args, **kwargs):
-		require_report_access()
-		if background_report() and frappe.session.user != "Administrator":
+		require_report_access(RESTAURANT_REPORTS[fn.__name__])
+		if background_report():
 			frappe.throw(
-				_("Prepared restaurant reports are restricted to Administrator; use a bounded live report."),
+				_(
+					"Restaurant reports support live execution only. Run the report in Desk or through the live API."
+				),
 				frappe.PermissionError,
 			)
 		start = perf_counter()
@@ -90,12 +92,8 @@ def validate_filters(filters, *, shift=False):
 	days = (
 		get_datetime(result["to_datetime"]) - get_datetime(result["from_datetime"])
 	).total_seconds() / 86400
-	if days > (366 if background_report() else 31):
-		frappe.throw(
-			_(
-				"Report window exceeds the limit (31 days synchronous, 366 days prepared). Use a Prepared Report or narrow the window."
-			)
-		)
+	if days > 31:
+		frappe.throw(_("Report window exceeds the live limit of 31 days. Narrow the window."))
 	if frappe.get_cached_value("Restaurant", result["restaurant"], "company") != result["company"]:
 		frappe.throw(_("Restaurant does not belong to this company"))
 	if frappe.get_cached_value("Branch", result["branch"], "vunapos_company") != result["company"]:
@@ -151,7 +149,7 @@ def read_rows(doctype, filters, fields=None, *, order_by="name", or_filters=None
 			else condition
 			for condition in filters
 		]
-	limit = 100000 if background_report() else 10000
+	limit = 10000
 	# Split one large IN list, preserving all AND conditions. Recursive calls
 	# handle additional IN lists; no page can silently become a partial total.
 	items = list(filters.items()) if isinstance(filters, dict) else list(enumerate(filters))
@@ -181,9 +179,7 @@ def read_rows(doctype, filters, fields=None, *, order_by="name", or_filters=None
 def check_workload(count, limit):
 	if count > limit:
 		frappe.throw(
-			_(
-				"Report workload exceeds the limit. Use a Prepared Report or narrow the filters; no partial totals were returned."
-			)
+			_("Report workload exceeds the live limit. Narrow the filters; no partial totals were returned.")
 		)
 
 
