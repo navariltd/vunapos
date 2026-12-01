@@ -576,6 +576,10 @@ def _apply_transition(
 		_notify_waiter_ready(doc, event, quantities)
 
 
+def billing_action_key(invoice, ticket, action):
+	return hashlib.sha256(json.dumps([invoice.doctype, invoice.name, ticket, action]).encode()).hexdigest()
+
+
 def close_billed_tickets(invoice):
 	"""Final handover, in the settlement transaction. Production was validated before submission."""
 	from vunapos.services import kitchen_progress_service as progress_service
@@ -605,9 +609,7 @@ def close_billed_tickets(invoice):
 				_apply_transition(
 					doc,
 					action,
-					hashlib.sha256(
-						json.dumps([invoice.doctype, invoice.name, name, action]).encode()
-					).hexdigest(),
+					billing_action_key(invoice, name, action),
 					reason=_("Closed at final billing: {0}").format(invoice.name),
 					progress=progress,
 					quantities=quantities,

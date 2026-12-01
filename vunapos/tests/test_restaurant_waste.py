@@ -187,6 +187,23 @@ class TestRestaurantWaste(IntegrationTestCase):
 		self.assertEqual(quote["data"]["lines"][0]["max_qty"], 0)
 		self.assertFalse(self._waste(quote)["ok"])
 
+	def test_partial_service_only_allows_waste_for_the_handed_over_quantity(self):
+		self._ready(2)
+		self.ticket = self._tickets()[0]
+		ticket = restaurant.get_kitchen_ticket(self.ticket)["data"]
+		line = ticket["items"][0]["line_id"]
+		served = restaurant.kitchen_action(
+			self.ticket, "Serve", str(uuid4()), ticket["status"], {line: 1}, str(ticket["modified"])
+		)
+		self.assertTrue(served["ok"], served)
+		bill = self._checkout()
+		self.assertTrue(bill["ok"], bill)
+		quote = restaurant.preview_restaurant_waste(self.ticket)
+		self.assertTrue(quote["ok"], quote)
+		self.assertEqual(quote["data"]["lines"][0]["max_qty"], 1)
+		self.assertFalse(self._waste(quote, qty=2)["ok"])
+		self.assertTrue(self._waste(quote, qty=1)["ok"])
+
 	def test_active_waste_accounting_must_be_reversed_before_bill_reversal(self):
 		from vunapos.services.restaurant_waste_service import protect_waste_accounting
 
