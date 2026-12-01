@@ -1,0 +1,196 @@
+import { useState } from "react";
+import { AlertCircle, ChevronDown, Minus, Plus, Trash2 } from "lucide-react";
+import type { InvoiceItemDTO } from "../types";
+import { formatCurrency } from "../utils";
+
+type Props = {
+  item: InvoiceItemDTO;
+  lineId: string;
+  expanded?: boolean;
+  disabled?: boolean;
+  quantityLocked?: boolean;
+  currency?: string;
+  onToggle?: (id: string) => void;
+  onRemove: (id: string) => void;
+  onUpdateQty: (id: string, qty: number) => Promise<void>;
+};
+
+export function CartLineSummary({
+  item,
+  lineId,
+  expanded,
+  disabled,
+  currency,
+  quantityLocked,
+  onToggle,
+  onRemove,
+  onUpdateQty,
+}: Props) {
+  const Title = onToggle ? "button" : "div";
+  const itemDisabled = Boolean(disabled || item.is_free_item);
+  const [quantityDraft, setQuantityDraft] = useState<{
+    rowName: string;
+    sourceQty: number;
+    value: string;
+  } | null>(null);
+  const [quantityError, setQuantityError] = useState<string | null>(null);
+  const quantity =
+    quantityDraft?.rowName === lineId && quantityDraft.sourceQty === item.qty
+      ? quantityDraft.value
+      : String(item.qty);
+  const setQuantity = (value: string, sourceQty = item.qty) => {
+    setQuantityError(null);
+    setQuantityDraft({ rowName: lineId, sourceQty, value });
+  };
+
+  const quantityErrorMessage = (error: unknown) =>
+    error instanceof Error ? error.message : "Unable to update the quantity.";
+
+  const updateQuantity = async (nextQuantity: number) => {
+    setQuantityError(null);
+    try {
+      await onUpdateQty(lineId, nextQuantity);
+      setQuantityDraft(null);
+    } catch (error) {
+      setQuantityDraft(null);
+      setQuantityError(quantityErrorMessage(error));
+    }
+  };
+
+  const commitQuantity = async () => {
+    const nextQuantity = Number(quantity);
+    if (!Number.isFinite(nextQuantity) || nextQuantity <= 0) {
+      setQuantity(String(item.qty));
+      return;
+    }
+    if (nextQuantity !== item.qty) {
+      await updateQuantity(nextQuantity);
+    }
+  };
+
+  return (
+    <div className={expanded ? "bg-surface-container p-3" : "p-3"}>
+      <div className="flex items-start justify-between gap-3">
+        <Title
+          type={onToggle ? "button" : undefined}
+          className="flex min-w-0 flex-1 items-start justify-between gap-3 text-left"
+          onClick={() => {
+            if (!item.is_free_item) onToggle?.(lineId);
+          }}
+          aria-expanded={onToggle ? expanded : undefined}
+          aria-controls={onToggle ? `cart-item-details-${lineId}` : undefined}
+        >
+          <span className="min-w-0">
+            <span className="flex items-center gap-2">
+              <span className="block truncate text-sm font-semibold text-on-surface">
+                {item.item_name}
+              </span>
+              {item.is_free_item ? (
+                <span className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-semibold uppercase text-on-primary-container">
+                  Free item
+                </span>
+              ) : null}
+              {item.is_product_bundle ? (
+                <span className="rounded-full bg-secondary-container px-2 py-0.5 text-[10px] font-semibold uppercase text-on-secondary-container">
+                  Bundle
+                </span>
+              ) : null}
+              {item.is_qsr ? (
+                <span
+                  title="Made to order from recipe ingredients"
+                  className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-semibold text-on-primary-container"
+                >
+                  QSR
+                </span>
+              ) : null}
+            </span>
+            <span className="block truncate text-xs text-on-surface-variant">
+              {item.item_code}
+              <span className="text-on-surface">
+                {" "}
+                · {item.uom || item.stock_uom}
+              </span>
+            </span>
+          </span>
+          {onToggle && (
+            <ChevronDown
+              className={`mt-1 size-4 shrink-0 text-on-surface-variant transition-transform ${
+                expanded ? "rotate-180" : ""
+              }`}
+            />
+          )}
+        </Title>
+        <button
+          type="button"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-error hover:bg-error-container disabled:opacity-50"
+          disabled={itemDisabled}
+          onClick={() => onRemove(lineId)}
+          aria-label={`Remove ${item.item_name}`}
+        >
+          <Trash2 className="size-4" />
+        </button>
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="flex items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
+          <button
+            type="button"
+            disabled={itemDisabled || quantityLocked || item.qty <= 1}
+            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            onClick={() => {
+              setQuantity(String(item.qty - 1), item.qty - 1);
+              void updateQuantity(item.qty - 1);
+            }}
+            aria-label={`Decrease ${item.item_name}`}
+          >
+            <Minus className="size-4" />
+          </button>
+          <input
+            aria-label={`${item.item_name} quantity`}
+            className="h-10 w-20 border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
+            disabled={itemDisabled || quantityLocked}
+            inputMode="decimal"
+            min="0.000001"
+            step="any"
+            type="number"
+            value={quantity}
+            onChange={(event) => setQuantity(event.target.value)}
+            onBlur={commitQuantity}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") setQuantity(String(item.qty));
+            }}
+          />
+          <button
+            type="button"
+            disabled={itemDisabled || quantityLocked}
+            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            onClick={() => {
+              setQuantity(String(item.qty + 1), item.qty + 1);
+              void updateQuantity(item.qty + 1);
+            }}
+            aria-label={`Increase ${item.item_name}`}
+          >
+            <Plus className="size-4" />
+          </button>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-on-surface-variant">
+            {item.qty} × {formatCurrency(item.rate, currency)}
+          </p>
+          <p className="text-sm font-semibold text-on-surface">
+            {formatCurrency(item.amount, currency)}
+          </p>
+        </div>
+      </div>
+      {quantityError ? (
+        <p
+          role="alert"
+          className="mt-2 flex items-start gap-1.5 rounded-md bg-error-container px-2.5 py-2 text-xs font-medium text-on-error-container"
+        >
+          <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+          <span>{quantityError}</span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
