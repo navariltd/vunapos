@@ -149,13 +149,17 @@ export function InvoicesPage({
     setFilters(EMPTY_INVOICE_FILTERS);
     setStart(0);
   };
-  const heldFilterText = `${draftFilters.invoice} ${draftFilters.customer}`.trim().toLowerCase();
+  const invoiceQuery = draftFilters.invoice.trim().toLowerCase();
+  const customerQuery = draftFilters.customer.trim().toLowerCase();
   const filteredHeldInvoices = (heldInvoices || []).filter((invoice) => {
-    const matchesText = !heldFilterText || `${invoice.name} ${invoice.customer || ""} ${invoice.customer_name || ""}`.toLowerCase().includes(heldFilterText);
+    const matchesInvoice = invoice.name.toLowerCase().includes(invoiceQuery);
+    const matchesCustomer = [invoice.customer, invoice.customer_name].some((value) =>
+      (value || "").toLowerCase().includes(customerQuery)
+    );
     const date = (invoice.posting_date || invoice.modified || "").slice(0, 10);
     const matchesFrom = !draftFilters.from_date || date >= draftFilters.from_date;
     const matchesTo = !draftFilters.to_date || date <= draftFilters.to_date;
-    return matchesText && matchesFrom && matchesTo;
+    return matchesInvoice && matchesCustomer && matchesFrom && matchesTo;
   });
   const isOrderTab = tab === "orders" || tab === "draft-orders";
   const openDetails = (event: MouseEvent<HTMLElement>) => {

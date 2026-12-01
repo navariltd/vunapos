@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 
+import { printHtml } from "../../../lib/printHtml";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import {
@@ -159,13 +160,7 @@ export function InvoiceDetailsPage({
             : undefined,
       });
       const payload = unwrapVunaResponse<{ html: string }>(response);
-      const frame = window.open("", "_blank");
-      if (!frame) throw new Error("Allow pop-ups to print the receipt.");
-      frame.opener = null;
-      frame.document.write(payload.html);
-      frame.document.close();
-      frame.focus();
-      frame.print();
+      printHtml(payload.html);
     } catch (error) {
       setPrintError(
         error instanceof Error ? error.message : "Unable to print receipt",
