@@ -18,15 +18,25 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from frappe import _
 
 
-def _access(pos_profile):
+def _access(pos_profile, purpose="kitchen"):
 	from vunapos.services.kitchen_printing import configuration
 
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Sign in to use kitchen printing."), frappe.PermissionError)
+	if purpose == "retail":
+		from vunapos.services.profile_service import resolve_pos_profile
+
+		profile = resolve_pos_profile(pos_profile)
+		printer = (profile.get("vunapos_retail_receipt_printer") or "").strip()
+		if not printer or profile.get("vunapos_pos_mode") == "Restaurant":
+			frappe.throw(_("Retail auto-print is disabled for this profile."), frappe.PermissionError)
+		return {printer}
+	if purpose != "kitchen":
+		frappe.throw(_("Unknown printer purpose."), frappe.PermissionError)
 	config = configuration(pos_profile)
 	if not config["can_print"]:
 		frappe.throw(_("You are not allowed to use kitchen printing."), frappe.PermissionError)
-	return config
+	return {row["printer_name"] for row in config["stations"] if row["output_mode"] in ("Printer", "Both")}
 
 
 def _identity(private=False):
@@ -56,8 +66,8 @@ def _identity(private=False):
 		)
 
 
-def certificate(pos_profile):
-	_access(pos_profile)
+def certificate(pos_profile, purpose="kitchen"):
+	_access(pos_profile, purpose)
 	if not frappe.conf.get("vunapos_qz_signing_enabled"):
 		return {"enabled": False, "certificate": None}
 	cert, _key = _identity()
@@ -98,8 +108,8 @@ def _validate_resource(value, host):
 		frappe.throw(_("Kitchen slips may only load resources from this POS site."))
 
 
-def sign(message, pos_profile):
-	config = _access(pos_profile)
+def sign(message, pos_profile, purpose="kitchen"):
+	allowed = _access(pos_profile, purpose)
 	if not frappe.conf.get("vunapos_qz_signing_enabled"):
 		frappe.throw(_("QZ signing is not enabled for this site."))
 	if not isinstance(message, str) or len(message.encode()) > 2_000_000:
@@ -127,9 +137,6 @@ def sign(message, pos_profile):
 		):
 			frappe.throw(_("Invalid printer discovery request."))
 	elif payload["call"] == "print":
-		allowed = {
-			row["printer_name"] for row in config["stations"] if row["output_mode"] in ("Printer", "Both")
-		}
 		printer, options, data = params.get("printer"), params.get("options"), params.get("data")
 		if (
 			set(params) != {"printer", "options", "data"}
@@ -138,7 +145,7 @@ def sign(message, pos_profile):
 			or printer["name"] not in allowed
 		):
 			frappe.throw(
-				_("This printer is not assigned to a permitted kitchen station."), frappe.PermissionError
+				_("This printer is not assigned for this printing operation."), frappe.PermissionError
 			)
 		if (
 			not isinstance(options, dict)

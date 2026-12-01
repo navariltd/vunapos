@@ -289,6 +289,14 @@ def ensure_vunapos_custom_fields():
 		],
 		"POS Profile": [
 			{
+				"fieldname": "vunapos_retail_receipt_printer",
+				"label": "Retail Auto-print Printer",
+				"fieldtype": "Data",
+				"insert_after": "print_format",
+				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
+				"description": "Enter the exact QZ Tray printer name for submitted retail invoices and sales orders. Leave blank to use the print dialog.",
+			},
+			{
 				"fieldname": "vunapos_stock_operations_section",
 				"label": "Stock Operations",
 				"fieldtype": "Section Break",
