@@ -18,3 +18,8 @@ def get_kitchen_exceptions_report(filters: dict | str):
 @frappe.whitelist()
 def get_shift_summary_report(filters: dict | str):
 	return shift_summary_service.get_shift_summary_report(filters)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_shift_close_slip(pos_closing_entry: str):
+	return shift_summary_service.get_shift_close_summary(pos_closing_entry)

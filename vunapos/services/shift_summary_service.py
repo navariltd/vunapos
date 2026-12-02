@@ -14,7 +14,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import flt, get_datetime, now_datetime
 
 from vunapos.services.kitchen_report_service import (
 	ACTION,
@@ -32,6 +32,7 @@ from vunapos.services.reporting import (
 	validate_filters,
 )
 from vunapos.setup.utils import CASHIER_ROLE, RESTAURANT_MANAGER_ROLE, WAITER_ROLE
+from vunapos.utils.permissions import require_read
 
 CHEF_ACTIONS = ("Accept", "Start", "Ready")
 
@@ -229,7 +230,11 @@ def chef_rows(filters):
 
 @report_entry
 def get_shift_summary_report(filters):
-	filters = validate_filters(filters, shift=True)
+	return _build_shift_summary(validate_filters(filters, shift=True))
+
+
+def _build_shift_summary(filters):
+	"""Shared calculation; callers must authorize and validate their scope first."""
 	rows, used_sessions, invoices = [], {}, {}
 	run_at = now_datetime()
 	finance_complete = True
@@ -412,8 +417,126 @@ def get_shift_summary_report(filters):
 			"total_net_sales": summary["net_sales"] if finance_complete else None,
 			"sales_status": summary["sales_status"] if finance_complete else "restricted_or_unavailable",
 			"total_walkouts": summary["walkouts_count"],
+			"total_cancellations": summary["cancellations_count"],
 			**reconciliation_summary(rows),
 		},
 		"rows": rows,
 		"meta": metadata(filters),
+	}
+
+
+def get_shift_close_summary(pos_closing_entry):
+	"""Read a saved, submitted closing; never trust document data supplied by a caller."""
+	name = pos_closing_entry if isinstance(pos_closing_entry, str) else pos_closing_entry.name
+	if not isinstance(name, str) or not name.strip():
+		frappe.throw(_("A saved POS Closing Entry is required"))
+	require_read("POS Closing Entry", name)
+	closing = frappe.get_doc("POS Closing Entry", name)
+	if closing.docstatus != 1 or closing.status != "Submitted":
+		frappe.throw(_("Shift slips require a successfully submitted closing entry"))
+	return _shift_close_summary(closing, finalized=True)
+
+
+def get_shift_close_preview(closing):
+	"""Internal only: closing is the server-built, unsaved reconciliation preview."""
+	if closing.get("name") or closing.docstatus != 0:
+		frappe.throw(_("Shift preview requires an unsaved closing entry"))
+	return _shift_close_summary(closing, finalized=False)
+
+
+def _shift_close_summary(closing, *, finalized):
+	if frappe.session.user == "Guest":
+		frappe.throw(_("Login required"), frappe.PermissionError)
+	require_read("POS Opening Entry", closing.pos_opening_entry)
+	opening = frappe.get_doc("POS Opening Entry", closing.pos_opening_entry)
+	if opening.docstatus != 1 or any(
+		opening.get(field) != closing.get(field) for field in ("company", "pos_profile", "user")
+	):
+		frappe.throw(_("Closing entry does not match its opening entry"))
+	if get_datetime(opening.period_start_date) != get_datetime(closing.period_start_date):
+		frappe.throw(_("Closing entry does not match its opening window"))
+	if frappe.session.user != opening.user and frappe.session.user != "Administrator":
+		if not {RESTAURANT_MANAGER_ROLE, "System Manager"}.intersection(frappe.get_roles()):
+			frappe.throw(_("Not permitted to read another staff member's shift"), frappe.PermissionError)
+	require_read("POS Profile", opening.pos_profile)
+	profile = frappe.get_doc("POS Profile", opening.pos_profile)
+	if profile.vunapos_pos_mode != "Restaurant":
+		frappe.throw(_("Shift slips require a Restaurant POS Profile"))
+	filters = validate_filters(
+		{
+			"company": opening.company,
+			"restaurant": profile.vunapos_restaurant,
+			"branch": profile.vunapos_branch,
+			"pos_profile": opening.pos_profile,
+			"pos_opening_entry": opening.name,
+			"from_datetime": timestamp(opening.period_start_date),
+			"to_datetime": timestamp(closing.period_end_date),
+		},
+		shift=True,
+	)
+	meta = metadata(filters)
+	# Native closing values have no exchange-rate snapshot. Never label a foreign
+	# profile's amounts as company currency or sum them with base-currency metrics.
+	if profile.currency and profile.currency != meta["currency"]:
+		frappe.throw(_("Shift slips require the POS Profile to use company currency"))
+	report = _build_shift_summary(filters)
+	rows = [row for row in report["rows"] if row.get("pos_opening_entry") == opening.name]
+	if not rows:
+		frappe.throw(_("Shift data is restricted or unavailable"), frappe.PermissionError)
+	if finalized:
+		# Parent projection preserves field permissions as well as document access.
+		financials = read_rows("POS Closing Entry", {"name": closing.name}, ["name", "net_total"])
+		if not financials or financials[0].get("net_total") is None:
+			frappe.throw(_("Closing totals are restricted or unavailable"), frappe.PermissionError)
+		net_sales = financials[0].net_total
+		payments = reconciliation_map({opening.name: closing}).get(closing.name, [])
+	else:
+		net_sales = closing.net_total
+		payments = [
+			{
+				"mode_of_payment": row.mode_of_payment,
+				"expected": row.expected_amount,
+				"counted": None,
+				"diff": None,
+			}
+			for row in closing.get("payment_reconciliation", [])
+		]
+	precision = meta["currency_precision"]
+	for payment in payments:
+		for key in ("expected", "counted"):
+			if payment[key] is not None:
+				payment[key] = flt(payment[key], precision)
+		if finalized:
+			payment["diff"] = flt(payment["counted"] - payment["expected"], precision)
+	metrics = report["summary"]
+	covers = metrics["total_covers"]
+	return {
+		"pos_closing_entry": closing.name if finalized else None,
+		"pos_opening_entry": opening.name,
+		"company": opening.company,
+		"restaurant": profile.vunapos_restaurant,
+		"branch": profile.vunapos_branch,
+		"pos_profile": opening.pos_profile,
+		"currency": meta["currency"],
+		"user": opening.user,
+		"display_name": rows[0]["display_name"],
+		"roles": sorted({row["role"] for row in rows}),
+		"sales_person": None,
+		"shift_start": timestamp(opening.period_start_date),
+		"shift_end": timestamp(closing.period_end_date),
+		"sessions_handled": metrics["total_sessions"],
+		"guest_covers": covers,
+		"net_sales": flt(net_sales, precision) if net_sales is not None else None,
+		"avg_spend_per_cover": flt(net_sales / covers, precision)
+		if covers and net_sales is not None
+		else None,
+		"walkouts_count": metrics["total_walkouts"],
+		"cancellations_count": metrics["total_cancellations"],
+		"payment_reconciliation": payments,
+		"total_variance": flt(sum(row["diff"] for row in payments), precision)
+		if finalized and payments
+		else None,
+		"summary_state": "finalized" if finalized else "preview",
+		"generated_at": meta["generated_at"],
+		"activity_state": "live",
 	}

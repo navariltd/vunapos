@@ -108,3 +108,98 @@ Consequently these acceptance checks remain required before merge:
   confirm its audience and authorization design before any future implementation.
 
 PR 109 is not ready to merge solely on unit-test results.
+
+## Shift close slips (Phase 3)
+
+`GET vunapos.api.reports.get_shift_close_slip(pos_closing_entry)` returns a
+single submitted Restaurant closing. The service reloads the saved closing and
+checks native read access, opening linkage, POS Profile, Company, Restaurant and
+Branch scope. Only the shift user, Administrator, or a Restaurant/System Manager
+with those native rights can read it. This operational slip does not require
+access to the aggregate Desk Report. It reuses the same bounded, permission-aware
+shift calculation; it does not grant access to restricted source records.
+
+`Shift Summary Slip` is a standard Jinja Print Format on POS Closing Entry. Its
+native document context calls the existing closing mixin's narrow
+`get_shift_close_summary` method, which repeats service authorization. No global
+Jinja method, permission hook, core override or printing queue is added. Native
+print permission still applies, and the method reloads persisted data even if a
+print caller supplied a document object. Draft, queued, failed and cancelled
+closings cannot produce finalized slips.
+
+The preview response adds `shift_summary` for Restaurant profiles. It has no
+closing ID, `summary_state: preview`, and null counted amounts, differences and
+total variance. The close API commits the original closure before optional
+summary enrichment. Failure adds `shift_summary: null` and
+`shift_summary_status: unavailable`; it does not roll back or retry closure.
+Queued closings remain unavailable until successfully submitted. Retail responses
+are unchanged. Direct service callers of `close_pos_session` retain ownership of
+their transaction; call `enrich_shift_summary` only after committing if needed.
+Printing is an explicit read after closure, never an automatic accounting action.
+
+Finalized `net_sales` comes from the saved closing `net_total` (including its
+refunds), and expected/count amounts come from persisted reconciliation children
+through permission-aware projections. Each difference is counted minus expected
+at native company currency precision. Missing reconciliation means null variance,
+while a counted zero is an actual zero. Zero covers means null average spend.
+Configured tender names are preserved. Foreign-currency profiles are rejected:
+native closing entries do not retain an exchange-rate snapshot sufficient to
+safely combine their amounts with company-currency restaurant metrics.
+
+Session counts, covers, walkouts and cancellations reuse the deduplicated report
+summary. Roles reflect historical transaction activity, including Unattributed
+idle shifts, rather than current role assignments. `activity_state: live` explicitly
+marks restaurant activity as a current permission-scoped read. These metrics and
+staff display names can change on reprint; this is not an immutable historical
+snapshot. Slips omit email addresses and role lists. No new snapshot schema is
+introduced.
+
+### Print setup and validation
+
+Migrate the development site to sync the format, then select **Shift Summary
+Slip** in native POS Closing Entry Print. Use the printer driver to select 80mm
+paper and a suitable roll length. The shared content is 72mm wide, with tender
+names above two-column amounts so long labels wrap. For PDF select A4 in native
+Print Settings; the same receipt remains centered. Do not change global paper
+settings automatically. Inspect actual thermal hardware separately.
+
+```sh
+bench --site pr95-realtime.localhost migrate
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_shift_print_and_closing
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_reporting_services
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_desk_reports
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_reporting_regressions
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_reporting_integration
+bench --site pr95-realtime.localhost run-tests --module vunapos.tests.test_pos_closing
+pre-commit run --all-files
+```
+
+Tests cover submitted-state checks, own/manager access, linked opening and currency
+validation, saved financial totals, missing/zero reconciliation, refunds, role
+deduplication, escaped labels, native document rendering and post-commit failure
+isolation. Database tests exercise both invoice modes and denied native printing.
+No new close-lock or financial retry mechanism is introduced; existing concurrent
+closing behavior remains a separate validation dependency.
+
+### Local Phase 3 evidence (2026-12-02)
+
+Against PR 109 base `d90398aa33d66ec98225063100f8cf766b28814d`, Frappe and
+ERPNext 16.61.0, and MariaDB 11.8.6: development-site migration completed; all
+67 selected tests passed (15 slip/closing, 21 reporting service, 7 Desk, 13
+reporting regression, 4 database reporting integration and 7 existing closing
+tests). Native cashier and manager fixture HTML rendered successfully. Chromium
+PDF output was inspected at A4 and 80mm with explicit four-millimetre margins.
+The old seeded closing records contain zero `net_total`; the slip preserves that
+saved value. New invoice-mode integration fixtures reconcile nonzero saved totals.
+
+The earlier offline notes above describe the Phase 2 review. For this validation,
+the local MariaDB service was reachable and temporary Redis services supplied the
+development site's configured ports. Python loaded the isolated implementation
+checkout for these runs; the bench's existing app symlink was not changed.
+Apply this implementation to the bench's app checkout before regular runtime use.
+
+Remaining release checks: fresh-site installation, full HTTP role/scope matrix,
+concurrent close interleavings, thermal printer hardware and remote CI after a
+push. Existing historical activity remains mutable, and foreign-currency profiles
+are deliberately unavailable. No release/production readiness claim follows
+from these selected tests.

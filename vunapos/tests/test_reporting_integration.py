@@ -73,6 +73,30 @@ class TestReportingIntegration(IntegrationTestCase):
 				for payment in preview["payments"]
 			],
 		)
+		slip = reports.get_shift_close_slip(closing["name"])
+		self.assertEqual(slip["summary_state"], "finalized")
+		self.assertEqual(slip["pos_opening_entry"], cashier_opening)
+		self.assertEqual(slip["guest_covers"], 2)
+		self.assertAlmostEqual(
+			slip["net_sales"], frappe.get_doc("POS Closing Entry", closing["name"]).net_total
+		)
+		self.assertEqual(slip["total_variance"], 0)
+		printed = frappe.get_print("POS Closing Entry", closing["name"], "Shift Summary Slip")
+		self.assertIn("Manager signature", printed)
+		self.assertIn(closing["name"], printed)
+		# Reprints are reads, and direct native rendering must apply the same scope.
+		self.assertEqual(
+			reports.get_shift_close_slip(closing["name"])["payment_reconciliation"],
+			slip["payment_reconciliation"],
+		)
+		frappe.set_user(waiter)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				reports.get_shift_close_slip(closing["name"])
+			with self.assertRaisesRegex((frappe.PermissionError, frappe.PrintFormatError), "Not permitted"):
+				frappe.get_print("POS Closing Entry", closing["name"], "Shift Summary Slip")
+		finally:
+			frappe.set_user("Administrator")
 		cashier_report = reports.get_shift_summary_report(
 			{**self.filters, "employee_role": "Cashier", "pos_opening_entry": cashier_opening}
 		)

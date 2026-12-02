@@ -296,7 +296,8 @@ def _closing_summary(closing_entry):
 
 
 def get_closing_preview(pos_profile):
-	return _closing_summary(_prepare_closing_entry(pos_profile))
+	closing = _prepare_closing_entry(pos_profile)
+	return enrich_shift_summary(_closing_summary(closing), preview=closing)
 
 
 def _validate_closing_balances(closing_entry, closing_balances):
@@ -363,4 +364,24 @@ def close_pos_session(pos_profile, closing_balances):
 			"session": get_pos_session(frappe.session.user, pos_profile, now_datetime()),
 		}
 	)
+	return result
+
+
+def enrich_shift_summary(result, *, preview=None):
+	"""Optional read-only enrichment. Completion callers must commit closure first."""
+	from vunapos.services.shift_summary_service import get_shift_close_preview, get_shift_close_summary
+
+	try:
+		if frappe.get_cached_value("POS Profile", result["pos_profile"], "vunapos_pos_mode") != "Restaurant":
+			return result
+		result["shift_summary"] = (
+			get_shift_close_preview(preview)
+			if preview is not None
+			else get_shift_close_summary(result["name"])
+		)
+	except Exception:
+		# Never expose permission errors or let optional reporting turn a completed
+		# close into a failure/retry. Reprint remains a separate authorized read.
+		result["shift_summary"] = None
+		result["shift_summary_status"] = "unavailable"
 	return result

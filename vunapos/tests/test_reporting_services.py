@@ -416,6 +416,7 @@ class TestReportContracts(TestCase):
 					"total_covers": 3,
 					"total_net_sales": 100,
 					"total_walkouts": 1,
+					"total_cancellations": 0,
 					"total_variance": -5,
 					"sales_status": "complete",
 					"total_shortages": 5,
