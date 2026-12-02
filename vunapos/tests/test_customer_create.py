@@ -11,6 +11,13 @@ from vunapos.api.customer import (
 	search_customers,
 )
 from vunapos.api.pos import get_pos_bootstrap
+from vunapos.api.sales import (
+	checkout_invoice,
+	create_invoice_from_cart,
+	preview_invoice,
+	restore_invoice,
+	update_invoice_from_cart,
+)
 from vunapos.patches.v1_0 import allow_restaurant_customer_creation
 from vunapos.services.catalogue_cache import customer_search_key
 from vunapos.services.catalogue_cache import get as get_catalogue_cache
@@ -19,6 +26,8 @@ from vunapos.services.customer_service import normalise_mobile
 from vunapos.services.phone_search import national_digits
 from vunapos.setup.utils import CASHIER_ROLE, KITCHEN_ROLE, WAITER_ROLE, ensure_vunapos_roles
 from vunapos.tests.helpers import (
+	ensure_open_pos_opening_entry,
+	ensure_test_item,
 	ensure_test_pos_profile,
 	ensure_test_restaurant_profile,
 	ensure_test_user,
@@ -400,6 +409,37 @@ class TestCustomerCreate(IntegrationTestCase):
 			found = {row["customer"] for row in response["data"]}
 			self.assertTrue({in_a, in_leaf} <= found, profile)
 			self.assertNotIn(in_b, found, profile)
+
+	def test_retail_sales_enforce_customer_groups_on_drafts_and_checkout(self):
+		ensure_open_pos_opening_entry(self.retail)
+		items = [{"item_code": ensure_test_item(), "qty": 1}]
+		allowed = _customer(f"{GROUP_NODE} Leaf")
+		outside = _customer(GROUP_B)
+		self._set_customer_groups(self.retail, [])
+		draft = create_invoice_from_cart(self.retail, outside, items, invoice_doctype="Sales Invoice")
+		self.assertTrue(draft["ok"], draft)
+		key = ("Sales Invoice", draft["data"]["name"])
+		self._set_customer_groups(self.retail, [GROUP_NODE], default=f"{GROUP_NODE} Leaf")
+		for doctype in ("Sales Invoice", "POS Invoice", "Sales Order"):
+			with self.subTest(doctype=doctype):
+				for result in (
+					preview_invoice(
+						pos_profile=self.retail, customer=outside, items=items, invoice_doctype=doctype
+					),
+					create_invoice_from_cart(self.retail, outside, items, invoice_doctype=doctype),
+				):
+					self.assertFalse(result["ok"], result)
+					self.assertIn("Customer Groups", result["errors"][0]["message"])
+		reopened = restore_invoice(*key)
+		self.assertTrue(reopened["ok"], reopened)
+		blocked = checkout_invoice(*key)
+		self.assertFalse(blocked["ok"], blocked)
+		self.assertIn("Customer Groups", blocked["errors"][0]["message"])
+		fixed = update_invoice_from_cart(*key, customer=allowed, items=items)
+		self.assertTrue(fixed["ok"], fixed)
+		blocked = update_invoice_from_cart(*key, customer=outside, items=items)
+		self.assertFalse(blocked["ok"], blocked)
+		self.assertEqual(frappe.db.get_value(key[0], key[1], "customer"), allowed)
 
 	def test_similar_name_suggestions_follow_the_profile_customer_groups(self):
 		in_a = _customer(GROUP_A, "Lookalike")
