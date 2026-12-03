@@ -33,6 +33,7 @@ from vunapos.services.checkout_queue_service import (
 	find_invoice_by_idempotency_key,
 	get_queue_limits,
 )
+from vunapos.services.customer_group_service import validate_retail_customer_group
 from vunapos.services.customer_service import validate_customer_address
 from vunapos.services.gateway_payment_service import (
 	consume_gateway_payment_links,
@@ -1376,6 +1377,7 @@ def preview_invoice(
 			invoice_doctype=invoice_doctype,
 			price_list=price_list,
 		)
+	validate_retail_customer_group(doc)
 	require_open_pos_session(profile.name)
 	cart_items = _cart_item_rows(items)
 	validate_cart_items(cart_items, profile, validate_stock=invoice_doctype != "Sales Order")
@@ -1405,7 +1407,7 @@ def hold_invoice(invoice_doctype, invoice_name):
 def restore_invoice(invoice_doctype, invoice_name):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=True)
 	require_open_pos_session(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
-	doc.save(ignore_permissions=True)
+	# Loading is read-only: a cashier can reopen a stale draft to replace its customer.
 	result = invoice_to_dict(doc)
 	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
 	result["checkout_field_values"] = {
@@ -1669,6 +1671,7 @@ def submit_invoice(
 ):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name)
 	profile = resolve_pos_profile(doc.get("pos_profile"))
+	validate_retail_customer_group(doc)
 	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"))
 	opening_entry = require_open_pos_session(profile.name)
 	validate_cart_items(
@@ -1779,6 +1782,7 @@ def _prepare_invoice_for_checkout(
 	# Preserve the original intentional-hold marker when a held draft is checked
 	# out directly. Editing/restoring a draft clears the active marker separately.
 	held_before_checkout = bool(doc.get(HELD_FIELD))
+	validate_retail_customer_group(doc)
 	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"), doc=doc)
 	opening_entry = require_open_pos_session(profile.name)
 	if doc.get("vunapos_restaurant_session"):
