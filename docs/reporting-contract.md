@@ -203,3 +203,115 @@ concurrent close interleavings, thermal printer hardware and remote CI after a
 push. Existing historical activity remains mutable, and foreign-currency profiles
 are deliberately unavailable. No release/production readiness claim follows
 from these selected tests.
+
+## Phase 4: React POS reporting, Desk navigation, and shift summary workflows
+
+### Backend API contracts
+
+All Phase 4 reporting endpoints reject `Guest` and kiosk-only (`VunaPOS Kiosk`)
+sessions. Methods under `vunapos.api.reports` return their payload directly inside
+Frappe's `message` envelope; `vunapos.api.print.render_shift_close_slip` uses the
+standard VunaPOS `{ok, data, errors}` wrapper.
+
+- `vunapos.api.reports.get_reporting_capabilities` (`GET`, optional `pos_profile`):
+  Evaluates native Report access (including `Custom Role`, `disabled`, and
+  reference DocType `report` permission) for `order_kitchen_performance`,
+  `kitchen_exceptions_waste`, and `restaurant_shift_summary`, plus independent
+  reference-DocType `export` and `print` permissions. Default-deny on any missing
+  authorization without polluting `frappe.local.message_log`. Also returns
+  `can_view_any_report`, `can_view_own_shift_history`, `can_print_shift_slip`,
+  `can_lookup_other_shift_slips`, `site_timezone`, `server_now`, and a
+  server-validated `default_scope` (only fields readable by the caller).
+- `vunapos.api.reports.get_reporting_filter_options` (`GET`/`POST`):
+  Allowlisted by `report_key` and per-report `field` (`company`, `restaurant`,
+  `branch`, plus `kitchen_station`, `service_type` for kitchen reports, and
+  `pos_profile`, `user`, `pos_opening_entry` for shift summary). Authorizes the
+  report before querying, validates parent scope ownership (`Restaurant.company`,
+  `Branch.vunapos_company`, `POS Profile` scope), uses permission-aware
+  `frappe.get_list`, and bounds pagination (`page_size` 1–100, default 50; offset
+  `cursor` capped at 10,000; search length max 100). Returns
+  `{items: [{value, label}], next_cursor}`.
+- `vunapos.api.reports.list_my_shift_closings` (`GET`/`POST`):
+  Strict session identity (`frappe.session.user` only; no user selector). Lists
+  eligible submitted Restaurant `POS Closing Entry` records in company currency
+  with validated linked `POS Opening Entry` ownership, using bounded pagination
+  (`page_size` 1–50, default 20) and projected fields only without executing full
+  shift-slip calculations per list row. Returns
+  `{items: [{pos_closing_entry, pos_opening_entry, pos_profile, company, restaurant, branch, shift_start, shift_end}], next_cursor}`.
+- `vunapos.api.print.render_shift_close_slip` (`GET`/`POST`, `pos_closing_entry`):
+  Re-authorizes saved-slip eligibility via `get_shift_close_summary()` and
+  enforces independent native `print` permission on `POS Closing Entry` before
+  rendering the fixed `Shift Summary Slip` print format (`no_letterhead=1`).
+  Returns `{ok: true, data: {pos_closing_entry, print_format, html}}`.
+
+### Desk navigation and React POS behavior
+
+- **Desk sidebar**: `vunapos/vunapos/sidebar/vunapos/vunapos.json` appends
+  `Order and Kitchen Performance`, `Kitchen Exceptions and Waste`, and
+  `Restaurant Shift Summary` under the existing `Reports` section while preserving
+  all five ERPNext report links.
+- **React POS navigation & read-only shift-free access**:
+  - Unified `Reports` nav entry (`/vunapos/reports`) in Restaurant mode gated by
+    server-driven `can_view_any_report`, plus `/vunapos/shift-history` and
+    `/vunapos/shift-slips/<name>` gated by `can_view_own_shift_history`.
+  - When no shift is open (`OPENING_REQUIRED`, `CLOSING`, `CLOSING_FAILED`,
+    unverified, or post-close), `PosOpeningGate` renders an isolated
+    `ReadOnlyReportingShell` strictly for authorized read-only routes without
+    mounting operational selling, payment, cart, floor, or kitchen print workers.
+  - Direct URLs and back/forward history re-evaluate the same guards. Retail mode,
+    kiosk logins, and kitchen-only behavior remain unchanged.
+- **Dashboards & native outputs**:
+  - Explicit **Run report** and **Refresh** actions (no auto-run on filter change,
+    no polling, no persistent sensitive report cache). Date presets (`Today`,
+    `Yesterday`, `Last 7 days`, `Last 30 days`, `Custom`) are derived from the
+    Frappe `site_timezone` / `server_now`, half-open `[from, to)`, max 31 days.
+  - Lightweight custom interactive SVG charts (no new runtime dependencies) and
+    sortable/expandable tables consume authoritative server summaries and rows,
+    preserving `N/A`, nonadditive stage averages, unique-ticket vs exception-record
+    distinctions, separate shortages/overages, and offsetting-zero variance alerts.
+  - Native CSV/Excel (`frappe.desk.query_report.export_query`,
+    `export_in_background=0`, `ignore_visible_idx=1`) and report PDF
+    (`POST /api/method/frappe.utils.print_format.download_report_pdf`,
+    `ignore_prepared_report=1`) rerun live on the server for applied filters only.
+- **Restaurant shift closing & history**:
+  - `CloseShiftPage` displays the provisional `ShiftSummaryDetails` preview, blocks
+    duplicate close submissions synchronously, isolates post-commit cache or
+    enrichment failures from re-close prompts, handles uncertain transport failures
+    via live session-status verification rather than blind resubmission, and
+    transitions immediately to the isolated `ShiftCloseCompletion` screen.
+  - Only `Submitted` closings may print via manual `render_shift_close_slip` +
+    `printHtml()`; managers may locate other staff slips via **Restaurant Shift
+    Summary** (`shift_ref`), direct URL, or the lookup input on Shift History.
+
+### Local Phase 4 evidence (2026-12-03)
+
+Validated on branch `feature/reports` (PR #109, built atop Phase 1–3 commit
+`e11fb5bb4edb4c9bb4b0b7353d0d5bcd8832324c`) with Frappe `v16.61.0`, ERPNext
+`v16.61.0`, MariaDB `11.8.6`, and Node `v24.21.0`:
+
+- Fresh site installation (`vunapos-phase4.localhost`) and existing-site migration
+  (`bench --site vunapos-phase4.localhost migrate`) succeeded.
+- Pre-release inventory on `vunapos-phase4.localhost`: 0 `Prepared Report` records
+  for the three reports, 0 `Report` records referencing them as `reference_report`,
+  and 0 `File` attachments attached to `Prepared Report`. Run the same read-only
+  inventory on every target deployment site before release (do not delete records
+  without explicit authorization):
+  ```sh
+  bench --site <site> execute frappe.db.count --args '["Prepared Report", {"report_name": ["in", ["Order and Kitchen Performance", "Kitchen Exceptions and Waste", "Restaurant Shift Summary"]]}]'
+  bench --site <site> execute frappe.db.count --args '["Report", {"reference_report": ["in", ["Order and Kitchen Performance", "Kitchen Exceptions and Waste", "Restaurant Shift Summary"]]}]'
+  bench --site <site> execute frappe.db.count --args '["File", {"attached_to_doctype": "Prepared Report"}]'
+  ```
+- Backend tests: `test_reporting_phase4` (6 DB/HTTP integration + 6 unit),
+  `test_reporting_services` (21), `test_desk_reports` (7),
+  `test_reporting_regressions` (13), `test_reporting_integration` (4),
+  `test_shift_print_and_closing` (15), `test_shift_regressions`, `test_pos_closing`
+  (7), `test_desktop_navigation` (9), and `test_print` (1) all passed, including
+  real WSGI HTTP permission matrix checks (Guest/Kiosk/Waiter/Manager, native
+  `export_query` and `download_report_pdf` HTTP 403 denials) and close-vs-close /
+  close-vs-checkout interleaving checks.
+- SPA verification: `npx tsc -p tsconfig.app.json --noEmit` (0 errors),
+  `npm run lint` (ESLint + `check:import-rules`, 0 errors), `npm test` (100 test
+  files, 745 tests passed), and Vite production build (`2482` modules) passed.
+- Remaining operational release checks outside local automation: physical 80mm
+  thermal / A4 hardware print inspection, target deployment-site Prepared Report
+  inventory, and remote GitHub Actions CI after pushing the branch.

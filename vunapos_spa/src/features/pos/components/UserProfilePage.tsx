@@ -1,4 +1,4 @@
-import { DoorClosed, Laptop, Moon, Sun, UserRound } from "lucide-react";
+import { DoorClosed, History, Laptop, Moon, Sun, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../../lib/cn";
@@ -12,9 +12,15 @@ type UserProfilePageProps = {
   // Restaurant mode only. Omitted in Retail, which keeps its fixed subtitle.
   roleLabel?: string;
   onCloseShift?: () => void;
+  onShiftHistory?: () => void;
 };
 
-export function UserProfilePage({ bootstrap, roleLabel, onCloseShift }: UserProfilePageProps) {
+export function UserProfilePage({
+  bootstrap,
+  roleLabel,
+  onCloseShift,
+  onShiftHistory,
+}: UserProfilePageProps) {
   const defaultCustomer = formatDefaultCustomer(bootstrap?.default_customer);
   const themeMode = useThemeStore((s) => s.mode);
   const { setTheme } = useThemeSync();
@@ -34,6 +40,16 @@ export function UserProfilePage({ bootstrap, roleLabel, onCloseShift }: UserProf
               {roleLabel ?? "VunaPOS cashier profile"}
             </p>
           </div>
+          {onShiftHistory ? (
+            <button
+              type="button"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-outline-variant px-3 text-sm font-medium text-on-surface hover:bg-surface-container-high"
+              onClick={onShiftHistory}
+            >
+              <History className="size-4" />
+              My Shift History
+            </button>
+          ) : null}
           {onCloseShift ? (
             <button
               type="button"

@@ -207,6 +207,8 @@ export type POSClosingPreviewDTO = {
 	};
 	payments: POSClosingPaymentDTO[];
 	session?: POSSessionDTO;
+	shift_summary?: import("../reports/types").ShiftCloseSlipDTO | null;
+	shift_summary_status?: "unavailable" | string;
 };
 
 
