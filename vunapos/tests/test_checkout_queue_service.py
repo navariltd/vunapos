@@ -23,8 +23,30 @@ from vunapos.services.checkout_queue_service import (
 
 
 class TestCheckoutQueueService(TestCase):
+	def setUp(self):
+		# Unit fixtures are not real invoices; queue persistence is covered in test_sales_invoice_flow.
+		from vunapos.services.checkout_receipt_service import QUEUE_FIELDS
+
+		self.enterContext(
+			patch(
+				"vunapos.services.queue_state.read",
+				side_effect=lambda doc: frappe._dict(
+					{key: doc.get(source) for key, source in QUEUE_FIELDS.items()}
+				),
+			)
+		)
+		self.enterContext(
+			patch(
+				"vunapos.services.queue_state.write",
+				side_effect=lambda doc, **changes: doc.update(
+					{QUEUE_FIELDS[k]: v for k, v in changes.items()}
+				),
+			)
+		)
+
 	def _invoice(self, status=None, docstatus=0):
 		return frappe._dict(
+			flags=frappe._dict(),
 			doctype="Sales Invoice",
 			name="ACC-SINV-QUEUE-0001",
 			docstatus=docstatus,
@@ -246,14 +268,14 @@ class TestCheckoutQueueService(TestCase):
 	@patch("vunapos.services.checkout_queue_service._enqueue_submission_job")
 	@patch("frappe.get_cached_doc")
 	@patch("frappe.get_doc")
-	@patch("frappe.get_all")
+	@patch("vunapos.services.queue_state.active_rows")
 	def test_stale_processing_job_is_requeued(self, get_all, get_doc, get_profile, enqueue_job):
 		get_all.return_value = [
 			frappe._dict(
 				name="ACC-SINV-STALE-1",
 				pos_profile="Counter 1",
-				vunapos_queue_status=QUEUE_STATUS_PROCESSING,
-				vunapos_queue_started_at=frappe.utils.add_days(frappe.utils.now_datetime(), -1),
+				queue_status=QUEUE_STATUS_PROCESSING,
+				processing_started_at=frappe.utils.add_days(frappe.utils.now_datetime(), -1),
 			)
 		]
 		doc = self._invoice(QUEUE_STATUS_PROCESSING)
@@ -273,14 +295,14 @@ class TestCheckoutQueueService(TestCase):
 	@patch("vunapos.services.checkout_queue_service._enqueue_submission_job")
 	@patch("frappe.get_cached_doc")
 	@patch("frappe.get_doc")
-	@patch("frappe.get_all")
+	@patch("vunapos.services.queue_state.active_rows")
 	def test_stale_queued_invoice_is_enqueued_again(self, get_all, get_doc, get_profile, enqueue_job):
 		get_all.return_value = [
 			frappe._dict(
 				name="ACC-SINV-QUEUED-STALE-1",
 				pos_profile="Counter 1",
-				vunapos_queue_status=QUEUE_STATUS_QUEUED,
-				vunapos_queue_created_at=frappe.utils.add_days(frappe.utils.now_datetime(), -1),
+				queue_status=QUEUE_STATUS_QUEUED,
+				queued_at=frappe.utils.add_days(frappe.utils.now_datetime(), -1),
 			)
 		]
 		doc = self._invoice(QUEUE_STATUS_QUEUED)
@@ -336,9 +358,10 @@ class TestCheckoutQueueService(TestCase):
 		side_effect=frappe.ValidationError("reservation mismatch"),
 	)
 	@patch("frappe.get_doc")
-	@patch("frappe.get_all", side_effect=[[frappe._dict(name="ACC-SINV-BROKEN-1")], []])
+	@patch("vunapos.services.queue_state.active_rows", return_value=[frappe._dict(name="ACC-SINV-BROKEN-1")])
+	@patch("frappe.get_all", return_value=[])
 	def test_integrity_audit_reports_active_mismatches(
-		self, _get_all, get_doc, _validate_reservations, log_error
+		self, _get_all, _active, get_doc, _validate_reservations, log_error
 	):
 		get_doc.return_value = self._invoice(QUEUE_STATUS_FAILED)
 
@@ -354,14 +377,12 @@ class TestCheckoutQueueService(TestCase):
 	)
 	@patch("frappe.db.get_value")
 	@patch("frappe.get_doc")
-	@patch("frappe.get_all", side_effect=[[], ["ACC-SINV-SUBMITTED-1"]])
+	@patch("vunapos.services.queue_state.active_rows", return_value=[])
+	@patch("frappe.get_all", return_value=["ACC-SINV-SUBMITTED-1"])
 	def test_integrity_audit_releases_only_terminal_reservation_leaks(
-		self, _get_all, get_doc, get_value, cancel_reservations
+		self, _get_all, _active, get_doc, get_value, cancel_reservations
 	):
-		get_value.return_value = frappe._dict(
-			vunapos_invoice=1,
-			vunapos_queue_status=QUEUE_STATUS_SUBMITTED,
-		)
+		get_value.return_value = QUEUE_STATUS_SUBMITTED
 		doc = Mock()
 		get_doc.return_value = doc
 
