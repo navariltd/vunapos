@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addMenuItem, newOrderDraft, setUnsentQty, splitUnsentLine, type OrderDraft } from "../orderDraft";
 import { ValidatedDraftQueue } from "../validatedDraftQueue";
 
 function harness() {
@@ -80,4 +81,31 @@ describe("ingredient-checked cart edits", () => {
     await task;
     expect(cart.read()).toBeNull();
   });
+});
+
+
+it.each(["failure", "clear", "context"])("does not commit a split after %s and keeps the queue usable", async (reason) => {
+  const original = setUnsentQty(addMenuItem(newOrderDraft({ pos_profile: "Till", service_type: "Takeaway", idempotency_key: "round" }), { item_code: "Tea", item_name: "Tea" }, () => "tea"), "tea", 2);
+  let current: OrderDraft | null = original;
+  const queue = new ValidatedDraftQueue<OrderDraft>();
+  let release!: () => void;
+  let reject!: (error: Error) => void;
+  const validation = new Promise<void>((resolve, fail) => { release = resolve; reject = fail; });
+  const enqueue = (validate: () => Promise<void>) => queue.enqueue({ read: () => current, commit: (next) => { current = next; }, edit: (draft) => splitUnsentLine(draft, "tea", "split"), validate, blocked: () => false, changed: () => {} });
+  const pending = enqueue(() => validation);
+  const outcome = pending.catch(() => undefined);
+  await Promise.resolve();
+  await Promise.resolve();
+  if (reason === "failure") reject(new Error("No stock"));
+  else {
+    current = reason === "clear" ? null : { ...original, idempotency_key: "new-context" };
+    release();
+  }
+  const accepted = current;
+  await outcome;
+  expect(current).toBe(accepted);
+  expect(queue.pending).toBe(0);
+  current = original;
+  await enqueue(async () => {});
+  expect(current.unsent.map((row) => row.qty)).toEqual([1, 1]);
 });

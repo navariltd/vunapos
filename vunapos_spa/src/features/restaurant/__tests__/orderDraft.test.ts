@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
 	addMenuItem,
+	canSplitUnsentLine,
+	splitUnsentLine,
 	draftSubtotal,
 	effectiveHeader,
 	hasPendingChanges,
@@ -246,5 +248,78 @@ describe("itemQuantities", () => {
 
 	it("is empty without a draft", () => {
 		expect(itemQuantities(null).size).toBe(0);
+	});
+});
+
+
+describe("splitting unsent lines", () => {
+	it("splits two into adjacent units without changing context or unrelated rows", () => {
+		let draft = addMenuItem(fresh(), tea, nextId);
+		draft = setUnsentQty(draft, "line-1", 2);
+		draft = addMenuItem(draft, biryani, nextId);
+		draft = { ...draft, restaurant_session: "visit", kitchen_routing: { Tea: "Kitchen" } };
+		const previous = structuredClone(draft);
+		const result = splitUnsentLine(draft, "line-1", "split-1");
+		expect(result.unsent.map((row) => [row.line_id, row.qty])).toEqual([["line-1", 1], ["split-1", 1], ["line-2", 1]]);
+		expect(result.unsent[1]).toEqual({ ...draft.unsent[0], line_id: "split-1", qty: 1 });
+		expect(result.unsent[2]).toBe(draft.unsent[1]);
+		expect({ ...result, unsent: [] }).toEqual({ ...draft, unsent: [] });
+		expect(draft).toEqual(previous);
+	});
+
+	it("splits six through five successive operations and submits six distinct IDs", () => {
+		let draft = setUnsentQty(addMenuItem(fresh(), tea, nextId), "line-1", 6);
+		for (let index = 1; index <= 5; index++) {
+			draft = splitUnsentLine(draft, "line-1", `split-${index}`);
+			expect(draft.unsent[0].qty).toBe(6 - index);
+			expect(draft.unsent[1].line_id).toBe(`split-${index}`);
+			expect(unsentCount(draft)).toBe(6);
+		}
+		expect(draft.unsent.every((row) => row.qty === 1)).toBe(true);
+		expect(new Set(draft.unsent.map((row) => row.line_id)).size).toBe(6);
+		const step = planSave(draft)[0];
+		expect(step.kind).toBe("create");
+		if (step.kind !== "create") throw new Error("Expected initial order");
+		expect(step.params.items.map((row) => row.line_id)).toEqual(draft.unsent.map((row) => row.line_id));
+		expect(splitUnsentLine(draft, "line-1", "extra")).toBe(draft);
+	});
+
+	it("copies customizations without sharing modifier objects and preserves immutable input", () => {
+		const choice = { group: "Milk", option: "Oat", label: "Oat milk", extra_rate: 25 };
+		const draft = setUnsentNote(setUnsentQty(addMenuItem(fresh(), { ...tea, modifiers: [choice] }, nextId), "line-1", 2), "line-1", "Warm");
+		Object.freeze(choice);
+		Object.freeze(draft.unsent[0].modifiers);
+		Object.freeze(draft.unsent[0]);
+		Object.freeze(draft.unsent);
+		Object.freeze(draft);
+		const result = splitUnsentLine(draft, "line-1", "split");
+		expect(result.unsent[1].modifiers).toEqual([choice]);
+		expect(result.unsent[1].modifiers?.[0]).not.toBe(choice);
+		result.unsent[1].modifiers![0].option = "Plain";
+		const edited = setUnsentNote(result, "split", "Hot");
+		expect(edited.unsent.map((row) => row.note)).toEqual(["Warm", "Hot"]);
+		expect(edited.unsent[0].modifiers?.[0].option).toBe("Oat");
+		expect(draft.unsent[0].qty).toBe(2);
+	});
+
+	it.each([0, -1, 1, 1.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1])("rejects quantity %s", (qty) => {
+		const draft = addMenuItem(fresh(), tea, nextId);
+		draft.unsent[0].qty = qty;
+		expect(canSplitUnsentLine(draft.unsent[0])).toBe(false);
+		expect(splitUnsentLine(draft, "line-1", "split")).toBe(draft);
+	});
+
+	it("rejects missing or sent sources and empty or colliding IDs", () => {
+		const draft = setUnsentQty(addMenuItem(withServerOrder(fresh(), serverOrder()), tea, nextId), "line-1", 2);
+		for (const id of ["", "  ", "line-1", "s1"]) expect(splitUnsentLine(draft, "line-1", id)).toBe(draft);
+		for (const source of ["missing", "s1"]) expect(splitUnsentLine(draft, source, "split")).toBe(draft);
+		expect(splitUnsentLine(draft, "line-1", "split").order).toBe(draft.order);
+	});
+
+	it("keeps normal menu grouping, including a note-free split row", () => {
+		let draft = splitUnsentLine(setUnsentQty(addMenuItem(fresh(), tea, nextId), "line-1", 2), "line-1", "split");
+		draft = setUnsentNote(draft, "line-1", "No sugar");
+		draft = addMenuItem(draft, tea, nextId);
+		expect(draft.unsent.map((row) => [row.line_id, row.qty])).toEqual([["line-1", 1], ["split", 2]]);
 	});
 });
