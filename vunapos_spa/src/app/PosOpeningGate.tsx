@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../components/ui/Button";
@@ -12,16 +12,36 @@ import { replacePosPage } from "../lib/stores/navigationStore";
 import { unwrapVunaResponse, vunaMethods } from "../services/vunaApi";
 
 type PosOpeningGateProps = {
-  children: React.ReactNode;
+  children: ReactNode;
+  // Restaurant mode only: isolated read-only views (Reports, Shift History, Shift Slip,
+  // or post-close completion) rendered without mounting operational selling components.
+  renderReadOnlyView?: (context: {
+    onOpenShiftGate: () => void;
+    onRetrySession: () => void;
+  }) => ReactNode;
+  readOnlyGateActions?: ReactNode;
+  // Set immediately when a restaurant shift commits closure so operational pages unmount
+  // without waiting for an async session revalidation round-trip.
+  forceReadOnly?: boolean;
 };
 
-export function PosOpeningGate({ children }: PosOpeningGateProps) {
+export function PosOpeningGate({
+  children,
+  renderReadOnlyView,
+  readOnlyGateActions,
+  forceReadOnly = false,
+}: PosOpeningGateProps) {
   const bootstrap = useBootstrapData();
   const posProfile = bootstrap.data?.pos_profile;
   const { session, isLoading, error, reload } = usePosSessionStatus(
     posProfile,
     bootstrap.data?.current_user
   );
+  useEffect(() => {
+    if (forceReadOnly) {
+      void reload();
+    }
+  }, [forceReadOnly, reload]);
   const profilesCall = useFrappeGetCall<unknown>(
     vunaMethods.getPosProfilesForUser,
     {},
@@ -67,6 +87,23 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
     void reload();
   }
 
+  const readOnlyNode =
+    renderReadOnlyView && (forceReadOnly || !session?.ready)
+      ? renderReadOnlyView({
+          onOpenShiftGate: () => {
+            replacePosPage("Home");
+            void reload();
+          },
+          onRetrySession: () => {
+            void reload();
+          },
+        })
+      : null;
+
+  if (readOnlyNode) {
+    return <>{readOnlyNode}</>;
+  }
+
   if (!posProfile || isLoading) {
     return (
       <SessionMessage
@@ -93,19 +130,27 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
                 } failed. Ask a supervisor to resolve or retry it before selling.`
           }
           retry
+          actions={readOnlyGateActions}
         />
       );
     }
     return (
-      <PosOpeningEntryDialog
-        posProfile={selectedProfile || posProfile}
-        profileReady={selectedProfile === posProfile}
-        profiles={profiles}
-        onPosProfileChange={selectProfile}
-        profileSwitching={switchingProfile}
-        modesOfPayment={getPaymentModes(bootstrap.data)}
-        onSuccess={handleOpeningSuccess}
-      />
+      <div className="relative">
+        {readOnlyGateActions ? (
+          <div className="fixed right-4 top-4 z-50 flex flex-wrap items-center gap-2 rounded-lg border border-outline-variant bg-surface/95 p-2 shadow-sm backdrop-blur">
+            {readOnlyGateActions}
+          </div>
+        ) : null}
+        <PosOpeningEntryDialog
+          posProfile={selectedProfile || posProfile}
+          profileReady={selectedProfile === posProfile}
+          profiles={profiles}
+          onPosProfileChange={selectProfile}
+          profileSwitching={switchingProfile}
+          modesOfPayment={getPaymentModes(bootstrap.data)}
+          onSuccess={handleOpeningSuccess}
+        />
+      </div>
     );
   }
 
@@ -115,6 +160,7 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
         title="Connection required"
         message="VunaPOS must reach the server to verify the current opening entry before allowing sales. Reconnect and try again."
         retry
+        actions={readOnlyGateActions}
       />
     );
   }
@@ -125,6 +171,7 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
         title="POS session not verified"
         message="An open session for this user and POS Profile must be verified before entering POS."
         retry
+        actions={readOnlyGateActions}
       />
     );
   }
@@ -138,10 +185,12 @@ function SessionMessage({
   title,
   message,
   retry = false,
+  actions,
 }: {
   title: string;
   message: string;
   retry?: boolean;
+  actions?: ReactNode;
 }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-6 text-on-surface">
@@ -152,6 +201,11 @@ function SessionMessage({
           <Button className="mt-4" onClick={() => window.location.reload()}>
             Retry connection
           </Button>
+        ) : null}
+        {actions ? (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-outline-variant pt-4">
+            {actions}
+          </div>
         ) : null}
       </div>
     </div>

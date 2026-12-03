@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   ClipboardList,
   CookingPot,
   CreditCard,
@@ -32,6 +33,8 @@ export type NavFeatureFlags = {
   canTakePayment?: boolean;
   canManageShift?: boolean;
   kitchenOnly?: boolean;
+  // Server-driven native Report access capability; never derived from frontend roles alone.
+  canViewReports?: boolean;
 };
 
 const items: NavItem[] = [
@@ -82,6 +85,12 @@ const items: NavItem[] = [
     modes: ["Retail", "Restaurant"],
   },
   {
+    label: "Reports",
+    title: "Reports",
+    icon: BarChart3,
+    modes: ["Restaurant"],
+  },
+  {
     label: "Close Shift",
     title: "Close Shift",
     icon: LogOut,
@@ -118,6 +127,8 @@ export function sidebarItems(
       return features?.allowCustomerPayments !== false;
     if (item.label === "Customers")
       return features?.allowCustomerManagement !== false;
+    if (mode === "Restaurant" && item.label === "Reports")
+      return Boolean(features?.canViewReports);
     // Keep Close Shift in the same main-navigation position as retail.
     if (mode === "Restaurant" && item.label === "Close Shift")
       return Boolean(features?.canManageShift ?? features?.canTakePayment);

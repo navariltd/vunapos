@@ -13,9 +13,30 @@ export type POSPage =
 	| "QR Codes"
 	| "Orders"
 	| "Kitchen"
-	| "Order";
+	| "Order"
+	| "Reports"
+	| "Shift History"
+	| "Shift Slip";
 
-export const RESTAURANT_PAGES: readonly POSPage[] = ["Floor", "Floor Editor", "QR Codes", "Orders", "Order", "Kitchen"];
+export const RESTAURANT_PAGES: readonly POSPage[] = [
+	"Floor",
+	"Floor Editor",
+	"QR Codes",
+	"Orders",
+	"Order",
+	"Kitchen",
+	"Reports",
+	"Shift History",
+	"Shift Slip",
+];
+
+// Strict route allowlist that may render read-only views without an open POS shift
+// when server capabilities authorize them. Operational pages are never listed here.
+export const READ_ONLY_SHIFT_FREE_PAGES: readonly POSPage[] = [
+	"Reports",
+	"Shift History",
+	"Shift Slip",
+];
 
 const PAGE_PATHS: Record<POSPage, string> = {
 	Home: "/vunapos",
@@ -32,6 +53,9 @@ const PAGE_PATHS: Record<POSPage, string> = {
 	Kitchen: "/vunapos/kitchen",
 	// A new, unsaved order. A saved one is /vunapos/order/<name> (navigateToOrder).
 	Order: "/vunapos/order",
+	Reports: "/vunapos/reports",
+	"Shift History": "/vunapos/shift-history",
+	"Shift Slip": "/vunapos/shift-slips",
 };
 
 const PATH_PAGES = new Map(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page as POSPage]));
@@ -52,6 +76,8 @@ export function getPosPageFromPath(pathname: string): POSPage {
 	if (normalized.startsWith("/vunapos/invoices/")) return "Invoices";
 	if (normalized.startsWith("/vunapos/stock-transfers/")) return "End Transit";
 	if (normalized.startsWith("/vunapos/order/")) return "Order";
+	if (normalized.startsWith("/vunapos/reports/")) return "Reports";
+	if (normalized.startsWith("/vunapos/shift-slips/")) return "Shift Slip";
 	return PATH_PAGES.get(normalized) || "Home";
 }
 
@@ -149,6 +175,21 @@ export function getRestaurantSessionFromPath(pathname: string): string | null {
 
 export function getCustomerFromPath(pathname = window.location.pathname): string | null {
 	const match = pathname.match(/^\/vunapos\/customers\/([^/]+)\/?$/);
+	return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function navigateToShiftSlip(posClosingEntry: string, { replace = false } = {}) {
+	if (!replace && navigationGuard && !navigationGuard("Shift Slip")) return;
+	const path = `/vunapos/shift-slips/${encodeURIComponent(posClosingEntry)}`;
+	if (replace) window.history.replaceState({ vunaposPage: "Shift Slip", posClosingEntry }, "", path);
+	else if (window.location.pathname !== path) {
+		window.history.pushState({ vunaposPage: "Shift Slip", posClosingEntry }, "", path);
+	}
+	useNavigationStore.getState().setActivePage("Shift Slip");
+}
+
+export function getShiftSlipFromPath(pathname = window.location.pathname): string | null {
+	const match = pathname.match(/^\/vunapos\/shift-slips\/([^/]+)\/?$/);
 	return match ? decodeURIComponent(match[1]) : null;
 }
 

@@ -32,11 +32,20 @@ export function RestaurantPinProvider({
   children,
   kitchenOnly,
   requireShift = false,
+  renderReadOnlyView,
+  readOnlyGateActions,
+  forceReadOnly = false,
 }: {
   bootstrap: BootstrapData;
   children: ReactNode;
   kitchenOnly: boolean;
   requireShift?: boolean;
+  renderReadOnlyView?: (context: {
+    onOpenShiftGate: () => void;
+    onRetrySession: () => void;
+  }) => ReactNode;
+  readOnlyGateActions?: ReactNode;
+  forceReadOnly?: boolean;
 }) {
   const enabled = Boolean(bootstrap.enable_salesperson_pin && !kitchenOnly);
   const page = useNavigationStore((state) => state.activePage);
@@ -195,7 +204,17 @@ export function RestaurantPinProvider({
   );
   return (
     <RestaurantPinContext.Provider value={control}>
-      {requireShift ? <PosOpeningGate>{workspace}</PosOpeningGate> : workspace}
+      {requireShift ? (
+        <PosOpeningGate
+          renderReadOnlyView={renderReadOnlyView}
+          readOnlyGateActions={readOnlyGateActions}
+          forceReadOnly={forceReadOnly}
+        >
+          {workspace}
+        </PosOpeningGate>
+      ) : (
+        workspace
+      )}
       <SalespersonPinLock
         enabled={
           enabled &&
