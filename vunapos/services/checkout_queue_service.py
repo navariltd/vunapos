@@ -197,7 +197,9 @@ def _enqueue_submission_job(doc) -> None:
 
 def _publish_queue_update(doc) -> None:
 	from vunapos.realtime import publish_checkout_queue_change
+	from vunapos.services.checkout_receipt_service import sync_checkout_status
 
+	sync_checkout_status(doc)
 	publish_checkout_queue_change(doc)
 
 
@@ -450,6 +452,7 @@ def audit_checkout_queue_integrity() -> dict:
 
 def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	"""Submit one already validated and reserved draft invoice."""
+	from vunapos.services.checkout_receipt_service import checkout_name
 	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
 
 	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
@@ -482,7 +485,20 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 		# ERPNext may populate child-row serial/batch compatibility fields during
 		# submission. Persist the terminal queue state while this is still a draft
 		# so we never need an after-submit save of those child rows.
-		doc.submit()
+		if name := checkout_name(doc):
+			from vunapos.services.invoice_service import post_invoice_and_checkout_entries
+			from vunapos.services.profile_service import require_open_pos_session
+
+			if (
+				frappe.session.user != doc.vunapos_session_cashier
+				or require_open_pos_session(profile.name).name != doc.vunapos_opening_entry
+			):
+				frappe.throw(_("Retry checkout as the original cashier in the original shift."))
+			post_invoice_and_checkout_entries(
+				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True)
+			)
+		else:
+			doc.submit()
 		_publish_queue_update(doc)
 		# The background job owns this transaction and must make the submitted
 		# invoice visible before acknowledging completion.  # nosemgrep

@@ -1667,54 +1667,87 @@ def _entry_checkout_enabled(profile):
 
 
 def _collect_checkout_entries(doc, profile, **kwargs):
-	from vunapos.services.payment_service import receive_customer_payment
+	from vunapos.services.checkout_receipt_service import create_checkout
 
-	if workflow_enabled_for(profile, doc.doctype) or get_queue_limits(profile)["enabled"]:
-		frappe.throw(
-			_(
-				"Checkout Payment Entries require immediate submission. Disable the invoice workflow and background submission for this till."
-			)
-		)
+	if workflow_enabled_for(profile, doc.doctype):
+		frappe.throw(_("Disable the Sales Invoice workflow before using checkout Payment Entries."))
 	savepoint = "vunapos_checkout_payment_entries"
 	frappe.db.savepoint(savepoint)
 	try:
-		# Serialize repeated confirmations of the same held draft.
 		doc = frappe.get_doc(doc.doctype, doc.name, for_update=True)
-		if doc.docstatus == 1:
+		if doc.docstatus == 1 or doc.get("vunapos_queue_status") in (
+			QUEUE_STATUS_QUEUED,
+			QUEUE_STATUS_PROCESSING,
+		):
 			return invoice_to_dict(doc)
 		if doc.docstatus != 0 or doc.get("vunapos_queue_status"):
-			frappe.throw(_("Only a draft outside the checkout queue can be settled using Payment Entries."))
+			frappe.throw(_("Review this invoice in the checkout queue before retrying."))
 		_prepare_invoice_for_checkout(doc, separate_entries=True, **kwargs)
 		rows = doc.flags.vunapos_checkout_tenders
-		doc.submit()
-		doc.reload()
-		if rows and flt(doc.outstanding_amount, _currency_precision(doc)) != flt(
-			sum(row["amount"] for row in rows), _currency_precision(doc)
-		):
-			frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
-		for row in rows:
-			mode = row["mode_of_payment"]
-			key = hashlib.sha256(json.dumps(["checkout-payment", doc.name, mode]).encode()).hexdigest()
-			receive_customer_payment(
-				pos_profile=profile.name,
-				customer=doc.customer,
-				sales_invoice=doc.name,
-				amount=row["amount"],
-				mode_of_payment=mode,
-				reference_no=row["reference_no"],
-				reference_date=row["reference_date"],
-				posting_date=doc.posting_date,
-				gateway_payment_link=row["gateway_payment_link"],
-				idempotency_key=key,
-				checkout=True,
-			)
-		doc.reload()
-		if rows and flt(doc.outstanding_amount, _currency_precision(doc)):
-			frappe.throw(_("Checkout payments did not settle this invoice. No checkout changes were saved."))
+		checkout = create_checkout(doc, rows)
+		# Gateway confirmations must still be consumed in the same transaction that validates them.
+		if get_queue_limits(profile)["enabled"] and not any(row["gateway_payment_link"] for row in rows):
+			doc.check_permission("submit")
+			if rows:
+				require_create("Payment Entry")
+				frappe.has_permission("Payment Entry", "submit", throw=True)
+			if doc.get("vunapos_reservation_fingerprint"):
+				validate_invoice_stock_reservations(doc)
+			else:
+				create_invoice_stock_reservations(doc)
+			enqueue_invoice_submission(doc)
+		else:
+			post_invoice_and_checkout_entries(doc, profile, checkout)
 		return invoice_to_dict(doc)
 	except Exception:
 		rollback_savepoint(savepoint)
 		raise
+
+
+def post_invoice_and_checkout_entries(doc, profile, checkout):
+	from vunapos.services.checkout_receipt_service import checkout_receipts
+	from vunapos.services.payment_service import receive_customer_payment
+
+	rows = checkout.tenders
+	if len(rows) != checkout.expected_tenders:
+		frappe.throw(_("The saved checkout payment instructions are missing or inconsistent."))
+	doc.flags.vunapos_posting_checkout_entries = True
+	doc.submit()
+	doc.reload()
+	if rows and flt(doc.outstanding_amount, _currency_precision(doc)) != flt(
+		sum(row.amount for row in rows), _currency_precision(doc)
+	):
+		frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
+	for row in rows:
+		mode = row.mode_of_payment
+		key = hashlib.sha256(json.dumps(["checkout-payment", doc.name, mode]).encode()).hexdigest()
+		payment = receive_customer_payment(
+			pos_profile=profile.name,
+			customer=doc.customer,
+			sales_invoice=doc.name,
+			amount=row.amount,
+			mode_of_payment=mode,
+			reference_no=row.reference_no,
+			reference_date=row.reference_date,
+			posting_date=doc.posting_date,
+			gateway_payment_link=row.gateway_payment_link,
+			idempotency_key=key,
+			checkout=True,
+		)
+		row.db_set("payment_entry", payment["name"])
+	doc.reload()
+	if rows and flt(doc.outstanding_amount, _currency_precision(doc)):
+		frappe.throw(_("Checkout payments did not settle this invoice. No checkout changes were saved."))
+	if rows:
+		precision = _currency_precision(doc)
+		expected = sorted((row.mode_of_payment, flt(row.amount, precision)) for row in rows)
+		actual = sorted(
+			(row.mode_of_payment, flt(row.amount, precision))
+			for row in checkout_receipts([doc.name]).get(doc.name, [])
+		)
+		if actual != expected:
+			frappe.throw(_("The submitted Payment Entries do not match the checkout instructions."))
+	checkout.db_set({"status": "Submitted", "completed_at": now_datetime()})
 
 
 def submit_invoice(
@@ -1922,12 +1955,11 @@ def _prepare_invoice_for_checkout(
 			frappe.throw(
 				_("Choose Cash Sale to collect the full balance, or leave payments empty for a credit sale.")
 			)
-		if payment_rows and flt(sum(row["amount"] for row in payment_rows), _currency_precision(doc)) != flt(
-			_invoice_total_for_payment(doc), _currency_precision(doc)
-		):
+		if not is_credit_sale and flt(
+			sum(row["amount"] for row in payment_rows), _currency_precision(doc)
+		) != flt(_invoice_total_for_payment(doc), _currency_precision(doc)):
 			frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
 		doc.flags.vunapos_checkout_tenders = payment_rows
-		doc.vunapos_paid_by_entries = int(bool(payment_rows))
 		# Preserve POS stock/tax behaviour, but let only Payment Entries post collections.
 		set_payment_rows(doc, [], profile=profile, is_credit_sale=True)
 	else:

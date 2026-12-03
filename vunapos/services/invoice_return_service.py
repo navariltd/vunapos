@@ -188,9 +188,10 @@ def create_invoice_return(
 	return_doc.vunapos_session_verified_at = now_datetime()
 	return_doc.vunapos_closing_entry = None
 	return_doc.remarks = _("VunaPOS return: {0}").format(reason)
-	if original.get("vunapos_paid_by_entries"):
-		from vunapos.services.checkout_receipt_service import checkout_receipts
+	from vunapos.services.checkout_receipt_service import checkout_receipts, has_checkout_payments
 
+	by_entries = has_checkout_payments(original)
+	if by_entries:
 		receipts = checkout_receipts([original.name]).get(original.name, [])
 		if not receipts or flt(original.outstanding_amount):
 			frappe.throw(_("The checkout payments have changed. Review this refund in Desk."))
@@ -206,7 +207,7 @@ def create_invoice_return(
 		return_doc.set("payments", [])
 		return_doc.append("payments", {"mode_of_payment": mode, "default": 1})
 	return_doc.run_method("calculate_taxes_and_totals")
-	if original.get("vunapos_paid_by_entries"):
+	if by_entries:
 		return_doc.payments[0].amount = return_doc.rounded_total or return_doc.grand_total
 		return_doc.set_paid_amount()
 	else:
