@@ -70,7 +70,8 @@ def get_report_permissions(report_name):
 	except Exception:
 		can_export = False
 	try:
-		can_print = bool(frappe.has_permission(ref_doctype, "print"))
+		has_print = frappe.has_permission(ref_doctype, "print")
+		can_print = bool(has_print)
 	except Exception:
 		can_print = False
 	return {"can_view": True, "can_export": can_export, "can_print": can_print}

@@ -397,13 +397,14 @@ def get_reporting_capabilities(pos_profile=None):
 	require_non_kiosk_authenticated()
 	reports = {key: get_report_permissions(report_name) for key, report_name in REPORT_KEYS.items()}
 
-	can_read_closing = bool(frappe.has_permission("POS Closing Entry", "read"))
-	can_read_opening = bool(frappe.has_permission("POS Opening Entry", "read"))
-	can_read_profile = bool(frappe.has_permission("POS Profile", "read"))
-	can_view_own_shift_history = can_read_closing and can_read_opening and can_read_profile
-	can_print_shift_slip = can_view_own_shift_history and bool(
-		frappe.has_permission("POS Closing Entry", "print")
-	)
+	has_closing_read = frappe.has_permission("POS Closing Entry", "read")
+	has_opening_read = frappe.has_permission("POS Opening Entry", "read")
+	has_profile_read = frappe.has_permission("POS Profile", "read")
+	can_view_own_shift_history = bool(has_closing_read and has_opening_read and has_profile_read)
+	can_print_shift_slip = False
+	if can_view_own_shift_history:
+		has_closing_print = frappe.has_permission("POS Closing Entry", "print")
+		can_print_shift_slip = bool(has_closing_print)
 	can_lookup_other_shift_slips = can_view_own_shift_history and (
 		frappe.session.user == "Administrator"
 		or bool({RESTAURANT_MANAGER_ROLE, "System Manager"}.intersection(frappe.get_roles()))
