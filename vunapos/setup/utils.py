@@ -289,6 +289,15 @@ def ensure_vunapos_custom_fields():
 		],
 		"POS Profile": [
 			{
+				"fieldname": "vunapos_checkout_payment_entries",
+				"label": "Record Checkout Payments Using Payment Entries",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_allow_customer_payments",
+				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
+				"description": "For immediate retail Sales Invoice checkout in company currency. Collect the exact amount using one or more payment methods.",
+			},
+			{
 				"fieldname": "vunapos_retail_receipt_printer",
 				"label": "Retail Auto-print Printer",
 				"fieldtype": "Data",
@@ -704,6 +713,14 @@ def ensure_vunapos_custom_fields():
 			},
 		],
 		"Sales Invoice": [
+			{
+				"fieldname": "vunapos_paid_by_entries",
+				"label": "Checkout Uses Payment Entries",
+				"fieldtype": "Check",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+			},
 			{
 				"fieldname": "vunapos_tab",
 				"label": "VunaPOS",
@@ -1177,7 +1194,7 @@ def ensure_vunapos_custom_fields():
 				"fieldname": "vunapos_receipt_type",
 				"label": "VunaPOS Receipt Type",
 				"fieldtype": "Select",
-				"options": "Outstanding Invoice Payment\nCustomer Advance\nSales Order Advance",
+				"options": "Outstanding Invoice Payment\nCustomer Advance\nSales Order Advance\nCheckout Payment",
 				"insert_after": "vunapos_closing_entry",
 				"read_only": 1,
 				"allow_on_submit": 1,

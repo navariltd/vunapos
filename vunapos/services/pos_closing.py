@@ -228,6 +228,11 @@ def _closing_summary(closing_entry):
 	vunapos_invoices = closing_entry.flags.get("vunapos_invoices") or []
 	customer_payments = closing_entry.flags.get("vunapos_customer_payments") or []
 	sale_collections = sum(flt(row.amount) for row in get_payments(vunapos_invoices))
+	sale_collections += sum(
+		flt(row.received_amount)
+		for row in customer_payments
+		if row.vunapos_receipt_type == "Checkout Payment"
+	)
 	invoice_receipts = sum(
 		flt(row.received_amount)
 		for row in customer_payments
@@ -236,7 +241,7 @@ def _closing_summary(closing_entry):
 	advances = sum(
 		flt(row.received_amount)
 		for row in customer_payments
-		if row.vunapos_receipt_type != "Outstanding Invoice Payment"
+		if row.vunapos_receipt_type not in ("Outstanding Invoice Payment", "Checkout Payment")
 	)
 	reconciled_credits = sum(
 		flt(row.vunapos_reconciled_amount)
