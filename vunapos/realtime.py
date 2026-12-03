@@ -2,6 +2,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from vunapos.services import queue_state
 from vunapos.services.catalogue_cache import invalidate_catalogue_cache
 
 DOMAIN_DATA_CHANGED_EVENT = "vunapos_domain_data_changed"
@@ -168,6 +169,7 @@ def publish_checkout_queue_change(doc: Document) -> None:
 	cashier = doc.get("vunapos_session_cashier")
 	if not cashier:
 		return
+	queue = queue_state.read(doc)
 	frappe.publish_realtime(
 		CHECKOUT_QUEUE_EVENT,
 		{
@@ -175,9 +177,9 @@ def publish_checkout_queue_change(doc: Document) -> None:
 			"invoice_name": doc.name,
 			"pos_profile": doc.get("pos_profile"),
 			"opening_entry": doc.get("vunapos_opening_entry"),
-			"status": doc.get("vunapos_queue_status"),
-			"attempts": cint(doc.get("vunapos_queue_attempts")),
-			"error": doc.get("vunapos_queue_error") or "",
+			"status": queue.status,
+			"attempts": cint(queue.attempts),
+			"error": queue.last_error or "",
 		},
 		user=cashier,
 		after_commit=True,

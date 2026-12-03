@@ -1193,6 +1193,12 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertEqual(response["errors"][0]["code"], "GATEWAY_PAYMENT_REQUIRED")
 
 	def test_checkout_consumes_verified_gateway_payment_link(self):
+		self._checkout_verified_gateway(False)
+
+	def test_entry_checkout_consumes_gateway_link_on_receipt(self):
+		self._checkout_verified_gateway(True)
+
+	def _checkout_verified_gateway(self, via_entries):
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()
 		gateway = self._ensure_payment_gateway()
@@ -1206,19 +1212,30 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			gateway, amount, frappe.db.get_value("POS Profile", profile, "currency")
 		)
 		link = self._make_gateway_payment_link(profile, mode, gateway, amount, source)
+		if via_entries:
+			frappe.db.set_value("POS Profile", profile, "vunapos_checkout_payment_entries", 1)
+			self.addCleanup(frappe.clear_document_cache, "POS Profile", profile)
+			self.addCleanup(
+				frappe.db.set_value, "POS Profile", profile, "vunapos_checkout_payment_entries", 0
+			)
+			frappe.clear_document_cache("POS Profile", profile)
 
 		response = checkout_invoice(
 			invoice["doctype"],
 			invoice["name"],
 			payments=[{"mode_of_payment": mode, "gateway_payment_link": link}],
-			idempotency_key="verified-gateway-consumed",
+			idempotency_key=frappe.generate_hash(length=24),
 		)
 
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed"), 1)
 		self.assertEqual(
 			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_name"),
-			response["data"]["name"],
+			response["data"]["payments"][0]["row_name"] if via_entries else response["data"]["name"],
+		)
+		self.assertEqual(
+			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_doctype"),
+			"Payment Entry" if via_entries else "Sales Invoice",
 		)
 
 	def test_c2b_search_excludes_reserved_gateway_payment(self):
@@ -1775,6 +1792,16 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(response["data"]["docstatus"], 0)
 		self.assertEqual(response["data"]["queue_status"], "Queued")
+		checkout = frappe.get_doc(
+			"VunaPOS Checkout",
+			{"reference_doctype": "Sales Invoice", "reference_name": response["data"]["name"]},
+		)
+		self.assertEqual(checkout.payment_posting, "Invoice")
+		self.assertFalse(checkout.tenders)
+		self.assertEqual(checkout.status, "Queued")
+		self.assertTrue(checkout.queued_at)
+		self.assertTrue(checkout.reservation_fingerprint)
+		self.assertEqual(checkout.queue_job_id, response["data"]["queue_job_id"])
 		self.assertEqual(response["data"]["tax_id"], "P051234567A")
 		self.assertEqual(
 			frappe.db.get_value("Sales Invoice", response["data"]["name"], "po_no"),
@@ -1805,16 +1832,30 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			invoice_name=response["data"]["name"],
 		)
 
+		from vunapos.services.checkout_queue_service import get_checkout_queue
+		from vunapos.services.pos_closing import _require_checkout_queue_drained
+
+		self.assertIn(response["data"]["name"], [r.name for r in get_checkout_queue(profile_name)])
+		opening = frappe._dict(
+			name=frappe.db.get_value("Sales Invoice", response["data"]["name"], "vunapos_opening_entry")
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "Resolve queued sales"):
+			_require_checkout_queue_drained(opening)
 		with patch("frappe.db.commit"):
 			processed = process_queued_invoice("Sales Invoice", response["data"]["name"])
 
 		self.assertEqual(processed["status"], "Submitted")
+		checkout.reload()
+		self.assertEqual(checkout.status, "Submitted")
+		self.assertEqual(checkout.attempts, 1)
+		self.assertTrue(checkout.started_at)
+		self.assertTrue(checkout.completed_at)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", response["data"]["name"], "docstatus"), 1)
 		self.assertEqual(
 			frappe.db.get_value("Sales Invoice", response["data"]["name"], "tax_id"), "P051234567A"
 		)
 		self.assertEqual(
-			frappe.db.get_value("Sales Invoice", response["data"]["name"], "vunapos_queue_status"),
+			frappe.db.get_value("VunaPOS Checkout", checkout.name, "status"),
 			"Submitted",
 		)
 		self.assertEqual(

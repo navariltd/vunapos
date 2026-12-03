@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 from datetime import date
@@ -14,6 +15,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime, nowdate, sbool
 
 from vunapos.dto.invoice import invoice_to_dict
+from vunapos.services import queue_state
 from vunapos.services.batch_service import allocate_batches as allocate_item_batches
 from vunapos.services.batch_service import (
 	auto_allocate_serials,
@@ -76,7 +78,7 @@ def _stamp_salesperson(doc, profile, salesperson=None, salesperson_token=None):
 		salesperson = doc.sales_team[0].get("sales_person")
 	if not salesperson:
 		_throw("SALESPERSON_REQUIRED", _("Verify a salesperson PIN before completing this sale."))
-	if not salesperson_token and doc.get("vunapos_queue_status") not in ("Queued", "Processing"):
+	if not salesperson_token and queue_state.read(doc).status not in ("Queued", "Processing"):
 		_throw("PIN_TOKEN_REQUIRED", _("Verify a salesperson PIN before completing this sale."))
 	if salesperson_token:
 		validate_pin_token(salesperson_token, profile, "salesperson", salesperson)
@@ -264,7 +266,7 @@ def _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=False):
 	doc = frappe.get_doc(invoice_doctype, invoice_name)
 	if doc.docstatus != 0:
 		_throw("INVOICE_ALREADY_SUBMITTED", _("Invoice {0} is not a draft").format(invoice_name))
-	if doc.get("vunapos_queue_status"):
+	if queue_state.read(doc).status:
 		_throw(
 			"INVOICE_QUEUE_LOCKED",
 			_("Invoice {0} is already queued for submission").format(invoice_name),
@@ -486,6 +488,7 @@ def validate_payment_rows(
 	is_credit_sale=False,
 	opening_entry=None,
 	allow_partial_override=False,
+	require_entry_reference=False,
 ):
 	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"), doc=doc)
 	rows = _payment_rows(payments)
@@ -505,7 +508,9 @@ def validate_payment_rows(
 	total_paid = Decimal("0")
 	non_cash_paid = Decimal("0")
 	validated_rows = []
-	require_reference = doc.doctype == "Sales Order" or require_bank_payment_reference()
+	require_reference = (
+		require_entry_reference or doc.doctype == "Sales Order" or require_bank_payment_reference()
+	)
 	for row in rows:
 		if not isinstance(row, dict):
 			_throw("INVALID_PAYMENT_MODE", _("Each payment row must be an object"))
@@ -1656,6 +1661,96 @@ def _gateway_payment_links(payment_rows):
 	return links
 
 
+def _entry_checkout_enabled(profile):
+	return bool(
+		profile.get("vunapos_checkout_payment_entries") and profile.get("vunapos_pos_mode") != "Restaurant"
+	)
+
+
+def _collect_checkout_entries(doc, profile, **kwargs):
+	from vunapos.services.checkout_receipt_service import create_checkout
+
+	if workflow_enabled_for(profile, doc.doctype):
+		frappe.throw(_("Disable the Sales Invoice workflow before using checkout Payment Entries."))
+	savepoint = "vunapos_checkout_payment_entries"
+	frappe.db.savepoint(savepoint)
+	try:
+		doc = frappe.get_doc(doc.doctype, doc.name, for_update=True)
+		if doc.docstatus == 1 or queue_state.read(doc).status in (
+			QUEUE_STATUS_QUEUED,
+			QUEUE_STATUS_PROCESSING,
+		):
+			return invoice_to_dict(doc)
+		if doc.docstatus != 0 or queue_state.read(doc).status:
+			frappe.throw(_("Review this invoice in the checkout queue before retrying."))
+		_prepare_invoice_for_checkout(doc, separate_entries=True, **kwargs)
+		rows = doc.flags.vunapos_checkout_tenders
+		checkout = create_checkout(doc, rows)
+		# Gateway confirmations must still be consumed in the same transaction that validates them.
+		if get_queue_limits(profile)["enabled"] and not any(row["gateway_payment_link"] for row in rows):
+			doc.check_permission("submit")
+			if rows:
+				require_create("Payment Entry")
+				frappe.has_permission("Payment Entry", "submit", throw=True)
+			if queue_state.read(doc).reservation_fingerprint:
+				validate_invoice_stock_reservations(doc)
+			else:
+				create_invoice_stock_reservations(doc)
+			enqueue_invoice_submission(doc)
+		else:
+			post_invoice_and_checkout_entries(doc, profile, checkout)
+		return invoice_to_dict(doc)
+	except Exception:
+		rollback_savepoint(savepoint)
+		raise
+
+
+def post_invoice_and_checkout_entries(doc, profile, checkout):
+	from vunapos.services.checkout_receipt_service import checkout_receipts
+	from vunapos.services.payment_service import receive_customer_payment
+
+	rows = checkout.tenders
+	if len(rows) != checkout.expected_tenders:
+		frappe.throw(_("The saved checkout payment instructions are missing or inconsistent."))
+	doc.flags.vunapos_posting_checkout_entries = True
+	doc.submit()
+	doc.reload()
+	if rows and flt(doc.outstanding_amount, _currency_precision(doc)) != flt(
+		sum(row.amount for row in rows), _currency_precision(doc)
+	):
+		frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
+	for row in rows:
+		mode = row.mode_of_payment
+		key = hashlib.sha256(json.dumps(["checkout-payment", doc.name, mode]).encode()).hexdigest()
+		payment = receive_customer_payment(
+			pos_profile=profile.name,
+			customer=doc.customer,
+			sales_invoice=doc.name,
+			amount=row.amount,
+			mode_of_payment=mode,
+			reference_no=row.reference_no,
+			reference_date=row.reference_date,
+			posting_date=doc.posting_date,
+			gateway_payment_link=row.gateway_payment_link,
+			idempotency_key=key,
+			checkout=True,
+		)
+		row.db_set("payment_entry", payment["name"])
+	doc.reload()
+	if rows and flt(doc.outstanding_amount, _currency_precision(doc)):
+		frappe.throw(_("Checkout payments did not settle this invoice. No checkout changes were saved."))
+	if rows:
+		precision = _currency_precision(doc)
+		expected = sorted((row.mode_of_payment, flt(row.amount, precision)) for row in rows)
+		actual = sorted(
+			(row.mode_of_payment, flt(row.amount, precision))
+			for row in checkout_receipts([doc.name]).get(doc.name, [])
+		)
+		if actual != expected:
+			frappe.throw(_("The submitted Payment Entries do not match the checkout instructions."))
+	checkout.db_set({"status": "Submitted", "completed_at": now_datetime()})
+
+
 def submit_invoice(
 	invoice_doctype,
 	invoice_name,
@@ -1671,6 +1766,24 @@ def submit_invoice(
 ):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name)
 	profile = resolve_pos_profile(doc.get("pos_profile"))
+	if (
+		doc.doctype == "Sales Invoice"
+		and _entry_checkout_enabled(profile)
+		and not doc.get("vunapos_restaurant_session")
+	):
+		return checkout_invoice(
+			invoice_doctype,
+			invoice_name,
+			payments=payments,
+			is_credit_sale=is_credit_sale,
+			due_date=due_date,
+			loyalty_points=loyalty_points,
+			tax_id=tax_id,
+			shipping_address_name=shipping_address_name,
+			salesperson=salesperson,
+			salesperson_token=salesperson_token,
+			checkout_fields=checkout_fields,
+		)
 	validate_retail_customer_group(doc)
 	is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, doc.get("customer"))
 	opening_entry = require_open_pos_session(profile.name)
@@ -1743,6 +1856,26 @@ def checkout_invoice(
 	if not doc.get("items"):
 		_throw("EMPTY_INVOICE", _("Add at least one item before checkout"))
 
+	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+	if (
+		doc.doctype == "Sales Invoice"
+		and _entry_checkout_enabled(profile)
+		and not doc.get("vunapos_restaurant_session")
+	):
+		return _collect_checkout_entries(
+			doc,
+			profile,
+			payments=payments,
+			idempotency_key=idempotency_key,
+			is_credit_sale=is_credit_sale,
+			due_date=due_date,
+			loyalty_points=loyalty_points,
+			tax_id=tax_id,
+			shipping_address_name=shipping_address_name,
+			salesperson=salesperson,
+			salesperson_token=salesperson_token,
+			checkout_fields=checkout_fields,
+		)
 	_prepare_invoice_for_checkout(
 		doc,
 		payments=payments,
@@ -1756,7 +1889,6 @@ def checkout_invoice(
 		salesperson_token=salesperson_token,
 		checkout_fields=checkout_fields,
 	)
-	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
 	if workflow_enabled_for(profile, doc.doctype):
 		return invoice_to_dict(doc)
 	doc.submit()
@@ -1767,6 +1899,7 @@ def checkout_invoice(
 def _prepare_invoice_for_checkout(
 	doc,
 	*,
+	separate_entries=False,
 	payments=None,
 	idempotency_key=None,
 	is_credit_sale=False,
@@ -1816,9 +1949,23 @@ def _prepare_invoice_for_checkout(
 		is_credit_sale=is_credit_sale,
 		opening_entry=opening_entry,
 		allow_partial_override=doc.doctype in SUPPORTED_ORDER_DOCTYPES,
+		require_entry_reference=separate_entries,
 	)
-	doc.flags.vunapos_gateway_payment_links = _gateway_payment_links(payment_rows)
-	set_payment_rows(doc, payment_rows, profile=profile, is_credit_sale=is_credit_sale)
+	if separate_entries:
+		if payment_rows and is_credit_sale:
+			frappe.throw(
+				_("Choose Cash Sale to collect the full balance, or leave payments empty for a credit sale.")
+			)
+		if not is_credit_sale and flt(
+			sum(row["amount"] for row in payment_rows), _currency_precision(doc)
+		) != flt(_invoice_total_for_payment(doc), _currency_precision(doc)):
+			frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
+		doc.flags.vunapos_checkout_tenders = payment_rows
+		# Preserve POS stock/tax behaviour, but let only Payment Entries post collections.
+		set_payment_rows(doc, [], profile=profile, is_credit_sale=True)
+	else:
+		doc.flags.vunapos_gateway_payment_links = _gateway_payment_links(payment_rows)
+		set_payment_rows(doc, payment_rows, profile=profile, is_credit_sale=is_credit_sale)
 	_apply_credit_sale_fields(doc, is_credit_sale, due_date)
 	_apply_checkout_tax_id(doc, tax_id)
 	_apply_shipping_address(doc, shipping_address_name)
@@ -1920,16 +2067,17 @@ def create_and_submit_invoice(
 		has_gateway_payment = _has_gateway_payment_rows(payments, existing_profile)
 		if (
 			get_queue_limits(existing_profile)["enabled"]
+			and not (_entry_checkout_enabled(existing_profile) and existing.doctype == "Sales Invoice")
 			and not has_gateway_payment
 			and not workflow_enabled_for(existing_profile, existing.doctype)
 		):
-			if existing.get("vunapos_queue_status") in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING):
+			if queue_state.read(existing).status in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING):
 				return invoice_to_dict(existing)
-			if existing.get("vunapos_queue_status"):
+			if queue_state.read(existing).status:
 				_throw(
 					"QUEUE_RETRY_REQUIRED",
 					_("Invoice {0} requires review before it can be retried").format(existing.name),
-					{"status": existing.get("vunapos_queue_status")},
+					{"status": queue_state.read(existing).status},
 				)
 			_prepare_invoice_for_checkout(
 				existing,
@@ -1944,7 +2092,7 @@ def create_and_submit_invoice(
 				salesperson_token=salesperson_token,
 				checkout_fields=checkout_fields,
 			)
-			if existing.get("vunapos_reservation_fingerprint"):
+			if queue_state.read(existing).reservation_fingerprint:
 				validate_invoice_stock_reservations(existing)
 			else:
 				create_invoice_stock_reservations(existing)
@@ -1971,8 +2119,14 @@ def create_and_submit_invoice(
 	try:
 		profile = resolve_pos_profile(pos_profile)
 		has_gateway_payment = _has_gateway_payment_rows(payments, profile)
+		entry_checkout = _entry_checkout_enabled(profile) and get_invoice_mode() == "Sales Invoice"
+		if entry_checkout and not str(idempotency_key or "").strip():
+			_throw(
+				"CHECKOUT_IDEMPOTENCY_REQUIRED", _("A checkout request key is required for Payment Entries.")
+			)
 		if (
 			get_queue_limits(profile)["enabled"]
+			and not entry_checkout
 			and not has_gateway_payment
 			and not workflow_enabled_for(profile, "Sales Invoice")
 			and not str(idempotency_key or "").strip()
@@ -1996,6 +2150,7 @@ def create_and_submit_invoice(
 		doc = frappe.get_doc(draft["doctype"], draft["name"])
 		if (
 			get_queue_limits(profile)["enabled"]
+			and not entry_checkout
 			and not has_gateway_payment
 			and not workflow_enabled_for(profile, "Sales Invoice")
 		):

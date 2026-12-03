@@ -188,8 +188,30 @@ def create_invoice_return(
 	return_doc.vunapos_session_verified_at = now_datetime()
 	return_doc.vunapos_closing_entry = None
 	return_doc.remarks = _("VunaPOS return: {0}").format(reason)
+	from vunapos.services.checkout_receipt_service import checkout_receipts, has_checkout_payments
+
+	by_entries = has_checkout_payments(original)
+	if by_entries:
+		receipts = checkout_receipts([original.name]).get(original.name, [])
+		if not receipts or flt(original.outstanding_amount):
+			frappe.throw(_("The checkout payments have changed. Review this refund in Desk."))
+		# Use the original tender for a single-mode sale; split-tender refunds
+		# follow the existing Desk convention of refunding the profile default.
+		mode = (
+			receipts[0].mode_of_payment
+			if len(receipts) == 1
+			else next((row.mode_of_payment for row in profile.payments if row.default), None)
+		)
+		if not mode:
+			frappe.throw(_("Set a default payment method before refunding a split payment."))
+		return_doc.set("payments", [])
+		return_doc.append("payments", {"mode_of_payment": mode, "default": 1})
 	return_doc.run_method("calculate_taxes_and_totals")
-	_apply_erpnext_desk_return_payments(return_doc, original)
+	if by_entries:
+		return_doc.payments[0].amount = return_doc.rounded_total or return_doc.grand_total
+		return_doc.set_paid_amount()
+	else:
+		_apply_erpnext_desk_return_payments(return_doc, original)
 	return_doc.insert()
 	return_doc.add_comment("Comment", _("VunaPOS return reason: {0}").format(reason))
 	return_doc.submit()

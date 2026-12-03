@@ -58,4 +58,19 @@ describe("controlled restaurant checkout", () => {
     expect(html).toContain("Verified gateway payment");
     expect(html).toContain("CONFIRMED");
   });
+
+  it("marks both allocated modes in a split and keeps the reference outside the mode button", () => {
+    const recovered = { name: "VPGL-2", mode_of_payment: "M-Pesa", amount: 900, status: "Paid", transaction_reference: "MPESA-123" } as GatewayPaymentLinkDTO;
+    const html = renderToStaticMarkup(<CheckoutDialog isOpen hideCartActions
+      presentation={{ invoice: invoice("Split bill", 1707), isSubmitting: false }} initialGatewayLinks={[recovered]}
+      modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }, { mode_of_payment: "M-Pesa", payment_gateway: "Gateway" }, { mode_of_payment: "Card" }]} currency="KES"
+      onClose={vi.fn()} onClear={vi.fn()} onHold={vi.fn()} onConfirm={vi.fn()} onPreviewLoyalty={vi.fn()} />);
+    const buttons = html.match(/<button\b[^>]*aria-pressed="[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    for (const name of ["Cash", "M-Pesa"]) {
+      expect(buttons.find(button => button.includes(name))).toContain('aria-pressed="true"');
+    }
+    expect(buttons.find(button => button.includes("Card"))).toContain('aria-pressed="false"');
+    expect(buttons.join("")).not.toContain("MPESA-123");
+    expect(html).toContain("Ref: MPESA-123");
+  });
 });

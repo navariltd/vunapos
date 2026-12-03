@@ -1,5 +1,7 @@
 import frappe
 
+from vunapos.services import queue_state
+
 
 def _value(doc, fieldname, default=None):
 	return getattr(doc, fieldname, default) if hasattr(doc, fieldname) else doc.get(fieldname, default)
@@ -63,6 +65,14 @@ def _payment_reference(row):
 
 
 def invoice_to_dict(doc):
+	queue = queue_state.read(doc)
+	payments = doc.get("payments", []) or []
+	paid_amount = _value(doc, "paid_amount")
+	from vunapos.services.checkout_receipt_service import checkout_receipts, has_checkout_payments
+
+	if doc.docstatus == 1 and has_checkout_payments(doc):
+		payments = checkout_receipts([doc.name]).get(doc.name, [])
+		paid_amount = sum(row.amount for row in payments)
 	item_tracking = {
 		row.item_code: frappe.get_cached_value(
 			"Item",
@@ -115,10 +125,10 @@ def invoice_to_dict(doc):
 		"name": doc.name,
 		"docstatus": doc.docstatus,
 		"workflow_state": _value(doc, "workflow_state"),
-		"queue_status": _value(doc, "vunapos_queue_status"),
-		"queue_attempts": _value(doc, "vunapos_queue_attempts", 0),
-		"queue_error": _value(doc, "vunapos_queue_error"),
-		"queue_job_id": _value(doc, "vunapos_queue_job_id"),
+		"queue_status": queue.status,
+		"queue_attempts": queue.attempts or 0,
+		"queue_error": queue.last_error,
+		"queue_job_id": queue.queue_job_id,
 		"modified": _value(doc, "modified"),
 		"is_held": bool(_value(doc, "vunapos_held", 0)),
 		"is_credit_sale": bool(_value(doc, "vunapos_credit_sale", 0)),
@@ -195,17 +205,17 @@ def invoice_to_dict(doc):
 				"default": row.get("default"),
 				"transaction_reference": _payment_reference(row),
 				"reference_no": row.get("reference_no"),
-				"transaction_date": row.get("ke_transaction_date"),
+				"transaction_date": row.get("ke_transaction_date") or row.get("reference_date"),
 				"ke_payment_request": row.get("ke_payment_request"),
 			}
-			for row in doc.get("payments", []) or []
+			for row in payments
 		],
 		"totals": {
 			"net_total": _value(doc, "net_total"),
 			"total_taxes_and_charges": _value(doc, "total_taxes_and_charges"),
 			"grand_total": _value(doc, "grand_total"),
 			"rounded_total": _value(doc, "rounded_total"),
-			"paid_amount": _value(doc, "paid_amount"),
+			"paid_amount": paid_amount,
 			"outstanding_amount": _value(doc, "outstanding_amount"),
 			"change_amount": _value(doc, "change_amount"),
 		},
