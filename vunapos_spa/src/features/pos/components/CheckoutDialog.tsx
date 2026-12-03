@@ -1228,17 +1228,7 @@ function CheckoutDialogContent({
                       const gatewayLink = gatewayLinks[mode.mode_of_payment];
                       const gatewayError = gatewayErrors[mode.mode_of_payment];
                       const gatewayPaid = isSuccessfulGatewayLink(gatewayLink);
-                      const isAll =
-                        parsePaymentAmount(amount, precision) ===
-                          payableMinor &&
-                        availableModes.every(
-                          (other) =>
-                            other.mode_of_payment === mode.mode_of_payment ||
-                            parsePaymentAmount(
-                              amounts[other.mode_of_payment] || "",
-                              precision,
-                            ) === 0,
-                        );
+                      const isAllocated = (parsePaymentAmount(amount, precision) ?? 0) > 0;
                       return (
                         <div
                           key={mode.mode_of_payment}
@@ -1320,8 +1310,8 @@ function CheckoutDialogContent({
                           ) : showReferenceColumn ? <div aria-hidden="true" className="order-2 hidden md:block" /> : null}
                           <button
                             type="button"
-                            aria-pressed={isAll}
-                            className={`order-3 col-span-1 inline-flex h-touch w-full min-w-0 items-center justify-center gap-2 rounded-md border px-3 text-sm font-semibold shadow-sm transition-colors ${isAll ? "border-secondary bg-secondary/80 text-on-secondary" : "border-transparent bg-surface-container-highest text-on-surface hover:bg-surface-container-high"} ${isGatewayControlled ? "cursor-pointer" : ""}`}
+                            aria-pressed={isAllocated}
+                            className={`order-3 inline-flex min-h-touch w-full min-w-0 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold shadow-sm transition-colors ${isAllocated ? "border-secondary bg-secondary text-on-secondary" : "border-transparent bg-surface-container-highest text-on-surface hover:bg-surface-container-high"}`}
                             onClick={() => {
                               if (isGatewayControlled) {
                                 openGatewayDialog(mode);
@@ -1337,41 +1327,22 @@ function CheckoutDialogContent({
                               );
                             }}
                           >
-                            {isAll && !isGatewayControlled ? (
-                              <Check className="size-4" />
+                            {isAllocated ? (
+                              <Check aria-hidden="true" className="size-4 shrink-0" />
                             ) : null}
-                            {mode.mode_of_payment}
-                            {mode.default ? (
-                              <span className="ml-2 text-xs text-on-surface-variant">
-                                Default
-                              </span>
-                            ) : null}
-                            {isGatewayControlled ? (
-                              <span className="ml-2 text-xs text-primary">
-                                Gateway
-                              </span>
-                            ) : null}
-                            {isGatewayControlled && gatewayLink ? (
-                              <span
-                                className={
-                                  gatewayPaid
-                                    ? "ml-2 text-xs text-secondary"
-                                    : "ml-2 text-xs text-on-surface-variant"
-                                }
-                              >
-                                {gatewayPaid
-                                  ? `Paid${gatewayLink.transaction_reference ? ` · ${gatewayLink.transaction_reference}` : ""}`
-                                  : `Status: ${gatewayLink.status}`}
-                              </span>
-                            ) : null}
+                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                              {mode.mode_of_payment}
+                              {mode.default ? <small className="block text-xs font-normal">Default</small> : null}
+                            </span>
                           </button>
                           {isGatewayControlled ? (
-                            <div className={`order-4 flex items-center justify-between gap-2 text-xs text-on-surface-variant ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
-                              <span>
+                            <div className={`order-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-on-surface-variant [overflow-wrap:anywhere] ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
+                              <span className={gatewayPaid ? "font-medium text-secondary" : undefined}>
                                 {gatewayPaid
                                   ? "Verified gateway payment"
-                                  : "Click the mode name to verify through the gateway."}
+                                  : gatewayLink ? `Gateway: ${gatewayLink.status}` : "Select payment mode to verify through the gateway."}
                               </span>
+                              {gatewayLink?.transaction_reference ? <span>Ref: {gatewayLink.transaction_reference}</span> : null}
                               {gatewayError ? (
                                 <span className="text-error">
                                   {gatewayError}
