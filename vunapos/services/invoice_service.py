@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime, nowdate, sbool
 
 from vunapos.dto.invoice import invoice_to_dict
+from vunapos.services import queue_state
 from vunapos.services.batch_service import allocate_batches as allocate_item_batches
 from vunapos.services.batch_service import (
 	auto_allocate_serials,
@@ -77,7 +78,7 @@ def _stamp_salesperson(doc, profile, salesperson=None, salesperson_token=None):
 		salesperson = doc.sales_team[0].get("sales_person")
 	if not salesperson:
 		_throw("SALESPERSON_REQUIRED", _("Verify a salesperson PIN before completing this sale."))
-	if not salesperson_token and doc.get("vunapos_queue_status") not in ("Queued", "Processing"):
+	if not salesperson_token and queue_state.read(doc).status not in ("Queued", "Processing"):
 		_throw("PIN_TOKEN_REQUIRED", _("Verify a salesperson PIN before completing this sale."))
 	if salesperson_token:
 		validate_pin_token(salesperson_token, profile, "salesperson", salesperson)
@@ -265,7 +266,7 @@ def _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=False):
 	doc = frappe.get_doc(invoice_doctype, invoice_name)
 	if doc.docstatus != 0:
 		_throw("INVOICE_ALREADY_SUBMITTED", _("Invoice {0} is not a draft").format(invoice_name))
-	if doc.get("vunapos_queue_status"):
+	if queue_state.read(doc).status:
 		_throw(
 			"INVOICE_QUEUE_LOCKED",
 			_("Invoice {0} is already queued for submission").format(invoice_name),
@@ -1675,12 +1676,12 @@ def _collect_checkout_entries(doc, profile, **kwargs):
 	frappe.db.savepoint(savepoint)
 	try:
 		doc = frappe.get_doc(doc.doctype, doc.name, for_update=True)
-		if doc.docstatus == 1 or doc.get("vunapos_queue_status") in (
+		if doc.docstatus == 1 or queue_state.read(doc).status in (
 			QUEUE_STATUS_QUEUED,
 			QUEUE_STATUS_PROCESSING,
 		):
 			return invoice_to_dict(doc)
-		if doc.docstatus != 0 or doc.get("vunapos_queue_status"):
+		if doc.docstatus != 0 or queue_state.read(doc).status:
 			frappe.throw(_("Review this invoice in the checkout queue before retrying."))
 		_prepare_invoice_for_checkout(doc, separate_entries=True, **kwargs)
 		rows = doc.flags.vunapos_checkout_tenders
@@ -1691,7 +1692,7 @@ def _collect_checkout_entries(doc, profile, **kwargs):
 			if rows:
 				require_create("Payment Entry")
 				frappe.has_permission("Payment Entry", "submit", throw=True)
-			if doc.get("vunapos_reservation_fingerprint"):
+			if queue_state.read(doc).reservation_fingerprint:
 				validate_invoice_stock_reservations(doc)
 			else:
 				create_invoice_stock_reservations(doc)
@@ -2070,13 +2071,13 @@ def create_and_submit_invoice(
 			and not has_gateway_payment
 			and not workflow_enabled_for(existing_profile, existing.doctype)
 		):
-			if existing.get("vunapos_queue_status") in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING):
+			if queue_state.read(existing).status in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING):
 				return invoice_to_dict(existing)
-			if existing.get("vunapos_queue_status"):
+			if queue_state.read(existing).status:
 				_throw(
 					"QUEUE_RETRY_REQUIRED",
 					_("Invoice {0} requires review before it can be retried").format(existing.name),
-					{"status": existing.get("vunapos_queue_status")},
+					{"status": queue_state.read(existing).status},
 				)
 			_prepare_invoice_for_checkout(
 				existing,
@@ -2091,7 +2092,7 @@ def create_and_submit_invoice(
 				salesperson_token=salesperson_token,
 				checkout_fields=checkout_fields,
 			)
-			if existing.get("vunapos_reservation_fingerprint"):
+			if queue_state.read(existing).reservation_fingerprint:
 				validate_invoice_stock_reservations(existing)
 			else:
 				create_invoice_stock_reservations(existing)

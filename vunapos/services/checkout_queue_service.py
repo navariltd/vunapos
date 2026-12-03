@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, now_datetime
 
+from vunapos.services import queue_state
+
 QUEUE_STATUS_QUEUED = "Queued"
 QUEUE_STATUS_PROCESSING = "Processing"
 QUEUE_STATUS_SUBMITTED = "Submitted"
@@ -93,7 +95,8 @@ def transition_invoice_queue(
 	if not doc.get("vunapos_invoice"):
 		_queue_error("INVALID_VUNAPOS_INVOICE", _("Only VunaPOS invoices can enter the checkout queue"))
 
-	current, target = validate_queue_transition(doc.get("vunapos_queue_status"), target_status)
+	state = queue_state.read(doc)
+	current, target = validate_queue_transition(state.status, target_status)
 	if doc.docstatus == 1 and target != QUEUE_STATUS_SUBMITTED:
 		_queue_error(
 			"QUEUE_STATE_INVALID",
@@ -103,28 +106,29 @@ def transition_invoice_queue(
 		_queue_error("QUEUE_STATE_INVALID", _("A cancelled invoice cannot enter the checkout queue"))
 
 	now = now_datetime()
-	doc.vunapos_queue_status = target
+	changes = {"status": target}
 	if target == QUEUE_STATUS_QUEUED:
-		doc.vunapos_queue_created_at = doc.get("vunapos_queue_created_at") or now
-		doc.vunapos_queue_started_at = None
-		doc.vunapos_queue_completed_at = None
-		doc.vunapos_queue_error = ""
+		changes["queued_at"] = state.queued_at or now
+		changes["started_at"] = None
+		changes["completed_at"] = None
+		changes["last_error"] = ""
 	if target == QUEUE_STATUS_PROCESSING:
-		doc.vunapos_queue_started_at = now
-		doc.vunapos_queue_attempts = cint(doc.get("vunapos_queue_attempts")) + 1
+		changes["started_at"] = now
+		changes["attempts"] = cint(state.attempts) + 1
 	if target in (QUEUE_STATUS_SUBMITTED, QUEUE_STATUS_CANCELLED):
-		doc.vunapos_queue_completed_at = now
+		changes["completed_at"] = now
 	if target in (QUEUE_STATUS_FAILED, QUEUE_STATUS_REQUIRES_REVIEW):
-		doc.vunapos_queue_error = str(error_message or "").strip()[:MAX_QUEUE_ERROR_LENGTH]
+		changes["last_error"] = str(error_message or "").strip()[:MAX_QUEUE_ERROR_LENGTH]
 	if target == QUEUE_STATUS_SUBMITTED:
-		doc.vunapos_queue_error = ""
+		changes["last_error"] = ""
 	if job_id is not None:
-		doc.vunapos_queue_job_id = str(job_id).strip()
+		changes["queue_job_id"] = str(job_id).strip()
 
 	# This branch documents the intended retry lifecycle and prevents callers from
 	# accidentally erasing the attempt counter when a failed invoice is requeued.
 	if current is None and target == QUEUE_STATUS_QUEUED:
-		doc.vunapos_queue_attempts = 0
+		changes["attempts"] = 0
+	queue_state.write(doc, **changes)
 
 
 def get_queue_limits(profile) -> dict:
@@ -174,14 +178,14 @@ def find_invoice_by_idempotency_key(
 
 def _queue_job_id(doc) -> str:
 	digest = hashlib.sha256(
-		f"{doc.doctype}:{doc.name}:{cint(doc.get('vunapos_queue_attempts'))}".encode()
+		f"{doc.doctype}:{doc.name}:{cint(queue_state.read(doc).attempts)}".encode()
 	).hexdigest()[:24]
 	return f"vunapos-invoice-submit-{digest}"
 
 
 def _enqueue_submission_job(doc) -> None:
 	job_id = _queue_job_id(doc)
-	doc.vunapos_queue_job_id = job_id
+	queue_state.write(doc, queue_job_id=job_id)
 	doc.save(ignore_permissions=True)
 	frappe.enqueue(
 		"vunapos.services.checkout_queue_service.process_queued_invoice",
@@ -197,9 +201,7 @@ def _enqueue_submission_job(doc) -> None:
 
 def _publish_queue_update(doc) -> None:
 	from vunapos.realtime import publish_checkout_queue_change
-	from vunapos.services.checkout_receipt_service import sync_checkout_status
 
-	sync_checkout_status(doc)
 	publish_checkout_queue_change(doc)
 
 
@@ -239,7 +241,7 @@ def _get_worker_profile(doc):
 
 def enqueue_invoice_submission(doc) -> None:
 	"""Persist the queued state and enqueue only after the draft transaction commits."""
-	status = normalize_queue_status(doc.get("vunapos_queue_status"))
+	status = normalize_queue_status(queue_state.read(doc).status)
 	if status in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING, QUEUE_STATUS_SUBMITTED):
 		return
 	if status in (QUEUE_STATUS_FAILED, QUEUE_STATUS_REQUIRES_REVIEW, QUEUE_STATUS_CANCELLED):
@@ -281,41 +283,15 @@ def get_checkout_queue(pos_profile: str) -> list[dict]:
 
 	profile = resolve_pos_profile(pos_profile)
 	opening_entry = require_open_pos_session(profile.name)
-	return frappe.get_list(
-		"Sales Invoice",
+	return queue_state.active_rows(
+		ACTIVE_QUEUE_STATUSES,
 		filters={
-			"docstatus": 0,
-			"vunapos_invoice": 1,
 			"pos_profile": profile.name,
 			"vunapos_opening_entry": opening_entry.name,
 			"vunapos_session_cashier": frappe.session.user,
-			"vunapos_queue_status": [
-				"in",
-				[
-					QUEUE_STATUS_QUEUED,
-					QUEUE_STATUS_PROCESSING,
-					QUEUE_STATUS_FAILED,
-					QUEUE_STATUS_REQUIRES_REVIEW,
-				],
-			],
 		},
-		fields=[
-			"name",
-			"customer",
-			"customer_name",
-			"currency",
-			"grand_total",
-			"rounded_total",
-			"posting_date",
-			"posting_time",
-			"vunapos_queue_status as queue_status",
-			"vunapos_queue_attempts as queue_attempts",
-			"vunapos_queue_error as queue_error",
-			"vunapos_queue_created_at as queued_at",
-			"vunapos_queue_started_at as processing_started_at",
-		],
-		order_by="vunapos_queue_created_at desc, creation desc",
-		limit_page_length=200,
+		permitted=True,
+		limit=200,
 	)
 
 
@@ -324,11 +300,11 @@ def retry_queued_invoice(pos_profile: str, invoice_name: str) -> dict:
 	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
 
 	doc, profile = _require_owned_queue_invoice(pos_profile, invoice_name)
-	status = normalize_queue_status(doc.get("vunapos_queue_status"))
+	status = normalize_queue_status(queue_state.read(doc).status)
 	if status != QUEUE_STATUS_FAILED:
 		_queue_error("QUEUE_RETRY_NOT_ALLOWED", _("Only failed queued invoices can be retried"))
 	limits = get_queue_limits(profile)
-	if cint(doc.get("vunapos_queue_attempts")) >= limits["max_attempts"]:
+	if cint(queue_state.read(doc).attempts) >= limits["max_attempts"]:
 		_queue_error(
 			"QUEUE_MAX_ATTEMPTS_REACHED",
 			_("This invoice has reached its maximum submission attempts and requires operator review"),
@@ -343,40 +319,25 @@ def retry_queued_invoice(pos_profile: str, invoice_name: str) -> dict:
 
 def recover_stale_checkout_jobs() -> None:
 	"""Restore queued jobs lost before pickup and processing jobs abandoned by a worker."""
-	for row in frappe.get_all(
-		"Sales Invoice",
-		filters={
-			"docstatus": 0,
-			"vunapos_invoice": 1,
-			"vunapos_queue_status": ["in", [QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING]],
-		},
-		fields=[
-			"name",
-			"pos_profile",
-			"vunapos_queue_status",
-			"vunapos_queue_created_at",
-			"vunapos_queue_started_at",
-		],
-		limit_page_length=1000,
-	):
+	for row in queue_state.active_rows([QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING]):
 		profile = frappe.get_cached_doc("POS Profile", row.pos_profile)
 		limits = get_queue_limits(profile)
 		cutoff = add_to_date(now_datetime(), minutes=-limits["processing_timeout_minutes"])
-		if row.vunapos_queue_status == QUEUE_STATUS_QUEUED:
-			if row.vunapos_queue_created_at and row.vunapos_queue_created_at > cutoff:
+		if row.queue_status == QUEUE_STATUS_QUEUED:
+			if row.queued_at and row.queued_at > cutoff:
 				continue
 			doc = frappe.get_doc("Sales Invoice", row.name, for_update=True)
-			if doc.get("vunapos_queue_status") == QUEUE_STATUS_QUEUED:
+			if queue_state.read(doc).status == QUEUE_STATUS_QUEUED:
 				_enqueue_submission_job(doc)
 			continue
-		if row.vunapos_queue_started_at and row.vunapos_queue_started_at > cutoff:
+		if row.processing_started_at and row.processing_started_at > cutoff:
 			continue
 		doc = frappe.get_doc("Sales Invoice", row.name, for_update=True)
-		if doc.get("vunapos_queue_status") != QUEUE_STATUS_PROCESSING:
+		if queue_state.read(doc).status != QUEUE_STATUS_PROCESSING:
 			continue
 		message = _("The background worker exceeded its processing timeout")
 		transition_invoice_queue(doc, QUEUE_STATUS_FAILED, error_message=message)
-		if cint(doc.get("vunapos_queue_attempts")) >= limits["max_attempts"]:
+		if cint(queue_state.read(doc).attempts) >= limits["max_attempts"]:
 			transition_invoice_queue(doc, QUEUE_STATUS_REQUIRES_REVIEW, error_message=message)
 			doc.save(ignore_permissions=True)
 			_publish_queue_update(doc)
@@ -395,16 +356,7 @@ def audit_checkout_queue_integrity() -> dict:
 	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
 
 	result = {"active_checked": 0, "integrity_errors": [], "terminal_reservations_released": []}
-	for row in frappe.get_all(
-		"Sales Invoice",
-		filters={
-			"docstatus": 0,
-			"vunapos_invoice": 1,
-			"vunapos_queue_status": ["in", ACTIVE_QUEUE_STATUSES],
-		},
-		fields=["name", "vunapos_queue_status"],
-		limit_page_length=1000,
-	):
+	for row in queue_state.active_rows(ACTIVE_QUEUE_STATUSES):
 		result["active_checked"] += 1
 		try:
 			validate_invoice_stock_reservations(frappe.get_doc("Sales Invoice", row.name))
@@ -424,17 +376,12 @@ def audit_checkout_queue_integrity() -> dict:
 		)
 	)
 	for invoice_name in sorted(reservation_invoices):
-		invoice = frappe.db.get_value(
-			"Sales Invoice",
-			invoice_name,
-			["vunapos_invoice", "vunapos_queue_status"],
-			as_dict=True,
+		state = frappe.db.get_value(
+			"VunaPOS Checkout",
+			{"reference_doctype": "Sales Invoice", "reference_name": invoice_name},
+			"status",
 		)
-		if (
-			not invoice
-			or not invoice.vunapos_invoice
-			or invoice.vunapos_queue_status not in TERMINAL_QUEUE_STATUSES
-		):
+		if state not in TERMINAL_QUEUE_STATUSES:
 			continue
 		cancel_stock_reservation_entries(
 			voucher_type="Sales Invoice",
@@ -458,7 +405,7 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
 	if doc.docstatus == 1:
 		return {"doctype": doc.doctype, "name": doc.name, "status": QUEUE_STATUS_SUBMITTED}
-	if doc.docstatus != 0 or normalize_queue_status(doc.get("vunapos_queue_status")) != QUEUE_STATUS_QUEUED:
+	if doc.docstatus != 0 or normalize_queue_status(queue_state.read(doc).status) != QUEUE_STATUS_QUEUED:
 		_queue_error(
 			"QUEUE_STATE_INVALID",
 			_("Invoice {0} is not ready for background submission").format(doc.name),
@@ -485,7 +432,7 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 		# ERPNext may populate child-row serial/batch compatibility fields during
 		# submission. Persist the terminal queue state while this is still a draft
 		# so we never need an after-submit save of those child rows.
-		if name := checkout_name(doc):
+		if name := checkout_name(doc, payment_entries_only=True):
 			from vunapos.services.invoice_service import post_invoice_and_checkout_entries
 			from vunapos.services.profile_service import require_open_pos_session
 
@@ -498,6 +445,7 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True)
 			)
 		else:
+			doc.flags.vunapos_queue_worker = True
 			doc.submit()
 		_publish_queue_update(doc)
 		# The background job owns this transaction and must make the submitted
@@ -507,9 +455,9 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	except Exception as exc:
 		frappe.db.rollback()
 		failed = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
-		if failed.docstatus == 0 and failed.get("vunapos_queue_status") == QUEUE_STATUS_PROCESSING:
+		if failed.docstatus == 0 and queue_state.read(failed).status == QUEUE_STATUS_PROCESSING:
 			transition_invoice_queue(failed, QUEUE_STATUS_FAILED, error_message=str(exc))
-			if cint(failed.get("vunapos_queue_attempts")) >= limits["max_attempts"]:
+			if cint(queue_state.read(failed).attempts) >= limits["max_attempts"]:
 				transition_invoice_queue(
 					failed,
 					QUEUE_STATUS_REQUIRES_REVIEW,
@@ -527,6 +475,6 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 		return {
 			"doctype": invoice_doctype,
 			"name": invoice_name,
-			"status": failed.get("vunapos_queue_status"),
+			"status": queue_state.read(failed).status,
 			"error": str(exc)[:MAX_QUEUE_ERROR_LENGTH],
 		}

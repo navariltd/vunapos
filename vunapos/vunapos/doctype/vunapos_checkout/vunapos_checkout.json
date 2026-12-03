@@ -9,12 +9,16 @@
   "reference_name",
   "status",
   "invoice_status",
+  "payment_posting",
   "tenders",
   "processing_section",
   "attempts",
+  "queued_at",
   "started_at",
   "completed_at",
   "last_error",
+  "queue_job_id",
+  "reservation_fingerprint",
   "expected_tenders"
  ],
  "fields": [
@@ -54,11 +58,21 @@
    "depends_on": "eval:doc.reference_doctype === 'Sales Invoice'"
   },
   {
+   "fieldname": "payment_posting",
+   "fieldtype": "Select",
+   "label": "Payments Recorded On",
+   "options": "Payment Entries\nInvoice",
+   "default": "Payment Entries",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "tenders",
    "fieldtype": "Table",
    "label": "Payment Methods",
    "read_only": 1,
-   "options": "VunaPOS Checkout Tender"
+   "options": "VunaPOS Checkout Tender",
+   "depends_on": "eval:doc.payment_posting === 'Payment Entries'"
   },
   {
    "fieldname": "processing_section",
@@ -71,6 +85,12 @@
    "fieldname": "attempts",
    "fieldtype": "Int",
    "label": "Queue Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "queued_at",
+   "fieldtype": "Datetime",
+   "label": "Queued At",
    "read_only": 1
   },
   {
@@ -92,6 +112,19 @@
    "read_only": 1
   },
   {
+   "fieldname": "queue_job_id",
+   "fieldtype": "Data",
+   "label": "Background Job ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reservation_fingerprint",
+   "fieldtype": "Data",
+   "label": "Stock Reservation Fingerprint",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "expected_tenders",
    "fieldtype": "Int",
    "label": "Expected Payments",
@@ -100,7 +133,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 07:49:08.853251",
+ "modified": "2026-12-03 09:24:25.977507",
  "modified_by": "Administrator",
  "module": "VunaPOS",
  "name": "VunaPOS Checkout",

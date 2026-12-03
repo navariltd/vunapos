@@ -5,12 +5,13 @@ from frappe import _
 from frappe.utils import flt, now_datetime
 
 
-def checkout_name(doc):
-	if doc.doctype != "Sales Invoice" or not doc.name:
+def checkout_name(doc, *, payment_entries_only=False):
+	if doc.doctype not in ("Sales Invoice", "POS Invoice") or not doc.name:
 		return None
-	return frappe.db.get_value(
-		"VunaPOS Checkout", {"reference_doctype": doc.doctype, "reference_name": doc.name}, "name"
-	)
+	filters = {"reference_doctype": doc.doctype, "reference_name": doc.name}
+	if payment_entries_only:
+		filters["payment_posting"] = "Payment Entries"
+	return frappe.db.get_value("VunaPOS Checkout", filters, "name")
 
 
 def has_checkout_payments(doc):
@@ -23,16 +24,17 @@ def has_checkout_payments(doc):
 	)
 
 
-def create_checkout(doc, rows, status="Pending", *, historical=False):
+def create_checkout(doc, rows, status="Pending", *, historical=False, payment_posting="Payment Entries"):
 	checkout = frappe.new_doc("VunaPOS Checkout")
 	checkout.update(
 		{
 			"reference_doctype": doc.doctype,
 			"reference_name": doc.name,
 			"expected_tenders": len(rows),
+			"payment_posting": payment_posting,
 			"status": status,
-			"attempts": doc.get("vunapos_queue_attempts") or 0,
-			"last_error": doc.get("vunapos_queue_error"),
+			"attempts": (doc.get("vunapos_queue_attempts") or 0) if historical else 0,
+			"last_error": doc.get("vunapos_queue_error") if historical else None,
 		}
 	)
 	for row in rows:
@@ -51,36 +53,40 @@ def create_checkout(doc, rows, status="Pending", *, historical=False):
 			},
 		).currency = doc.currency
 	checkout.flags.from_checkout_service = True
-	checkout.started_at = doc.get("vunapos_queue_started_at") or (None if historical else now_datetime())
-	checkout.completed_at = doc.get("vunapos_queue_completed_at")
+	checkout.started_at = doc.get("vunapos_queue_started_at") if historical else now_datetime()
+	checkout.completed_at = doc.get("vunapos_queue_completed_at") if historical else None
 	checkout.flags.ignore_links = historical
 	return checkout.insert(ignore_permissions=True)
 
 
-def sync_checkout_status(doc):
+QUEUE_FIELDS = {
+	"status": "vunapos_queue_status",
+	"attempts": "vunapos_queue_attempts",
+	"last_error": "vunapos_queue_error",
+	"queued_at": "vunapos_queue_created_at",
+	"started_at": "vunapos_queue_started_at",
+	"completed_at": "vunapos_queue_completed_at",
+	"queue_job_id": "vunapos_queue_job_id",
+	"reservation_fingerprint": "vunapos_reservation_fingerprint",
+}
+
+
+def sync_checkout_status(doc, *, historical=False):
 	name = checkout_name(doc)
-	if name:
-		frappe.db.set_value(
-			"VunaPOS Checkout",
-			name,
-			{
-				"status": doc.vunapos_queue_status,
-				"attempts": doc.vunapos_queue_attempts or 0,
-				"started_at": doc.get("vunapos_queue_started_at"),
-				"completed_at": doc.get("vunapos_queue_completed_at"),
-				"last_error": doc.get("vunapos_queue_error"),
-			},
-		)
+	if not name:
+		name = create_checkout(doc, [], historical=historical, payment_posting="Invoice").name
+	values = {target: doc.get(source) for target, source in QUEUE_FIELDS.items()}
+	values["status"] = values["status"] or {1: "Submitted", 2: "Cancelled"}.get(doc.docstatus, "Pending")
+	values["attempts"] = values["attempts"] or 0
+	frappe.db.set_value("VunaPOS Checkout", name, values)
 
 
 def protect_checkout_intent(doc, method=None):
-	previous = doc.get_doc_before_save()
-	if not (
-		doc.get("vunapos_queue_status") or (previous and previous.get("vunapos_queue_status"))
-	) or not checkout_name(doc):
+	from vunapos.services.queue_state import read
+
+	if doc.is_new() or not read(doc).queued_at:
 		return
-	if previous and previous.get("vunapos_queue_status") and not doc.get("vunapos_queue_status"):
-		frappe.throw(_("A queued checkout cannot be removed from the queue by editing the invoice."))
+	previous = doc.get_doc_before_save()
 	if previous and any(
 		previous.get(key) != doc.get(key)
 		for key in (
@@ -93,7 +99,9 @@ def protect_checkout_intent(doc, method=None):
 		)
 	):
 		frappe.throw(_("The customer, shift and payment settings of a queued checkout cannot be changed."))
-	if doc.docstatus == 1 and not doc.flags.vunapos_posting_checkout_entries:
+	if doc.docstatus == 1 and not (
+		doc.flags.vunapos_posting_checkout_entries or doc.flags.vunapos_queue_worker
+	):
 		frappe.throw(_("Submit this invoice and its payments through the checkout queue."))
 
 

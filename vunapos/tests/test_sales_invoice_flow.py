@@ -1792,6 +1792,16 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(response["data"]["docstatus"], 0)
 		self.assertEqual(response["data"]["queue_status"], "Queued")
+		checkout = frappe.get_doc(
+			"VunaPOS Checkout",
+			{"reference_doctype": "Sales Invoice", "reference_name": response["data"]["name"]},
+		)
+		self.assertEqual(checkout.payment_posting, "Invoice")
+		self.assertFalse(checkout.tenders)
+		self.assertEqual(checkout.status, "Queued")
+		self.assertTrue(checkout.queued_at)
+		self.assertTrue(checkout.reservation_fingerprint)
+		self.assertEqual(checkout.queue_job_id, response["data"]["queue_job_id"])
 		self.assertEqual(response["data"]["tax_id"], "P051234567A")
 		self.assertEqual(
 			frappe.db.get_value("Sales Invoice", response["data"]["name"], "po_no"),
@@ -1822,16 +1832,30 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			invoice_name=response["data"]["name"],
 		)
 
+		from vunapos.services.checkout_queue_service import get_checkout_queue
+		from vunapos.services.pos_closing import _require_checkout_queue_drained
+
+		self.assertIn(response["data"]["name"], [r.name for r in get_checkout_queue(profile_name)])
+		opening = frappe._dict(
+			name=frappe.db.get_value("Sales Invoice", response["data"]["name"], "vunapos_opening_entry")
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "Resolve queued sales"):
+			_require_checkout_queue_drained(opening)
 		with patch("frappe.db.commit"):
 			processed = process_queued_invoice("Sales Invoice", response["data"]["name"])
 
 		self.assertEqual(processed["status"], "Submitted")
+		checkout.reload()
+		self.assertEqual(checkout.status, "Submitted")
+		self.assertEqual(checkout.attempts, 1)
+		self.assertTrue(checkout.started_at)
+		self.assertTrue(checkout.completed_at)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", response["data"]["name"], "docstatus"), 1)
 		self.assertEqual(
 			frappe.db.get_value("Sales Invoice", response["data"]["name"], "tax_id"), "P051234567A"
 		)
 		self.assertEqual(
-			frappe.db.get_value("Sales Invoice", response["data"]["name"], "vunapos_queue_status"),
+			frappe.db.get_value("VunaPOS Checkout", checkout.name, "status"),
 			"Submitted",
 		)
 		self.assertEqual(

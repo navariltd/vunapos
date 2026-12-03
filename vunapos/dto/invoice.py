@@ -1,5 +1,7 @@
 import frappe
 
+from vunapos.services import queue_state
+
 
 def _value(doc, fieldname, default=None):
 	return getattr(doc, fieldname, default) if hasattr(doc, fieldname) else doc.get(fieldname, default)
@@ -63,6 +65,7 @@ def _payment_reference(row):
 
 
 def invoice_to_dict(doc):
+	queue = queue_state.read(doc)
 	payments = doc.get("payments", []) or []
 	paid_amount = _value(doc, "paid_amount")
 	from vunapos.services.checkout_receipt_service import checkout_receipts, has_checkout_payments
@@ -122,10 +125,10 @@ def invoice_to_dict(doc):
 		"name": doc.name,
 		"docstatus": doc.docstatus,
 		"workflow_state": _value(doc, "workflow_state"),
-		"queue_status": _value(doc, "vunapos_queue_status"),
-		"queue_attempts": _value(doc, "vunapos_queue_attempts", 0),
-		"queue_error": _value(doc, "vunapos_queue_error"),
-		"queue_job_id": _value(doc, "vunapos_queue_job_id"),
+		"queue_status": queue.status,
+		"queue_attempts": queue.attempts or 0,
+		"queue_error": queue.last_error,
+		"queue_job_id": queue.queue_job_id,
 		"modified": _value(doc, "modified"),
 		"is_held": bool(_value(doc, "vunapos_held", 0)),
 		"is_credit_sale": bool(_value(doc, "vunapos_credit_sale", 0)),
