@@ -20,16 +20,16 @@ class VunaPOSCheckout(Document):
 			else []
 		)
 		names = {row.payment_entry for row in self.tenders if row.payment_entry}
-		entries = (
-			frappe.get_list(
-				"Payment Entry",
-				filters={"name": ["in", list(names)]},
-				fields=["name", "docstatus"],
-				limit=len(names),
-			)
-			if names and frappe.has_permission("Payment Entry", "read")
-			else []
-		)
+		entries = []
+		if names:
+			can_read_entries = frappe.has_permission("Payment Entry", "read")
+			if can_read_entries:
+				entries = frappe.get_list(
+					"Payment Entry",
+					filters={"name": ["in", list(names)]},
+					fields=["name", "docstatus"],
+					limit=len(names),
+				)
 		statuses = {entry.name: entry.docstatus for entry in entries}
 		labels = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		invoice_state = invoices[0].docstatus if invoices else None
