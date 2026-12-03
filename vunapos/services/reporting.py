@@ -11,7 +11,15 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime
 
-from vunapos.utils.permissions import RESTAURANT_REPORTS, require_read, require_report_access
+from vunapos.setup.utils import RESTAURANT_MANAGER_ROLE
+from vunapos.utils.permissions import (
+	REPORT_KEYS,
+	RESTAURANT_REPORTS,
+	get_report_permissions,
+	require_non_kiosk_authenticated,
+	require_read,
+	require_report_access,
+)
 
 
 def report_entry(fn):
@@ -249,3 +257,344 @@ def round_currency_values(result):
 
 	visit(result["rows"])
 	visit(result["summary"])
+
+
+REPORT_OPTION_FIELDS = {
+	"order_kitchen_performance": frozenset(
+		{"company", "restaurant", "branch", "kitchen_station", "service_type"}
+	),
+	"kitchen_exceptions_waste": frozenset(
+		{"company", "restaurant", "branch", "kitchen_station", "service_type"}
+	),
+	"restaurant_shift_summary": frozenset(
+		{"company", "restaurant", "branch", "pos_profile", "user", "pos_opening_entry"}
+	),
+}
+ALLOWED_SCOPE_KEYS = frozenset({"company", "restaurant", "branch", "pos_profile", "user"})
+MAX_OPTION_PAGE_SIZE = 100
+MAX_CURSOR_OFFSET = 10000
+MAX_SEARCH_LENGTH = 100
+
+
+def parse_pagination(cursor=None, page_size=None, *, default_size=50, max_size=MAX_OPTION_PAGE_SIZE):
+	if page_size is None or page_size == "":
+		size = default_size
+	elif isinstance(page_size, bool):
+		frappe.throw(_("Invalid page_size"))
+	else:
+		try:
+			size = int(page_size)
+		except (TypeError, ValueError):
+			frappe.throw(_("Invalid page_size"))
+	if size < 1 or size > max_size:
+		frappe.throw(_("page_size must be between 1 and {0}").format(max_size))
+
+	if cursor is None or cursor == "":
+		offset = 0
+	elif isinstance(cursor, bool):
+		frappe.throw(_("Invalid cursor"))
+	else:
+		try:
+			offset = int(cursor)
+		except (TypeError, ValueError):
+			frappe.throw(_("Invalid cursor"))
+	if offset < 0 or offset > MAX_CURSOR_OFFSET:
+		frappe.throw(_("Invalid cursor"))
+	return offset, size
+
+
+def _parse_scope(scope):
+	if scope is None or scope == "":
+		return {}
+	if isinstance(scope, str):
+		try:
+			scope = frappe.parse_json(scope)
+		except (ValueError, TypeError):
+			frappe.throw(_("scope must be a JSON object"))
+	if not isinstance(scope, dict) or set(scope) - ALLOWED_SCOPE_KEYS:
+		frappe.throw(_("Invalid filter scope"))
+	cleaned = {}
+	for key, value in scope.items():
+		if value is None or value == "":
+			continue
+		if not isinstance(value, str) or not value.strip():
+			frappe.throw(_("Invalid {0}").format(key))
+		cleaned[key] = value.strip()
+	return cleaned
+
+
+def _validate_parent_scope(scope, *, require_company=False, require_location=False):
+	company = scope.get("company")
+	restaurant = scope.get("restaurant")
+	branch = scope.get("branch")
+
+	if require_company or require_location:
+		if not company:
+			frappe.throw(_("company is required"))
+		require_read("Company", company)
+
+	if require_location:
+		if not restaurant:
+			frappe.throw(_("restaurant is required"))
+		if not branch:
+			frappe.throw(_("branch is required"))
+		require_read("Restaurant", restaurant)
+		require_read("Branch", branch)
+		if frappe.get_cached_value("Restaurant", restaurant, "company") != company:
+			frappe.throw(_("Restaurant does not belong to this company"))
+		if frappe.get_cached_value("Branch", branch, "vunapos_company") != company:
+			frappe.throw(_("Branch does not belong to this company"))
+
+	return company, restaurant, branch
+
+
+def _resolve_default_scope(pos_profile):
+	if not isinstance(pos_profile, str) or not pos_profile.strip():
+		return None
+	name = pos_profile.strip()
+	if not frappe.has_permission("POS Profile", "read"):
+		return None
+	rows = frappe.get_list(
+		"POS Profile",
+		filters={"name": name},
+		fields=["name", "company", "vunapos_pos_mode", "vunapos_restaurant", "vunapos_branch"],
+		limit_page_length=1,
+	)
+	if not rows:
+		return None
+	profile = rows[0]
+	if profile.get("vunapos_pos_mode") != "Restaurant":
+		return None
+
+	company = profile.get("company")
+	restaurant = profile.get("vunapos_restaurant")
+	branch = profile.get("vunapos_branch")
+
+	if company and not frappe.has_permission("Company", "read", doc=company):
+		company = None
+	if (
+		not company
+		or not restaurant
+		or not frappe.has_permission("Restaurant", "read", doc=restaurant)
+		or frappe.get_cached_value("Restaurant", restaurant, "company") != company
+	):
+		restaurant = None
+	if (
+		not company
+		or not branch
+		or not frappe.has_permission("Branch", "read", doc=branch)
+		or frappe.get_cached_value("Branch", branch, "vunapos_company") != company
+	):
+		branch = None
+
+	if not any((company, restaurant, branch)):
+		return None
+	return {"company": company, "restaurant": restaurant, "branch": branch}
+
+
+def get_reporting_capabilities(pos_profile=None):
+	"""Return server-driven report and shift-history capabilities for the current session."""
+	require_non_kiosk_authenticated()
+	reports = {key: get_report_permissions(report_name) for key, report_name in REPORT_KEYS.items()}
+
+	can_read_closing = bool(frappe.has_permission("POS Closing Entry", "read"))
+	can_read_opening = bool(frappe.has_permission("POS Opening Entry", "read"))
+	can_read_profile = bool(frappe.has_permission("POS Profile", "read"))
+	can_view_own_shift_history = can_read_closing and can_read_opening and can_read_profile
+	can_print_shift_slip = can_view_own_shift_history and bool(
+		frappe.has_permission("POS Closing Entry", "print")
+	)
+	can_lookup_other_shift_slips = can_view_own_shift_history and (
+		frappe.session.user == "Administrator"
+		or bool({RESTAURANT_MANAGER_ROLE, "System Manager"}.intersection(frappe.get_roles()))
+	)
+
+	return {
+		"reports": reports,
+		"can_view_any_report": any(cap["can_view"] for cap in reports.values()),
+		"can_view_own_shift_history": can_view_own_shift_history,
+		"can_print_shift_slip": can_print_shift_slip,
+		"can_lookup_other_shift_slips": can_lookup_other_shift_slips,
+		"site_timezone": get_system_timezone(),
+		"server_now": timestamp(now_datetime()),
+		"default_scope": _resolve_default_scope(pos_profile),
+	}
+
+
+def _format_option_item(field, row):
+	if field == "restaurant":
+		return {"value": row.name, "label": row.get("restaurant_name") or row.name}
+	if field == "kitchen_station":
+		return {"value": row.name, "label": row.get("station_name") or row.name}
+	if field == "service_type":
+		return {"value": row.name, "label": row.get("service_type_name") or row.name}
+	if field == "user":
+		label = (
+			f"{row.full_name} ({row.name})"
+			if row.get("full_name") and row.full_name != row.name
+			else row.name
+		)
+		return {"value": row.name, "label": label}
+	if field == "pos_opening_entry":
+		return {"value": row.name, "label": f"{row.name} · {row.pos_profile} ({row.user})"}
+	return {"value": row.name, "label": row.name}
+
+
+def get_reporting_filter_options(report_key, field, scope=None, search=None, cursor=None, page_size=50):
+	"""Permission-aware, parent-scoped, bounded filter option discovery for allowlisted reports."""
+	require_non_kiosk_authenticated()
+	if not isinstance(report_key, str) or report_key not in REPORT_KEYS:
+		frappe.throw(_("Invalid report key"))
+	require_report_access(REPORT_KEYS[report_key])
+	if not isinstance(field, str) or field not in REPORT_OPTION_FIELDS[report_key]:
+		frappe.throw(_("Invalid filter option field"))
+
+	parsed_scope = _parse_scope(scope)
+	offset, size = parse_pagination(cursor, page_size, default_size=50, max_size=MAX_OPTION_PAGE_SIZE)
+
+	term = ""
+	if search is not None:
+		if not isinstance(search, str):
+			frappe.throw(_("Invalid search term"))
+		term = search.strip()
+		if len(term) > MAX_SEARCH_LENGTH:
+			frappe.throw(_("Search term is too long"))
+
+	or_filters = None
+	if field == "company":
+		doctype = "Company"
+		require_read(doctype)
+		filters = []
+		fields = ["name"]
+		order_by = "name asc"
+		if term:
+			filters.append(["name", "like", f"%{term}%"])
+	elif field == "restaurant":
+		company, _rest, _branch = _validate_parent_scope(parsed_scope, require_company=True)
+		doctype = "Restaurant"
+		require_read(doctype)
+		filters = [["company", "=", company]]
+		fields = ["name", "restaurant_name"]
+		order_by = "name asc"
+		if term:
+			or_filters = [["name", "like", f"%{term}%"], ["restaurant_name", "like", f"%{term}%"]]
+	elif field == "branch":
+		company, _rest, _branch = _validate_parent_scope(parsed_scope, require_company=True)
+		doctype = "Branch"
+		require_read(doctype)
+		filters = [["vunapos_company", "=", company]]
+		fields = ["name"]
+		order_by = "name asc"
+		if term:
+			filters.append(["name", "like", f"%{term}%"])
+	elif field == "kitchen_station":
+		company, restaurant, branch = _validate_parent_scope(parsed_scope, require_location=True)
+		doctype = "Kitchen Station"
+		require_read(doctype)
+		filters = [
+			["company", "=", company],
+			["restaurant", "=", restaurant],
+			["branch", "=", branch],
+		]
+		fields = ["name", "station_name"]
+		order_by = "station_name asc, name asc"
+		if term:
+			or_filters = [["name", "like", f"%{term}%"], ["station_name", "like", f"%{term}%"]]
+	elif field == "service_type":
+		doctype = "Restaurant Service Type"
+		require_read(doctype)
+		filters = []
+		fields = ["name", "service_type_name"]
+		order_by = "display_order asc, name asc"
+		if term:
+			or_filters = [["name", "like", f"%{term}%"], ["service_type_name", "like", f"%{term}%"]]
+	elif field == "pos_profile":
+		company, restaurant, branch = _validate_parent_scope(parsed_scope, require_location=True)
+		doctype = "POS Profile"
+		require_read(doctype)
+		filters = [
+			["company", "=", company],
+			["vunapos_restaurant", "=", restaurant],
+			["vunapos_branch", "=", branch],
+			["vunapos_pos_mode", "=", "Restaurant"],
+		]
+		fields = ["name"]
+		order_by = "name asc"
+		if term:
+			filters.append(["name", "like", f"%{term}%"])
+	elif field == "user":
+		_validate_parent_scope(parsed_scope, require_location=True)
+		doctype = "User"
+		require_read(doctype)
+		filters = [["enabled", "=", 1], ["name", "not in", ["Guest"]]]
+		fields = ["name", "full_name"]
+		order_by = "full_name asc, name asc"
+		if term:
+			or_filters = [["name", "like", f"%{term}%"], ["full_name", "like", f"%{term}%"]]
+	elif field == "pos_opening_entry":
+		company, restaurant, branch = _validate_parent_scope(parsed_scope, require_location=True)
+		require_read("POS Profile")
+		profile_filters = {
+			"company": company,
+			"vunapos_restaurant": restaurant,
+			"vunapos_branch": branch,
+			"vunapos_pos_mode": "Restaurant",
+		}
+		if parsed_scope.get("pos_profile"):
+			require_read("POS Profile", parsed_scope["pos_profile"])
+			for context_val, field_name in (
+				(company, "company"),
+				(restaurant, "vunapos_restaurant"),
+				(branch, "vunapos_branch"),
+				("Restaurant", "vunapos_pos_mode"),
+			):
+				if (
+					frappe.get_cached_value("POS Profile", parsed_scope["pos_profile"], field_name)
+					!= context_val
+				):
+					frappe.throw(_("Selected pos_profile does not match report scope"))
+			profile_filters["name"] = parsed_scope["pos_profile"]
+		profiles = frappe.get_list(
+			"POS Profile",
+			filters=profile_filters,
+			fields=["name"],
+			limit_page_length=500,
+		)
+		if not profiles:
+			return {"items": [], "next_cursor": None}
+		doctype = "POS Opening Entry"
+		require_read(doctype)
+		filters = [
+			["company", "=", company],
+			["docstatus", "=", 1],
+			["pos_profile", "in", [row.name for row in profiles]],
+		]
+		if parsed_scope.get("user"):
+			require_read("User", parsed_scope["user"])
+			filters.append(["user", "=", parsed_scope["user"]])
+		if term:
+			or_filters = [
+				["name", "like", f"%{term}%"],
+				["pos_profile", "like", f"%{term}%"],
+				["user", "like", f"%{term}%"],
+			]
+		fields = ["name", "pos_profile", "user", "period_start_date"]
+		order_by = "period_start_date desc, name desc"
+	else:
+		frappe.throw(_("Invalid filter option field"))
+
+	rows = frappe.get_list(
+		doctype,
+		filters=filters,
+		or_filters=or_filters,
+		fields=fields,
+		order_by=order_by,
+		limit_start=offset,
+		limit_page_length=size + 1,
+	)
+	has_more = len(rows) > size
+	page_rows = rows[:size]
+	return {
+		"items": [_format_option_item(field, row) for row in page_rows],
+		"next_cursor": str(offset + size) if has_more else None,
+	}

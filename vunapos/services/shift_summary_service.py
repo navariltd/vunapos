@@ -11,10 +11,12 @@ Chef events always use the requested window.
 """
 
 from collections import defaultdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_datetime, now_datetime
+from frappe.utils import flt, get_datetime, get_system_timezone, now_datetime
 
 from vunapos.services.kitchen_report_service import (
 	ACTION,
@@ -25,6 +27,7 @@ from vunapos.services.kitchen_report_service import (
 )
 from vunapos.services.reporting import (
 	metadata,
+	parse_pagination,
 	read_rows,
 	report_entry,
 	scoped_filters,
@@ -32,7 +35,7 @@ from vunapos.services.reporting import (
 	validate_filters,
 )
 from vunapos.setup.utils import CASHIER_ROLE, RESTAURANT_MANAGER_ROLE, WAITER_ROLE
-from vunapos.utils.permissions import require_read
+from vunapos.utils.permissions import require_non_kiosk_authenticated, require_read
 
 CHEF_ACTIONS = ("Accept", "Start", "Ready")
 
@@ -445,8 +448,7 @@ def get_shift_close_preview(closing):
 
 
 def _shift_close_summary(closing, *, finalized):
-	if frappe.session.user == "Guest":
-		frappe.throw(_("Login required"), frappe.PermissionError)
+	require_non_kiosk_authenticated()
 	require_read("POS Opening Entry", closing.pos_opening_entry)
 	opening = frappe.get_doc("POS Opening Entry", closing.pos_opening_entry)
 	if opening.docstatus != 1 or any(
@@ -540,3 +542,155 @@ def _shift_close_summary(closing, *, finalized):
 		"generated_at": meta["generated_at"],
 		"activity_state": "live",
 	}
+
+
+MAX_SHIFT_HISTORY_PAGE_SIZE = 50
+
+
+def _parse_optional_datetime(value, field_name):
+	if value is None or value == "":
+		return None
+	if not isinstance(value, str) or not value.strip():
+		frappe.throw(_("{0} must be an ISO-8601 datetime").format(field_name))
+	try:
+		parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+		if parsed.tzinfo:
+			parsed = parsed.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+		return parsed.isoformat()
+	except (ValueError, TypeError):
+		frappe.throw(_("{0} must be an ISO-8601 datetime").format(field_name))
+
+
+def list_my_shift_closings(from_datetime=None, to_datetime=None, pos_profile=None, cursor=None, page_size=20):
+	"""List the authenticated user's own eligible submitted Restaurant shift closings.
+
+	Uses session identity strictly (no user selector) and avoids running full shift
+	calculations for list rows. Detail/print endpoints revalidate eligibility on access.
+	"""
+	require_non_kiosk_authenticated()
+	require_read("POS Closing Entry")
+	require_read("POS Opening Entry")
+	require_read("POS Profile")
+
+	user = frappe.session.user
+	offset, size = parse_pagination(cursor, page_size, default_size=20, max_size=MAX_SHIFT_HISTORY_PAGE_SIZE)
+	from_iso = _parse_optional_datetime(from_datetime, "from_datetime")
+	to_iso = _parse_optional_datetime(to_datetime, "to_datetime")
+	if from_iso and to_iso and from_iso >= to_iso:
+		frappe.throw(_("from_datetime must precede to_datetime"))
+
+	profile_filters = [["vunapos_pos_mode", "=", "Restaurant"]]
+	if pos_profile is not None and pos_profile != "":
+		if not isinstance(pos_profile, str) or not pos_profile.strip():
+			frappe.throw(_("Invalid pos_profile"))
+		pos_profile = pos_profile.strip()
+		require_read("POS Profile", pos_profile)
+		profile_filters.append(["name", "=", pos_profile])
+
+	profiles = frappe.get_list(
+		"POS Profile",
+		filters=profile_filters,
+		fields=["name", "company", "currency", "vunapos_restaurant", "vunapos_branch"],
+		limit_page_length=500,
+	)
+	eligible_profiles = {}
+	for profile in profiles:
+		if (
+			not profile.get("company")
+			or not profile.get("vunapos_restaurant")
+			or not profile.get("vunapos_branch")
+		):
+			continue
+		company_currency = frappe.get_cached_value("Company", profile.company, "default_currency")
+		if profile.get("currency") and company_currency and profile.currency != company_currency:
+			continue
+		eligible_profiles[profile.name] = profile
+
+	if not eligible_profiles:
+		return {"items": [], "next_cursor": None}
+
+	conditions = [
+		["user", "=", user],
+		["docstatus", "=", 1],
+		["status", "=", "Submitted"],
+		["pos_profile", "in", sorted(eligible_profiles)],
+	]
+	if from_iso:
+		conditions.append(["period_end_date", ">=", from_iso])
+	if to_iso:
+		conditions.append(["period_end_date", "<", to_iso])
+
+	items = []
+	scan_offset = offset
+	next_cursor = None
+	for _batch in range(5):
+		rows = frappe.get_list(
+			"POS Closing Entry",
+			filters=conditions,
+			fields=[
+				"name",
+				"pos_profile",
+				"pos_opening_entry",
+				"company",
+				"period_start_date",
+				"period_end_date",
+			],
+			order_by="period_end_date desc, name desc",
+			limit_start=scan_offset,
+			limit_page_length=size + 1,
+		)
+		if not rows:
+			next_cursor = None
+			break
+
+		has_more_raw = len(rows) > size
+		batch_rows = rows[:size]
+		opening_names = sorted({row.pos_opening_entry for row in batch_rows if row.get("pos_opening_entry")})
+		openings = {}
+		if opening_names:
+			for opening in frappe.get_list(
+				"POS Opening Entry",
+				filters={"name": ["in", opening_names], "docstatus": 1, "user": user},
+				fields=["name", "company", "pos_profile", "user", "period_start_date"],
+				limit_page_length=len(opening_names),
+			):
+				openings[opening.name] = opening
+
+		consumed = 0
+		for row in batch_rows:
+			consumed += 1
+			profile = eligible_profiles.get(row.pos_profile)
+			opening = openings.get(row.pos_opening_entry)
+			if not profile or not opening:
+				continue
+			if (
+				opening.company != row.company
+				or opening.pos_profile != row.pos_profile
+				or opening.user != user
+				or get_datetime(opening.period_start_date) != get_datetime(row.period_start_date)
+			):
+				continue
+			items.append(
+				{
+					"pos_closing_entry": row.name,
+					"pos_opening_entry": row.pos_opening_entry,
+					"pos_profile": row.pos_profile,
+					"company": row.company,
+					"restaurant": profile.vunapos_restaurant,
+					"branch": profile.vunapos_branch,
+					"shift_start": timestamp(row.period_start_date),
+					"shift_end": timestamp(row.period_end_date),
+				}
+			)
+			if len(items) == size:
+				remaining_in_batch = consumed < len(batch_rows)
+				next_cursor = str(scan_offset + consumed) if (remaining_in_batch or has_more_raw) else None
+				return {"items": items, "next_cursor": next_cursor}
+
+		scan_offset += len(batch_rows)
+		if not has_more_raw:
+			next_cursor = None
+			break
+		next_cursor = str(scan_offset)
+
+	return {"items": items, "next_cursor": next_cursor}
