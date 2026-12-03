@@ -54,10 +54,15 @@ export function isRestaurantPageAllowed(
     allowCustomerManagement?: boolean;
     kitchenOnly?: boolean;
     canManageShift?: boolean;
+    canViewReports?: boolean;
+    canViewShiftHistory?: boolean;
   }
 ) {
   if (features?.kitchenOnly) return page === "Kitchen" || page === "Profile";
   if (page === "Close Shift") return features?.canManageShift ?? canTakePayment;
+  if (page === "Reports") return Boolean(features?.canViewReports);
+  if (page === "Shift History" || page === "Shift Slip")
+    return Boolean(features?.canViewShiftHistory);
   if (page === "Payments") return features?.allowCustomerPayments !== false;
   if (page === "Customers") return features?.allowCustomerManagement !== false;
   return [

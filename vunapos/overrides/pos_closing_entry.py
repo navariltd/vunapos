@@ -5,6 +5,12 @@ from frappe import _
 class VunaPOSClosingEntryMixin:
 	"""Allow VunaPOS Sales Invoices in ERPNext's native closing-entry table."""
 
+	def get_shift_close_summary(self):
+		"""Native Jinja document context; service reloads and authorizes saved data."""
+		from vunapos.services.shift_summary_service import get_shift_close_summary
+
+		return get_shift_close_summary(self.name)
+
 	def validate_sales_invoices(self):
 		invalid_rows = []
 		for row in self.sales_invoices:

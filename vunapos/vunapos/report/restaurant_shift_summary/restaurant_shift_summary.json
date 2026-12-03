@@ -1,0 +1,27 @@
+{
+	"doctype": "Report",
+	"name": "Restaurant Shift Summary",
+	"report_name": "Restaurant Shift Summary",
+	"module": "VunaPOS",
+	"ref_doctype": "POS Opening Entry",
+	"report_type": "Script Report",
+	"is_standard": "Yes",
+	"disabled": 0,
+	"prepared_report": 0,
+	"disable_prepared_report_automation": 1,
+	"add_total_row": 0,
+	"roles": [
+		{
+			"role": "VunaPOS Restaurant Manager"
+		},
+		{
+			"role": "System Manager"
+		},
+		{
+			"role": "Accounts Manager"
+		},
+		{
+			"role": "Accounts User"
+		}
+	]
+}

@@ -20,3 +20,5 @@ vunapos.patches.v1_0.redirect_vunapos_desktop_icon
 vunapos.patches.v1_0.backfill_stock_pos_origins
 vunapos.patches.v1_0.set_default_pos_mode
 vunapos.patches.v1_0.set_restaurant_session_order_source
+
+vunapos.patches.add_reporting_indexes

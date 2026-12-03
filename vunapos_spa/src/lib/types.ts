@@ -123,7 +123,9 @@ export type CachedServiceType = {
 
 export type CachedRestaurantSettings = {
 	sound_settings?: RestaurantSoundSettings;
+	restaurant?: string | null;
 	restaurant_name?: string | null;
+	branch?: string | null;
 	service_types: CachedServiceType[];
 	allow_multiple_orders_per_table: boolean;
 	require_manager_pin_order_cancel: boolean;

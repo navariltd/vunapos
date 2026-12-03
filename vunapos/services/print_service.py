@@ -4,11 +4,12 @@ import frappe
 from frappe import _
 
 from vunapos.services.invoice_service import SUPPORTED_INVOICE_DOCTYPES, SUPPORTED_ORDER_DOCTYPES
-from vunapos.utils.permissions import require_read
+from vunapos.utils.permissions import require_non_kiosk_authenticated, require_read
 
 # Print formats VunaPOS prints only when asked for by name, never as a doctype's default.
 KIOSK_ORDER_SLIP = "Kiosk Order Slip"
-NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP,)
+SHIFT_SUMMARY_SLIP = "Shift Summary Slip"
+NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP, SHIFT_SUMMARY_SLIP)
 
 
 def resolve_print_format(invoice_doctype, print_format=None):
@@ -127,3 +128,33 @@ def validate_kitchen_print_format(name):
 	print_format = frappe.get_doc("Print Format", name)
 	if print_format.disabled or print_format.doc_type != "Kitchen Order Ticket" or print_format.raw_printing:
 		frappe.throw(_("Choose an enabled HTML Print Format for Kitchen Order Ticket."))
+
+
+def render_shift_close_slip(pos_closing_entry):
+	"""Render the fixed native Shift Summary Slip after saved-slip and print authorization."""
+	from vunapos.services.shift_summary_service import get_shift_close_summary
+
+	require_non_kiosk_authenticated()
+	if not isinstance(pos_closing_entry, str) or not pos_closing_entry.strip():
+		frappe.throw(_("A saved POS Closing Entry is required"))
+	name = pos_closing_entry.strip()
+
+	# Enforce saved-slip eligibility, own-or-manager access, Restaurant mode, scope and field rights.
+	get_shift_close_summary(name)
+
+	# Enforce independent native document print permission on POS Closing Entry.
+	doc = frappe.get_doc("POS Closing Entry", name)
+	if not frappe.has_permission("POS Closing Entry", "print", doc=doc):
+		frappe.throw(_("Not permitted to print POS Closing Entry"), frappe.PermissionError)
+
+	html = frappe.get_print(
+		"POS Closing Entry",
+		name,
+		print_format=SHIFT_SUMMARY_SLIP,
+		no_letterhead=1,
+	)
+	return {
+		"pos_closing_entry": name,
+		"print_format": SHIFT_SUMMARY_SLIP,
+		"html": html,
+	}
