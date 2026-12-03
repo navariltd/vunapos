@@ -125,9 +125,17 @@ export const vunaMethods = {
 	updateInvoiceFromCart: "vunapos.api.sales.update_invoice_from_cart",
 	renderInvoice: "vunapos.api.print.render_invoice",
 	renderKitchenTicket: "vunapos.api.print.render_kitchen_ticket",
+	renderShiftCloseSlip: "vunapos.api.print.render_shift_close_slip",
 	getCsrfToken: "vunapos.api.auth.get_csrf_token",
 	getClosingPreview: "vunapos.api.pos_closing.get_preview",
 	closePosSession: "vunapos.api.pos_closing.close_session",
+	getReportingCapabilities: "vunapos.api.reports.get_reporting_capabilities",
+	getReportingFilterOptions: "vunapos.api.reports.get_reporting_filter_options",
+	getOrderKitchenReport: "vunapos.api.reports.get_order_kitchen_report",
+	getKitchenExceptionsReport: "vunapos.api.reports.get_kitchen_exceptions_report",
+	getShiftSummaryReport: "vunapos.api.reports.get_shift_summary_report",
+	getShiftCloseSlip: "vunapos.api.reports.get_shift_close_slip",
+	listMyShiftClosings: "vunapos.api.reports.list_my_shift_closings",
 	verifySalespersonPin: "vunapos.api.pin.verify_salesperson",
 	refreshSalespersonPin: "vunapos.api.pin.refresh_salesperson",
 	verifyManagerPin: "vunapos.api.pin.verify_manager",
@@ -924,4 +932,155 @@ export function updateRestaurantOrderItem(
 	params: { order: string; line_id: string; qty?: number; note?: string },
 ) {
 	return callAndUnwrap<RestaurantOrderDTO>(call, params);
+}
+
+// ---- restaurant reporting & shift summaries (vunapos.api.reports / print) ----
+
+// Reporting methods return their payload directly inside Frappe's `message` envelope,
+// unlike VunaPOS `{ok, data, errors}` closing and print endpoints.
+export function unwrapFrappeMessage<T>(response: unknown): T {
+	if (typeof response === "string") {
+		const body = response.trim();
+		if (body.startsWith("<")) {
+			throw new VunaApiError(
+				"The server returned HTML instead of a JSON API response. Your session may have expired.",
+				"INVALID_SERVER_RESPONSE",
+			);
+		}
+	}
+	const payload = getResponsePayload<T>(response);
+	if (payload === null || payload === undefined) {
+		throw new VunaApiError("The server returned an empty response.", "EMPTY_RESPONSE");
+	}
+	return payload as T;
+}
+
+export function extractFrappeErrorMessage(err: unknown, fallback = "Request failed"): string {
+	if (err instanceof VunaApiError) return err.message;
+	if (err && typeof err === "object") {
+		const record = err as Record<string, unknown>;
+		if (typeof record._server_messages === "string") {
+			try {
+				const parsed = JSON.parse(record._server_messages) as unknown[];
+				if (Array.isArray(parsed) && parsed.length > 0) {
+					const first = typeof parsed[0] === "string" ? JSON.parse(parsed[0]) : parsed[0];
+					if (first && typeof first === "object" && "message" in first && typeof (first as { message?: unknown }).message === "string") {
+						return (first as { message: string }).message.replace(/<[^>]+>/g, "").trim() || fallback;
+					}
+				}
+			} catch {
+				// Fall through to generic message extraction.
+			}
+		}
+		if (typeof record.message === "string" && record.message.trim()) {
+			return record.message.replace(/<[^>]+>/g, "").trim();
+		}
+		if (typeof record.exc_type === "string" && record.exc_type === "PermissionError") {
+			return "You do not have permission to perform this action.";
+		}
+	}
+	if (err instanceof Error && err.message) return err.message;
+	return fallback;
+}
+
+export async function getReportingCapabilities(call: FrappeCall, posProfile?: string | null) {
+	const raw = await call(posProfile ? { pos_profile: posProfile } : {});
+	return unwrapFrappeMessage<import("../features/reports/types").ReportingCapabilitiesDTO>(raw);
+}
+
+export async function getReportingFilterOptions(
+	call: FrappeCall,
+	params: {
+		report_key: import("../features/reports/types").ReportKey;
+		field: import("../features/reports/types").ReportFilterOptionField;
+		scope?: Record<string, string | undefined>;
+		search?: string;
+		cursor?: string | null;
+		page_size?: number;
+	},
+) {
+	const cleanedScope: Record<string, string> = {};
+	if (params.scope) {
+		for (const [k, v] of Object.entries(params.scope)) {
+			if (typeof v === "string" && v.trim()) cleanedScope[k] = v.trim();
+		}
+	}
+	const requestParams: Record<string, unknown> = {
+		report_key: params.report_key,
+		field: params.field,
+		page_size: params.page_size ?? 50,
+	};
+	if (Object.keys(cleanedScope).length > 0) {
+		requestParams.scope = JSON.stringify(cleanedScope);
+	}
+	if (params.search && params.search.trim()) {
+		requestParams.search = params.search.trim();
+	}
+	if (params.cursor) {
+		requestParams.cursor = params.cursor;
+	}
+	return unwrapFrappeMessage<import("../features/reports/types").FilterOptionsPageDTO>(
+		await call(requestParams),
+	);
+}
+
+export async function getOrderKitchenReport(
+	call: FrappeCall,
+	filters: import("../features/reports/types").KitchenReportFilters,
+) {
+	return unwrapFrappeMessage<import("../features/reports/types").OrderKitchenReportDTO>(
+		await call({ filters: JSON.stringify(filters) }),
+	);
+}
+
+export async function getKitchenExceptionsReport(
+	call: FrappeCall,
+	filters: import("../features/reports/types").KitchenReportFilters,
+) {
+	return unwrapFrappeMessage<import("../features/reports/types").KitchenExceptionsReportDTO>(
+		await call({ filters: JSON.stringify(filters) }),
+	);
+}
+
+export async function getShiftSummaryReport(
+	call: FrappeCall,
+	filters: import("../features/reports/types").ShiftReportFilters,
+) {
+	return unwrapFrappeMessage<import("../features/reports/types").ShiftSummaryReportDTO>(
+		await call({ filters: JSON.stringify(filters) }),
+	);
+}
+
+export async function getShiftCloseSlip(call: FrappeCall, posClosingEntry: string) {
+	return unwrapFrappeMessage<import("../features/reports/types").ShiftCloseSlipDTO>(
+		await call({ pos_closing_entry: posClosingEntry }),
+	);
+}
+
+export async function listMyShiftClosings(
+	call: FrappeCall,
+	params: {
+		from_datetime?: string;
+		to_datetime?: string;
+		pos_profile?: string;
+		cursor?: string | null;
+		page_size?: number;
+	} = {},
+) {
+	const requestParams: Record<string, unknown> = {
+		page_size: params.page_size ?? 20,
+	};
+	if (params.from_datetime) requestParams.from_datetime = params.from_datetime;
+	if (params.to_datetime) requestParams.to_datetime = params.to_datetime;
+	if (params.pos_profile) requestParams.pos_profile = params.pos_profile;
+	if (params.cursor) requestParams.cursor = params.cursor;
+	return unwrapFrappeMessage<import("../features/reports/types").ShiftHistoryPageDTO>(
+		await call(requestParams),
+	);
+}
+
+export function renderShiftCloseSlip(call: FrappeCall, posClosingEntry: string) {
+	return callAndUnwrap<import("../features/reports/types").ShiftSlipRenderDTO>(call, {
+		pos_closing_entry: posClosingEntry,
+	});
 }
