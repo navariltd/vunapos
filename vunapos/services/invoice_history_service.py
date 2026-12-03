@@ -294,7 +294,7 @@ def get_invoice_history(
 	rows = frappe.get_list(
 		doctype,
 		filters=filters,
-		fields=fields,
+		fields=fields + (["vunapos_paid_by_entries"] if doctype == "Sales Invoice" else []),
 		order_by="posting_date desc, posting_time desc, creation desc",
 		limit=5000,
 	)
@@ -323,9 +323,15 @@ def get_invoice_history(
 				}
 			)
 
+	from vunapos.services.checkout_receipt_service import checkout_receipts
+
+	receipts = checkout_receipts([row.name for row in rows if row.get("vunapos_paid_by_entries")])
 	result = []
 	workflow_active = workflow_enabled_for(profile, doctype)
 	for row in rows:
+		if row.get("vunapos_paid_by_entries"):
+			payment_modes[row.name] = receipts.get(row.name, [])
+			row.paid_amount = sum(flt(p.amount) for p in payment_modes[row.name])
 		row_status = _status(row)
 		payments = payment_modes.get(row.name, [])
 		if status and row_status != status:

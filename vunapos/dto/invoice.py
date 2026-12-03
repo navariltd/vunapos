@@ -63,6 +63,13 @@ def _payment_reference(row):
 
 
 def invoice_to_dict(doc):
+	payments = doc.get("payments", []) or []
+	paid_amount = _value(doc, "paid_amount")
+	if doc.get("vunapos_paid_by_entries") and doc.docstatus == 1:
+		from vunapos.services.checkout_receipt_service import checkout_receipts
+
+		payments = checkout_receipts([doc.name]).get(doc.name, [])
+		paid_amount = sum(row.amount for row in payments)
 	item_tracking = {
 		row.item_code: frappe.get_cached_value(
 			"Item",
@@ -195,17 +202,17 @@ def invoice_to_dict(doc):
 				"default": row.get("default"),
 				"transaction_reference": _payment_reference(row),
 				"reference_no": row.get("reference_no"),
-				"transaction_date": row.get("ke_transaction_date"),
+				"transaction_date": row.get("ke_transaction_date") or row.get("reference_date"),
 				"ke_payment_request": row.get("ke_payment_request"),
 			}
-			for row in doc.get("payments", []) or []
+			for row in payments
 		],
 		"totals": {
 			"net_total": _value(doc, "net_total"),
 			"total_taxes_and_charges": _value(doc, "total_taxes_and_charges"),
 			"grand_total": _value(doc, "grand_total"),
 			"rounded_total": _value(doc, "rounded_total"),
-			"paid_amount": _value(doc, "paid_amount"),
+			"paid_amount": paid_amount,
 			"outstanding_amount": _value(doc, "outstanding_amount"),
 			"change_amount": _value(doc, "change_amount"),
 		},

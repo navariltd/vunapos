@@ -1193,6 +1193,12 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertEqual(response["errors"][0]["code"], "GATEWAY_PAYMENT_REQUIRED")
 
 	def test_checkout_consumes_verified_gateway_payment_link(self):
+		self._checkout_verified_gateway(False)
+
+	def test_entry_checkout_consumes_gateway_link_on_receipt(self):
+		self._checkout_verified_gateway(True)
+
+	def _checkout_verified_gateway(self, via_entries):
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()
 		gateway = self._ensure_payment_gateway()
@@ -1206,19 +1212,30 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			gateway, amount, frappe.db.get_value("POS Profile", profile, "currency")
 		)
 		link = self._make_gateway_payment_link(profile, mode, gateway, amount, source)
+		if via_entries:
+			frappe.db.set_value("POS Profile", profile, "vunapos_checkout_payment_entries", 1)
+			self.addCleanup(frappe.clear_document_cache, "POS Profile", profile)
+			self.addCleanup(
+				frappe.db.set_value, "POS Profile", profile, "vunapos_checkout_payment_entries", 0
+			)
+			frappe.clear_document_cache("POS Profile", profile)
 
 		response = checkout_invoice(
 			invoice["doctype"],
 			invoice["name"],
 			payments=[{"mode_of_payment": mode, "gateway_payment_link": link}],
-			idempotency_key="verified-gateway-consumed",
+			idempotency_key=frappe.generate_hash(length=24),
 		)
 
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed"), 1)
 		self.assertEqual(
 			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_name"),
-			response["data"]["name"],
+			response["data"]["payments"][0]["row_name"] if via_entries else response["data"]["name"],
+		)
+		self.assertEqual(
+			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_doctype"),
+			"Payment Entry" if via_entries else "Sales Invoice",
 		)
 
 	def test_c2b_search_excludes_reserved_gateway_payment(self):

@@ -223,6 +223,7 @@ doc_events["POS Settings"] = {
 }
 doc_events["POS Profile"] = {
 	"validate": [
+		"vunapos.services.payment_settings.validate_checkout_payment_entries",
 		"vunapos.services.checkout_field_service.validate_global_checkout_fields",
 		"vunapos.services.restaurant_service.validate_profile_restaurant",
 		"vunapos.services.restaurant_sound_settings.validate_sound_settings",
@@ -311,6 +312,10 @@ for _billing_doctype in ("Sales Invoice", "POS Invoice"):
 			"before_cancel": "vunapos.services.restaurant_waste_service.protect_waste_accounting",
 		}
 	)
+
+doc_events["Sales Invoice"]["before_print"] = (
+	"vunapos.services.checkout_receipt_service.display_checkout_payments"
+)
 
 scheduler_events = {
 	"cron": {
