@@ -68,6 +68,52 @@ class TestVunaPOSCustomerPayment(IntegrationTestCase):
 		]
 		return invoice, total, tenders
 
+	def _check_checkout_cancellation_display(self, *, invoice_first):
+		from frappe.desk.form.load import run_onload
+
+		invoice, total, tenders = self._entry_checkout()
+		key = ("Sales Invoice", invoice["name"])
+		result = checkout_invoice(*key, payments=tenders)
+		self.assertTrue(result["ok"], result)
+		checkout = frappe.get_doc("VunaPOS Checkout", {"reference_doctype": key[0], "reference_name": key[1]})
+		entries = [r.payment_entry for r in checkout.tenders]
+
+		def verify(invoice_status, entry_statuses, notice=None):
+			checkout.reload()
+			run_onload(checkout)
+			view = checkout.as_dict()
+			self.assertEqual(view.status, "Submitted")
+			self.assertEqual(view.invoice_status, invoice_status)
+			self.assertEqual([r.payment_entry_status for r in view.tenders], entry_statuses)
+			self.assertEqual([r.payment_entry for r in view.tenders], entries)
+			self.assertEqual([r.amount for r in view.tenders], [p["amount"] for p in tenders])
+			if notice:
+				self.assertIn(notice, checkout.get_onload("cancellation_notice"))
+			else:
+				self.assertFalse(checkout.get_onload("cancellation_notice"))
+
+		verify("Submitted", ["Submitted", "Submitted"])
+		if invoice_first:
+			frappe.get_doc(*key).cancel()
+			verify("Cancelled", ["Submitted", "Submitted"], "still submitted")
+		for i, name in enumerate(entries, 1):
+			frappe.get_doc("Payment Entry", name).cancel()
+			verify(
+				"Cancelled" if invoice_first else "Submitted",
+				["Cancelled"] * i + ["Submitted"] * (2 - i),
+				("still submitted" if i == 1 else None) if invoice_first else "outstanding balance",
+			)
+		if not invoice_first:
+			self.assertEqual(frappe.db.get_value(*key, "outstanding_amount"), total)
+			frappe.get_doc(*key).cancel()
+			verify("Cancelled", ["Cancelled", "Cancelled"])
+
+	def test_checkout_displays_cancelled_invoice_with_submitted_receipts(self):
+		self._check_checkout_cancellation_display(invoice_first=True)
+
+	def test_checkout_displays_cancelled_payments_on_submitted_invoice(self):
+		self._check_checkout_cancellation_display(invoice_first=False)
+
 	def test_split_checkout_entries_reconcile_once_and_refund(self):
 		from vunapos.services.invoice_history_service import get_invoice_history
 		from vunapos.services.invoice_return_service import create_invoice_return
@@ -171,21 +217,109 @@ class TestVunaPOSCustomerPayment(IntegrationTestCase):
 		self.assertEqual(second["data"]["payments"], first["data"]["payments"])
 		self.assertEqual(second["data"]["totals"]["paid_amount"], total)
 
-	def test_entry_checkout_does_not_submit_a_workflow_or_queue_invoice(self):
+	def test_entry_checkout_still_requires_workflow_to_be_disabled(self):
 		invoice, _, tenders = self._entry_checkout()
 		profile = frappe.get_doc("POS Profile", self.profile)
 		profile.vunapos_enable_background_submission = 1
-		with self.assertRaisesRegex(frappe.ValidationError, "Disable background submission"):
+		with (
+			patch("vunapos.services.workflow_service.workflow_enabled_for", return_value=True),
+			self.assertRaisesRegex(frappe.ValidationError, "Sales Invoice workflow"),
+		):
 			profile.save()
-		for setting, result in (("workflow_enabled_for", True), ("get_queue_limits", {"enabled": True})):
+		with patch("vunapos.services.invoice_service.workflow_enabled_for", return_value=True):
+			response = checkout_invoice("Sales Invoice", invoice["name"], payments=tenders)
+			self.assertFalse(response["ok"], response)
+			self.assertIn("Sales Invoice workflow", response["errors"][0]["message"])
+
+	def test_queued_split_payment_failure_and_retry_are_atomic(self):
+		from vunapos.services.checkout_queue_service import process_queued_invoice, retry_queued_invoice
+		from vunapos.services.checkout_receipt_service import checkout_receipts
+
+		invoice, total, tenders = self._entry_checkout()
+		profile = frappe.get_doc("POS Profile", self.profile)
+		profile.vunapos_enable_background_submission = 1
+		profile.vunapos_queue_max_attempts = 3
+		profile.save()
+		frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+		name = invoice["name"]
+		key = ("Sales Invoice", name)
+		with patch("frappe.enqueue"):
+			response = checkout_invoice(*key, payments=tenders)
+			self.assertTrue(response["ok"], response)
+			self.assertEqual(response["data"]["queue_status"], "Queued")
+			self.assertEqual(checkout_receipts([name]), {})
+			with self.assertRaisesRegex(frappe.ValidationError, "checkout queue"):
+				frappe.get_doc(*key).submit()
+
+			# Model the worker's transaction boundaries with real DB savepoints
+			# so a failed second receipt rolls back without committing test fixtures.
+			rollback = frappe.db.rollback
 			with (
-				self.subTest(setting=setting),
-				patch("vunapos.services.invoice_service." + setting, return_value=result),
+				patch.object(frappe.db, "commit", side_effect=lambda: frappe.db.savepoint("worker_boundary")),
+				patch.object(
+					frappe.db, "rollback", side_effect=lambda: rollback(save_point="worker_boundary")
+				),
 			):
-				response = checkout_invoice("Sales Invoice", invoice["name"], payments=tenders)
-				self.assertFalse(response["ok"], response)
-				self.assertIn("immediate submission", response["errors"][0]["message"])
-				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["name"], "docstatus"), 0)
+				with patch(
+					"vunapos.services.payment_service.receive_customer_payment",
+					side_effect=lambda **kw: receive_customer_payment_service(**kw)
+					if kw["mode_of_payment"] == self.mode
+					else frappe.throw("Second receipt failed"),
+				):
+					result = process_queued_invoice(*key)
+				self.assertEqual(result["status"], "Failed", result)
+				self.assertIn("Second receipt failed", result["error"])
+				self.assertEqual(frappe.db.get_value(*key, "docstatus"), 0)
+				self.assertEqual(checkout_receipts([name]), {})
+				from vunapos.services.checkout_receipt_service import checkout_name
+
+				checkout = frappe.get_doc("VunaPOS Checkout", checkout_name(frappe.get_doc(*key)))
+				self.assertEqual(checkout.status, "Failed")
+				self.assertTrue(all(not row.payment_entry for row in checkout.tenders))
+				retry_queued_invoice(self.profile, name)
+				for _attempt in range(2):
+					result = process_queued_invoice(*key)
+					self.assertEqual(result["status"], "Submitted", result)
+					rows = checkout_receipts([name])[name]
+					self.assertEqual(len(rows), 2)
+					self.assertEqual(sum(row.amount for row in rows), total)
+					self.assertEqual(frappe.db.get_value(*key, "outstanding_amount"), 0)
+					checkout.reload()
+					self.assertEqual(checkout.status, "Submitted")
+					self.assertEqual({r.payment_entry for r in checkout.tenders}, {r.name for r in rows})
+
+	def test_retrying_new_queued_checkout_keeps_original_split(self):
+		_, _, tenders = self._entry_checkout()
+		profile = frappe.get_doc("POS Profile", self.profile)
+		profile.vunapos_enable_background_submission = 1
+		profile.save()
+		frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+		args = dict(
+			pos_profile=self.profile,
+			customer=self.customer,
+			items=[{"item_code": ensure_test_item(), "qty": 1}],
+			idempotency_key=frappe.generate_hash(length=24),
+		)
+		with patch("frappe.enqueue"):
+			first = create_and_submit_invoice(**args, payments=tenders)
+			self.assertTrue(first["ok"], first)
+			self.assertEqual(first["data"]["queue_status"], "Queued")
+			repeated = create_and_submit_invoice(**args, payments=[])
+			self.assertTrue(repeated["ok"], repeated)
+			self.assertEqual(first["data"]["name"], repeated["data"]["name"])
+			doc = frappe.get_doc("Sales Invoice", first["data"]["name"])
+			checkout = frappe.get_doc(
+				"VunaPOS Checkout", {"reference_doctype": doc.doctype, "reference_name": doc.name}
+			)
+			self.assertEqual([row.amount for row in checkout.tenders], [row["amount"] for row in tenders])
+			checkout.tenders[0].amount = 1
+			with self.assertRaisesRegex(frappe.ValidationError, "cannot be edited"):
+				checkout.save()
+			from vunapos.services.checkout_queue_service import process_queued_invoice
+
+			with patch.object(frappe.db, "commit"):
+				result = process_queued_invoice(doc.doctype, doc.name)
+			self.assertEqual(result["status"], "Submitted", result)
 
 	def test_creates_submitted_unallocated_customer_payment(self):
 		key = frappe.generate_hash(length=20)

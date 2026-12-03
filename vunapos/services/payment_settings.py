@@ -27,9 +27,5 @@ def validate_checkout_payment_entries(doc, method=None):
 				"Set the POS Settings invoice type to Sales Invoice before enabling checkout Payment Entries."
 			)
 		)
-	if doc.get("vunapos_enable_background_submission") or workflow_enabled_for(doc, "Sales Invoice"):
-		frappe.throw(
-			frappe._(
-				"Disable background submission and the Sales Invoice workflow before enabling checkout Payment Entries."
-			)
-		)
+	if workflow_enabled_for(doc, "Sales Invoice"):
+		frappe.throw(frappe._("Disable the Sales Invoice workflow before enabling checkout Payment Entries."))

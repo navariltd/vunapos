@@ -295,7 +295,7 @@ def ensure_vunapos_custom_fields():
 				"default": "0",
 				"insert_after": "vunapos_allow_customer_payments",
 				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
-				"description": "For immediate retail Sales Invoice checkout in company currency. Collect the exact amount using one or more payment methods.",
+				"description": "For retail Sales Invoice checkout in company currency. Collect the exact amount using one or more payment methods.",
 			},
 			{
 				"fieldname": "vunapos_retail_receipt_printer",
@@ -713,14 +713,6 @@ def ensure_vunapos_custom_fields():
 			},
 		],
 		"Sales Invoice": [
-			{
-				"fieldname": "vunapos_paid_by_entries",
-				"label": "Checkout Uses Payment Entries",
-				"fieldtype": "Check",
-				"hidden": 1,
-				"read_only": 1,
-				"no_copy": 1,
-			},
 			{
 				"fieldname": "vunapos_tab",
 				"label": "VunaPOS",

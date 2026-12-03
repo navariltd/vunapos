@@ -65,9 +65,9 @@ def _payment_reference(row):
 def invoice_to_dict(doc):
 	payments = doc.get("payments", []) or []
 	paid_amount = _value(doc, "paid_amount")
-	if doc.get("vunapos_paid_by_entries") and doc.docstatus == 1:
-		from vunapos.services.checkout_receipt_service import checkout_receipts
+	from vunapos.services.checkout_receipt_service import checkout_receipts, has_checkout_payments
 
+	if doc.docstatus == 1 and has_checkout_payments(doc):
 		payments = checkout_receipts([doc.name]).get(doc.name, [])
 		paid_amount = sum(row.amount for row in payments)
 	item_tracking = {

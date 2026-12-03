@@ -313,6 +313,9 @@ for _billing_doctype in ("Sales Invoice", "POS Invoice"):
 		}
 	)
 
+doc_events["Sales Invoice"]["validate"].append(
+	"vunapos.services.checkout_receipt_service.protect_checkout_intent"
+)
 doc_events["Sales Invoice"]["before_print"] = (
 	"vunapos.services.checkout_receipt_service.display_checkout_payments"
 )

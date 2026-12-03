@@ -1,0 +1,93 @@
+{
+ "actions": [],
+ "istable": 1,
+ "editable_grid": 1,
+ "creation": "2026-12-03 07:38:23.227289",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "mode_of_payment",
+  "amount",
+  "currency",
+  "reference_no",
+  "reference_date",
+  "gateway_payment_link",
+  "payment_entry",
+  "payment_entry_status"
+ ],
+ "fields": [
+  {
+   "fieldname": "mode_of_payment",
+   "fieldtype": "Link",
+   "label": "Payment Method",
+   "read_only": 1,
+   "options": "Mode of Payment",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "read_only": 1,
+   "in_list_view": 1,
+   "reqd": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "read_only": 1,
+   "options": "Currency",
+   "hidden": 1
+  },
+  {
+   "fieldname": "reference_no",
+   "fieldtype": "Data",
+   "label": "Reference No",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reference_date",
+   "fieldtype": "Date",
+   "label": "Reference Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gateway_payment_link",
+   "fieldtype": "Link",
+   "label": "Gateway Payment",
+   "read_only": 1,
+   "options": "VunaPOS Gateway Payment Link"
+  },
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Link",
+   "label": "Payment Entry",
+   "read_only": 1,
+   "options": "Payment Entry",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "payment_entry_status",
+   "fieldtype": "Data",
+   "label": "Entry Status",
+   "is_virtual": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-03 07:49:08.853251",
+ "modified_by": "Administrator",
+ "module": "VunaPOS",
+ "name": "VunaPOS Checkout Tender",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
