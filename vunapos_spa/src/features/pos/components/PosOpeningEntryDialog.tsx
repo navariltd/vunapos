@@ -41,22 +41,22 @@ type PosOpeningEntryDialogProps = {
   posProfile: string;
   profileReady?: boolean;
   profiles: POSProfileOptionDTO[];
-  onPosProfileChange: (profile: string) => Promise<void>;
+  onPosProfileChange?: (profile: string) => Promise<void>;
   profileSwitching?: boolean;
   modesOfPayment: ModeOfPaymentDTO[];
-  onSuccess: () => void;
+  onSuccess?: () => void;
 };
 
-// Ported from feat/pos-opening-entry-bootstrap-flow's PosOpenningEntryDialog.tsx.
-// Dropped: its own posProfileStore.ts/modesOfPaymentStore.ts (both called the raw
-// browser fetch API directly, bypassing this app's CSRF/response-envelope handling,
-// and duplicated bootstrap data). The profile picker now uses the permission-filtered
-// server list and rehydrates the active server-backed catalogue when changed. Kept:
-// the per-payment-mode opening balance form and the create flow,
-// now going through useFrappePostCall like every other mutation in this app. No
-// cancel/dismiss - opening a session is a genuine requirement, not optional, same as
-// BootstrapGate's hard block has no bypass either.
-export function PosOpeningEntryDialog({
+export function PosOpeningEntryDialog(props: PosOpeningEntryDialogProps) {
+  const create = useFrappePostCall(
+    "vunapos.api.pos_entry.create_opening_entry",
+  );
+  return <OpeningShiftForm {...props} createEntry={create.call} />;
+}
+
+export function OpeningShiftForm({
+  createEntry,
+  embedded = false,
   posProfile,
   profileReady = true,
   profiles,
@@ -64,14 +64,17 @@ export function PosOpeningEntryDialog({
   profileSwitching = false,
   modesOfPayment,
   onSuccess,
-}: PosOpeningEntryDialogProps) {
+}: PosOpeningEntryDialogProps & {
+  createEntry: (args: {
+    pos_profile: string;
+    opening_balance: { mode_of_payment: string; opening_amount: number }[];
+  }) => Promise<unknown>;
+  embedded?: boolean;
+}) {
   const [step, setStep] = useState<"form" | "creating" | "success">("form");
   const [error, setError] = useState("");
   const [openingAmounts, setOpeningAmounts] = useState<Record<string, string>>(
     {},
-  );
-  const createCall = useFrappePostCall(
-    "vunapos.api.pos_entry.create_opening_entry",
   );
 
   const paymentMethods = useMemo<PaymentMethod[]>(
@@ -87,7 +90,7 @@ export function PosOpeningEntryDialog({
     setOpeningAmounts({});
     setError("");
     try {
-      await onPosProfileChange(profile);
+      await onPosProfileChange?.(profile);
     } catch (err) {
       setError(
         err instanceof Error
@@ -99,7 +102,9 @@ export function PosOpeningEntryDialog({
 
   async function handleCreate() {
     if (!profileReady) {
-      setError("The selected POS Profile could not be loaded. Select it again or choose another profile.");
+      setError(
+        "The selected POS Profile could not be loaded. Select it again or choose another profile.",
+      );
       return;
     }
     if (!paymentMethods.length) {
@@ -113,12 +118,19 @@ export function PosOpeningEntryDialog({
         mode_of_payment: method.mode_of_payment,
         opening_amount: Number(openingAmounts[method.mode_of_payment] || 0),
       }));
-      await createCall.call({
+      if (
+        openingBalance.some(
+          (row) =>
+            !Number.isFinite(row.opening_amount) || row.opening_amount < 0,
+        )
+      )
+        throw new Error("Enter a valid opening balance for each payment mode.");
+      await createEntry({
         pos_profile: posProfile,
         opening_balance: openingBalance,
       });
       setStep("success");
-      window.setTimeout(onSuccess, 1000);
+      if (onSuccess) window.setTimeout(onSuccess, 1000);
     } catch (err) {
       setError(
         err instanceof Error
@@ -130,7 +142,13 @@ export function PosOpeningEntryDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div
+      className={
+        embedded
+          ? "flex justify-center p-4"
+          : "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      }
+    >
       <div className="relative flex w-full max-w-2xl min-h-[36rem] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-xl">
         <div className="border-b border-outline-variant px-6 py-4">
           <h2 className="text-lg font-semibold text-on-surface">
@@ -152,7 +170,7 @@ export function PosOpeningEntryDialog({
                   </span>
                   <select
                     value={posProfile}
-                    disabled={profileSwitching || createCall.loading}
+                    disabled={profileSwitching}
                     onChange={(event) =>
                       void handleProfileChange(event.target.value)
                     }
@@ -160,7 +178,8 @@ export function PosOpeningEntryDialog({
                   >
                     {profiles.map((profile) => (
                       <option key={profile.name} value={profile.name}>
-                        {profile.name}{profile.is_default ? " (Default)" : ""}
+                        {profile.name}
+                        {profile.is_default ? " (Default)" : ""}
                       </option>
                     ))}
                   </select>
@@ -188,6 +207,7 @@ export function PosOpeningEntryDialog({
                         </p>
                       </div>
                       <input
+                        aria-label={method.mode_of_payment + " opening balance"}
                         type="number"
                         min="0"
                         placeholder="0.00"
@@ -220,14 +240,11 @@ export function PosOpeningEntryDialog({
                 <Button
                   className="w-full"
                   disabled={
-                    !paymentMethods.length ||
-                    !profileReady ||
-                    createCall.loading ||
-                    profileSwitching
+                    !paymentMethods.length || !profileReady || profileSwitching
                   }
                   onClick={handleCreate}
                 >
-                  {createCall.loading ? "Starting..." : "Start POS Session"}
+                  Start POS Session
                 </Button>
               </div>
             </div>

@@ -258,7 +258,7 @@ export function getWorkflowActions(
 
 export function closePosSession(
 	call: FrappeCall,
-	params: { pos_profile: string; closing_balances: { mode_of_payment: string; closing_amount: number }[] },
+	params: { pos_profile: string; opening_entry?: string; closing_balances: { mode_of_payment: string; closing_amount: number }[] },
 ) {
 	return callAndUnwrap<POSClosingPreviewDTO>(call, params);
 }

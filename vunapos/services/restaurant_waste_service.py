@@ -198,6 +198,19 @@ def _quote(doc, invoice, account):
 	from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 
 	states = progress.load([doc], for_update=True)[doc.name]
+	# Billing closes the KDS ticket; its automatic Serve is not a confirmed handover.
+	auto_serve = frappe.db.get_value(
+		kitchen.ACTION,
+		{
+			"kitchen_ticket": doc.name,
+			"action": "Serve",
+			"outcome": "Succeeded",
+			"request_key": kitchen.billing_action_key(invoice, doc.name, "Serve"),
+		},
+		"item_quantities",
+		for_update=True,
+	)
+	auto_served = (requests.parsed(auto_serve) or {}).get("deltas", {})
 	used, bases = _history(doc)
 	by_source = {row.so_detail: row for row in invoice.items if row.sales_order == doc.sales_order}
 	posting = invoice
@@ -227,7 +240,9 @@ def _quote(doc, invoice, account):
 			0,
 			min(
 				flt(source.qty) if source else 0,
-				states[row.line_id]["served_qty"] - states[row.line_id].get("rejected_served_qty", 0),
+				states[row.line_id]["served_qty"]
+				- flt(auto_served.get(row.line_id))
+				- states[row.line_id].get("rejected_served_qty", 0),
 			)
 			- used.get(row.line_id, 0),
 		)

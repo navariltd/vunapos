@@ -91,6 +91,20 @@ class TestQZSigning(TestCase):
 		with self.assertRaises(frappe.PermissionError):
 			signing.sign(json.dumps(payload), "Till 1")
 
+	@patch("vunapos.services.profile_service.resolve_pos_profile")
+	def test_retail_printing_uses_only_the_assigned_profile_receipt_printer(self, resolve):
+		resolve.return_value = {"vunapos_pos_mode": "Retail", "vunapos_retail_receipt_printer": "Counter"}
+		payload = self.payload()
+		with self.assertRaises(frappe.PermissionError):
+			signing.sign(json.dumps(payload), "Till 1", "retail")
+		payload["params"]["printer"]["name"] = "Counter"
+		self.assertTrue(signing.sign(json.dumps(payload), "Till 1", "retail"))
+		self.access.assert_not_called()
+		resolve.assert_called_with("Till 1")
+		resolve.return_value["vunapos_pos_mode"] = "Restaurant"
+		with self.assertRaises(frappe.PermissionError):
+			signing.certificate("Till 1", "retail")
+
 	def test_rejects_dangerous_print_payloads(self):
 		for change in (
 			lambda p: p["params"].update(printer={"file": "/tmp/output"}),

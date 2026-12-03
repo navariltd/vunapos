@@ -168,6 +168,17 @@ def record_walkout(
 
 @frappe.whitelist(methods=["POST"])
 @_staff_only
+def lookup_session_payment(session: str, pos_profile: str, request_key: str):
+	from vunapos.services.restaurant_payment_service import lookup_attempt
+
+	try:
+		return success(lookup_attempt(session, pos_profile, request_key))
+	except Exception as exc:
+		return _failure_from_exception(exc)
+
+
+@frappe.whitelist(methods=["POST"])
+@_staff_only
 @_atomic_write
 def handover_session_payment(link: str, session: str, pos_profile: str, reason: str):
 	from vunapos.services.restaurant_payment_service import handover

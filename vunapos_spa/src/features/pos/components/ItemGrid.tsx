@@ -12,7 +12,7 @@ type ItemGridProps = {
   isLoading?: boolean;
   items?: ItemDTO[];
   pendingItemCode?: string | null;
-  onAddItem: (item: ItemDTO) => void;
+  onAddItem?: (item: ItemDTO) => void;
   view?: CatalogueView;
 };
 
@@ -45,7 +45,7 @@ export function ItemGrid({
     );
   }
 
-  return hideImages || view === "list" ? (
+  return !onAddItem || hideImages || view === "list" ? (
     <div>
       {items?.map((item) => (
         <ItemListRow

@@ -13,8 +13,8 @@ type Qz = QzSigning & {
 };
 let loading: Promise<Qz> | undefined;
 let connecting: Promise<void> | undefined;
-let signing: { qz: Qz; profile: string; ready: Promise<void> } | undefined;
-export function connectKitchenPrinter(posProfile?: string): Promise<Qz> {
+let signing: { qz: Qz; profile: string; purpose?: "retail"; ready: Promise<void> } | undefined;
+export function connectKitchenPrinter(posProfile?: string, purpose?: "retail"): Promise<Qz> {
   const global = window as unknown as { qz?: Qz };
   loading ||= new Promise<Qz>((resolve, reject) => {
     if (global.qz) return resolve(global.qz);
@@ -38,9 +38,9 @@ export function connectKitchenPrinter(posProfile?: string): Promise<Qz> {
       throw new Error(
         "Select a POS Profile before connecting kitchen printing."
       );
-    if (!signing || signing.qz !== qz || signing.profile !== posProfile) {
-      const ready = configureKitchenSigning(qz, posProfile);
-      signing = { qz, profile: posProfile, ready };
+    if (!signing || signing.qz !== qz || signing.profile !== posProfile || signing.purpose !== purpose) {
+      const ready = configureKitchenSigning(qz, posProfile, purpose);
+      signing = { qz, profile: posProfile, purpose, ready };
       ready.catch(() => {
         if (signing?.ready === ready) signing = undefined;
       });
@@ -56,15 +56,15 @@ export function connectKitchenPrinter(posProfile?: string): Promise<Qz> {
   });
 }
 
-export async function prepareKitchenPrinter(name: string, posProfile?: string) {
-  const qz = await connectKitchenPrinter(posProfile);
+export async function prepareKitchenPrinter(name: string, posProfile?: string, purpose?: "retail") {
+  const qz = await connectKitchenPrinter(posProfile, purpose);
   const found = await qz.printers.find(name);
   if (found !== name)
     throw new Error("Configured printer was not found by its exact name.");
   return async (html: string) => {
     const roll = kitchenRollHtml(html);
     const height = await measureKitchenRoll(roll);
-    return qz.print(qz.configs.create(name, kitchenRollConfig(height)), [
+    return qz.print(qz.configs.create(name, { ...kitchenRollConfig(height), ...(purpose ? { jobName: "Retail receipt" } : {}) }), [
       {
         type: "pixel",
         format: "html",

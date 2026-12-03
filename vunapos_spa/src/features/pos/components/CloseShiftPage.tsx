@@ -52,15 +52,10 @@ export function CloseShiftPage({
   );
   const closeCall = useFrappePostCall(vunaMethods.closePosSession);
   const statusCheckCall = useFrappePostCall(vunaMethods.getPosSessionStatus);
-  const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [error, setError] = useState("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [uncertainOutcome, setUncertainOutcome] = useState(false);
   const [verifyingOutcome, setVerifyingOutcome] = useState(false);
   const [committed, setCommitted] = useState(false);
-  const submittingRef = useRef(false);
-  const countedAmount = (modeOfPayment: string, expectedAmount: number) =>
-    amounts[modeOfPayment] ?? formatAmountInput(expectedAmount);
+  const [statusError, setStatusError] = useState("");
 
   const preview = useMemo(() => {
     if (!previewCall.data) return null;
@@ -80,7 +75,180 @@ export function CloseShiftPage({
     }
   }, [previewCall.data]);
 
-  const blocker = !isReachable
+  async function verifySessionAfterUncertainClose() {
+    setVerifyingOutcome(true);
+    setStatusError("");
+    try {
+      const statusPayload = unwrapVunaResponse<BootstrapData>(
+        await statusCheckCall.call({ pos_profile: posProfile }),
+      );
+      const liveSession = statusPayload.session;
+      if (liveSession && !liveSession.ready) {
+        try {
+          await cachePosSession(liveSession as CachedPosSession);
+        } catch {
+          // Session is already closed on server; do not invite resubmission.
+        }
+        setCommitted(true);
+        if (posMode === "Restaurant" && onRestaurantShiftClosed) {
+          onRestaurantShiftClosed({
+            user: user || preview?.cashier || "",
+            posProfile,
+            closingEntry: liveSession.closing_entry || "Committed on server",
+            status:
+              liveSession.status === "CLOSING"
+                ? "Queued"
+                : liveSession.status === "CLOSING_FAILED"
+                  ? "Failed"
+                  : "Submitted",
+            shiftSummary: null,
+            shiftSummaryStatus: "unavailable",
+            session: liveSession,
+          });
+          return;
+        }
+        window.location.reload();
+        return;
+      }
+      // Server confirmed shift is still OPEN: refresh preview before allowing close again.
+      setUncertainOutcome(false);
+      await previewCall.mutate();
+      setStatusError(
+        "Verified with server: your shift is still open. Review refreshed totals before closing.",
+      );
+    } catch (err) {
+      setStatusError(
+        err instanceof Error
+          ? `Could not verify shift status: ${err.message}. Check My Shift History before retrying.`
+          : "Could not verify shift status. Check My Shift History before retrying.",
+      );
+    } finally {
+      setVerifyingOutcome(false);
+    }
+  }
+
+  const loadError =
+    statusError ||
+    previewCall.error?.message ||
+    (!previewCall.isLoading && !preview
+      ? "Unable to load closing summary"
+      : "");
+
+  return (
+    <ClosingShiftForm
+      posProfile={posProfile}
+      currency={currency}
+      currencyPrecision={currencyPrecision}
+      posMode={posMode}
+      onBack={onBack}
+      preview={preview}
+      loadError={loadError}
+      loading={previewCall.isLoading}
+      busy={closeCall.loading}
+      reachable={isReachable}
+      committed={committed}
+      uncertainOutcome={uncertainOutcome}
+      verifyingOutcome={verifyingOutcome}
+      onUncertainClose={() => setUncertainOutcome(true)}
+      onVerifyShiftStatus={() => void verifySessionAfterUncertainClose()}
+      onOpenShiftHistory={onOpenShiftHistory}
+      refresh={() => {
+        setStatusError("");
+        void previewCall.mutate();
+      }}
+      submitCounts={async (opening_entry, closing_balances) => {
+        setStatusError("");
+        const result = await closePosSession(closeCall.call, {
+          pos_profile: posProfile,
+          opening_entry,
+          closing_balances,
+        });
+
+        // Server has committed the closing entry. Never invite another close from here on.
+        setCommitted(true);
+
+        let cacheWarning: string | null = null;
+        if (result.session) {
+          try {
+            await cachePosSession(result.session as CachedPosSession);
+          } catch (cacheErr) {
+            cacheWarning =
+              cacheErr instanceof Error
+                ? cacheErr.message
+                : "Local cache write failed";
+          }
+        }
+
+        if (posMode === "Restaurant" && onRestaurantShiftClosed && result.name) {
+          onRestaurantShiftClosed({
+            user: user || result.cashier || preview?.cashier || "",
+            posProfile,
+            closingEntry: result.name,
+            status: result.status || "Submitted",
+            shiftSummary: result.shift_summary ?? null,
+            shiftSummaryStatus: result.shift_summary_status,
+            session: result.session,
+            cacheWarning,
+          });
+          return;
+        }
+
+        // Preserve existing Retail reload behavior. The cached server result
+        // already marks this session as closed, so sales stay blocked even if the
+        // live session check is briefly unavailable during the reload.
+        window.location.reload();
+      }}
+    />
+  );
+}
+
+export function ClosingShiftForm({
+  posProfile,
+  currency,
+  currencyPrecision = 2,
+  posMode = "Retail",
+  onBack,
+  preview,
+  loadError,
+  loading,
+  busy,
+  reachable,
+  refresh,
+  submitCounts,
+  requireCount = false,
+  committed = false,
+  uncertainOutcome = false,
+  verifyingOutcome = false,
+  onUncertainClose,
+  onVerifyShiftStatus,
+  onOpenShiftHistory,
+}: Pick<CloseShiftPageProps, "posProfile" | "currency" | "currencyPrecision" | "posMode" | "onBack" | "onOpenShiftHistory"> & {
+  preview: POSClosingPreviewDTO | null;
+  loadError?: string;
+  loading: boolean;
+  busy: boolean;
+  reachable: boolean;
+  refresh: () => void;
+  requireCount?: boolean;
+  committed?: boolean;
+  uncertainOutcome?: boolean;
+  verifyingOutcome?: boolean;
+  onUncertainClose?: () => void;
+  onVerifyShiftStatus?: () => void;
+  submitCounts: (
+    opening: string,
+    balances: { mode_of_payment: string; closing_amount: number }[],
+  ) => Promise<void>;
+}) {
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const submittingRef = useRef(false);
+  const countedAmount = (modeOfPayment: string, expectedAmount: number) =>
+    amounts[modeOfPayment] ??
+    (requireCount ? "" : formatAmountInput(expectedAmount));
+
+  const blocker = !reachable
     ? "Reconnect to the server before closing this shift."
     : null;
 
@@ -113,57 +281,10 @@ export function CloseShiftPage({
     setConfirmOpen(true);
   }
 
-  async function verifySessionAfterUncertainClose() {
-    setVerifyingOutcome(true);
-    setError("");
-    try {
-      const statusPayload = unwrapVunaResponse<BootstrapData>(
-        await statusCheckCall.call({ pos_profile: posProfile }),
-      );
-      const liveSession = statusPayload.session;
-      if (liveSession && !liveSession.ready) {
-        try {
-          await cachePosSession(liveSession as CachedPosSession);
-        } catch {
-          // Session is already closed on server; do not invite resubmission.
-        }
-        setCommitted(true);
-        if (posMode === "Restaurant" && onRestaurantShiftClosed) {
-          onRestaurantShiftClosed({
-            user: user || preview?.cashier || "",
-            posProfile,
-            closingEntry: liveSession.closing_entry || "Committed on server",
-            status: liveSession.status === "CLOSING" ? "Queued" : liveSession.status === "CLOSING_FAILED" ? "Failed" : "Submitted",
-            shiftSummary: null,
-            shiftSummaryStatus: "unavailable",
-            session: liveSession,
-          });
-          return;
-        }
-        window.location.reload();
-        return;
-      }
-      // Server confirmed shift is still OPEN: refresh preview before allowing close again.
-      setUncertainOutcome(false);
-      await previewCall.mutate();
-      setError(
-        "Verified with server: your shift is still open. Review refreshed totals before closing.",
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Could not verify shift status: ${err.message}. Check My Shift History before retrying.`
-          : "Could not verify shift status. Check My Shift History before retrying.",
-      );
-    } finally {
-      setVerifyingOutcome(false);
-    }
-  }
-
   async function confirmClose() {
     if (!preview || submittingRef.current || committed || uncertainOutcome) return;
     setError("");
-    if (!isReachable || navigator.onLine === false) {
+    if (!reachable || navigator.onLine === false) {
       setError("Reconnect to the server before closing this shift.");
       return;
     }
@@ -175,50 +296,21 @@ export function CloseShiftPage({
           countedAmount(row.mode_of_payment, row.expected_amount),
         ),
       }));
-      const result = await closePosSession(closeCall.call, {
-        pos_profile: posProfile,
-        closing_balances: closingBalances,
-      });
-
-      // Server has committed the closing entry. Never invite another close from here on.
-      setCommitted(true);
+      await submitCounts(preview.opening_entry, closingBalances);
       setConfirmOpen(false);
-
-      let cacheWarning: string | null = null;
-      if (result.session) {
-        try {
-          await cachePosSession(result.session as CachedPosSession);
-        } catch (cacheErr) {
-          cacheWarning =
-            cacheErr instanceof Error ? cacheErr.message : "Local cache write failed";
-        }
-      }
-
-      if (posMode === "Restaurant" && onRestaurantShiftClosed && result.name) {
-        onRestaurantShiftClosed({
-          user: user || result.cashier || preview.cashier,
-          posProfile,
-          closingEntry: result.name,
-          status: result.status || "Submitted",
-          shiftSummary: result.shift_summary ?? null,
-          shiftSummaryStatus: result.shift_summary_status,
-          session: result.session,
-          cacheWarning,
-        });
-        return;
-      }
-
-      // Preserve existing Retail reload behavior.
-      window.location.reload();
     } catch (err) {
       if (err instanceof VunaApiError && err.serverRejected) {
         setError(err.message);
-      } else {
+      } else if (onUncertainClose) {
         // Network/timeout/ambiguous transport failure: closure may have committed server-side.
         setConfirmOpen(false);
-        setUncertainOutcome(true);
+        onUncertainClose();
         setError(
           "The close request was interrupted before confirmation arrived. Do not submit another close blindly — verify the shift status with the server first.",
+        );
+      } else {
+        setError(
+          err instanceof Error ? err.message : "Failed to close POS session",
         );
       }
     } finally {
@@ -226,11 +318,6 @@ export function CloseShiftPage({
     }
   }
 
-  const loadError =
-    previewCall.error?.message ||
-    (!previewCall.isLoading && !preview
-      ? "Unable to load closing summary"
-      : "");
   return (
     <section className="h-full overflow-y-auto p-4 pb-[84px] lg:pb-4">
       <div className="mx-auto max-w-4xl space-y-4">
@@ -253,13 +340,13 @@ export function CloseShiftPage({
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
               <span>{blocker || loadError || error}</span>
             </div>
-            {uncertainOutcome ? (
+            {uncertainOutcome && onVerifyShiftStatus ? (
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={verifyingOutcome || !isReachable}
-                  onClick={() => void verifySessionAfterUncertainClose()}
+                  disabled={verifyingOutcome || !reachable}
+                  onClick={onVerifyShiftStatus}
                 >
                   {verifyingOutcome ? "Verifying..." : "Verify Shift Status"}
                 </Button>
@@ -273,7 +360,7 @@ export function CloseShiftPage({
           </div>
         ) : null}
 
-        {previewCall.isLoading ? (
+        {loading ? (
           <p className="py-12 text-center text-sm text-on-surface-variant">
             Loading shift totals...
           </p>
@@ -324,14 +411,15 @@ export function CloseShiftPage({
                       </div>
                       <input
                         inputMode="decimal"
+                        aria-label={row.mode_of_payment + " counted amount"}
                         placeholder="Counted amount"
                         value={rawAmount}
                         onChange={(event) =>
                           setAmounts((current) => ({
                             ...current,
-                            [row.mode_of_payment]: formatAmountInput(
-                              event.target.value,
-                            ),
+                            [row.mode_of_payment]: requireCount
+                              ? event.target.value
+                              : formatAmountInput(event.target.value),
                           }))
                         }
                         className="rounded-md border border-outline-variant bg-surface px-3 py-2 text-sm"
@@ -348,21 +436,18 @@ export function CloseShiftPage({
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => previewCall.mutate()}>
+              <Button variant="ghost" onClick={refresh}>
                 <RefreshCw className="mr-2 size-4" />
                 Refresh totals
               </Button>
               <Button
                 variant="danger"
                 disabled={
-                  Boolean(blocker) ||
-                  closeCall.loading ||
-                  committed ||
-                  uncertainOutcome
+                  Boolean(blocker) || busy || committed || uncertainOutcome
                 }
                 onClick={handleClose}
               >
-                {closeCall.loading ? "Closing..." : "Close POS Shift"}
+                {busy ? "Closing..." : "Close POS Shift"}
               </Button>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -449,7 +534,7 @@ export function CloseShiftPage({
                   {preview.invoice_count} total
                 </span>
               </div>
-              {preview.invoices.length ? (
+              {preview.invoices?.length ? (
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full min-w-[640px] text-left text-sm">
                     <thead className="text-xs text-on-surface-variant">
@@ -504,7 +589,7 @@ export function CloseShiftPage({
         confirmDisabled={Boolean(blocker)}
         danger
         size="lg"
-        loading={closeCall.loading}
+        loading={busy}
         onCancel={() => {
           setConfirmOpen(false);
           setError("");

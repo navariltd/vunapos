@@ -24,7 +24,7 @@ TRANSITIONS = {
 	"Serve": ("Ready", "Served"),
 	"Undo Serve": ("Served", "Ready"),
 }
-# Billing completes a ticket's production without changing its status.
+# Stock phase only; final handover is recorded on invoice submission.
 BILLING_ACTION = "Complete for Billing"
 MANAGERS = {"System Manager", RESTAURANT_MANAGER_ROLE}
 
@@ -536,7 +536,7 @@ def transition(
 
 
 def _apply_transition(
-	doc, action, key, reason=None, progress=None, quantities=None, request_fingerprint=None
+	doc, action, key, reason=None, progress=None, quantities=None, request_fingerprint=None, final_bill=False
 ):
 	from vunapos.services import kitchen_progress_service as progress_service
 
@@ -555,7 +555,7 @@ def _apply_transition(
 	}
 	entries = (
 		_produce(doc, targets, ready=action == "Ready")
-		if action in ("Start", "Ready") and not cint(doc.production_completed_at_billing)
+		if action in ("Start", "Ready") and not final_bill and not cint(doc.production_completed_at_billing)
 		else []
 	)
 	for line, total in targets.items():
@@ -572,8 +572,50 @@ def _apply_transition(
 		quantities={"deltas": quantities, "before": before},
 		request_fingerprint=request_fingerprint,
 	)
-	if action == "Ready":
+	if action == "Ready" and not final_bill:
 		_notify_waiter_ready(doc, event, quantities)
+
+
+def billing_action_key(invoice, ticket, action):
+	return hashlib.sha256(json.dumps([invoice.doctype, invoice.name, ticket, action]).encode()).hexdigest()
+
+
+def close_billed_tickets(invoice):
+	"""Final handover, in the settlement transaction. Production was validated before submission."""
+	from vunapos.services import kitchen_progress_service as progress_service
+
+	for name in frappe.get_all(
+		TICKET,
+		filters={
+			"restaurant_session": invoice.vunapos_restaurant_session,
+			"sales_order": ["in", list({row.sales_order for row in invoice.items})],
+			"docstatus": 1,
+			"status": ["in", ["Sent", "Accepted", "Preparing", "Ready"]],
+		},
+		pluck="name",
+		order_by="name",
+	):
+		doc = frappe.get_doc(TICKET, name, for_update=True)
+		progress = progress_service.load([doc], for_update=True)[name]
+		for action in progress_service.FIELDS:
+			quantities = {
+				row.line_id: qty
+				for row in doc.items
+				if not row.parent_line_id
+				and (qty := progress_service.remaining(progress[row.line_id], action))
+				> progress_service.EPSILON
+			}
+			if quantities:
+				_apply_transition(
+					doc,
+					action,
+					billing_action_key(invoice, name, action),
+					reason=_("Closed at final billing: {0}").format(invoice.name),
+					progress=progress,
+					quantities=quantities,
+					final_bill=True,
+				)
+		_publish(doc)
 
 
 def complete_for_billing(ticket, profile, kiosk=False):
@@ -606,7 +648,7 @@ def complete_for_billing(ticket, profile, kiosk=False):
 		return
 	if doc.status not in ("Sent", "Accepted", "Preparing"):
 		fail("KITCHEN_STALE_STATE", _("This ticket cannot be completed during billing."))
-	# Stock only: the kitchen still accepts, starts and readies the ticket itself.
+	# Stock only: drafts and pay-first kiosk orders do not imply handover.
 	from vunapos.services import kitchen_progress_service as progress_service
 
 	progress = progress_service.load([doc], for_update=True)[doc.name]

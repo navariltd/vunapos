@@ -289,6 +289,14 @@ def ensure_vunapos_custom_fields():
 		],
 		"POS Profile": [
 			{
+				"fieldname": "vunapos_retail_receipt_printer",
+				"label": "Retail Auto-print Printer",
+				"fieldtype": "Data",
+				"insert_after": "print_format",
+				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
+				"description": "Enter the exact QZ Tray printer name for submitted retail invoices and sales orders. Leave blank to use the print dialog.",
+			},
+			{
 				"fieldname": "vunapos_stock_operations_section",
 				"label": "Stock Operations",
 				"fieldtype": "Section Break",
@@ -376,7 +384,7 @@ def ensure_vunapos_custom_fields():
 				"insert_after": "vunapos_branch",
 				"default": "0",
 				"depends_on": "eval:doc.vunapos_pos_mode=='Restaurant'",
-				"description": "Allow this profile's cashier to bill orders the kitchen has not finished: checkout posts the remaining material transfers and manufacture. Kitchen tickets keep their status, and the kitchen still accepts, starts, readies and serves them without moving stock again. Native stock, tracking, inspection and Job Card checks still apply.",
+				"description": "Allow billing before the kitchen finishes preparation. Checkout posts remaining transfers and manufacture. Submitting the final bill clears the visit's tickets from the active kitchen board. Pay-first kiosk tickets stay active for the kitchen.",
 			},
 			{
 				"fieldname": "vunapos_kiosk_section",

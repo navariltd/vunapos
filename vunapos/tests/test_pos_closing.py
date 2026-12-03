@@ -142,7 +142,10 @@ class TestVunaPOSClosing(IntegrationTestCase):
 			for row in preview["payments"]
 		]
 
-		result = close_pos_session(self.profile, balances)
+		with self.assertRaisesRegex(frappe.ValidationError, "active shift changed"):
+			close_pos_session(self.profile, balances, opening_entry="previous-shift")
+
+		result = close_pos_session(self.profile, balances, opening_entry=preview["opening_entry"])
 
 		self.assertTrue(frappe.db.exists("POS Closing Entry", result["name"]))
 		self.assertEqual(frappe.db.get_value("POS Closing Entry", result["name"], "docstatus"), 1)

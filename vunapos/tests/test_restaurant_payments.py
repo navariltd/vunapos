@@ -83,6 +83,27 @@ class TestRestaurantPayments(IntegrationTestCase):
 		)
 		self.assertEqual(self._start(bill_fingerprint="stale")["errors"][0]["code"], "SESSION_BILL_CHANGED")
 
+	def test_lookup_after_lost_response_never_dispatches_another_prompt(self):
+		key = str(uuid4())
+		lookup = restaurant.lookup_session_payment(self.session, self.profile.name, key)
+		self.assertIsNone(lookup["data"]["link"])
+		attempt = self._start(idempotency_key=key)
+		self.assertTrue(attempt["ok"], attempt)
+		self.enqueue.reset_mock()
+		result = restaurant.lookup_session_payment(self.session, self.profile.name, key)
+		self.assertEqual(result["data"]["link"], attempt["data"]["name"])
+		self.enqueue.assert_not_called()
+
+	def test_recovered_redemption_uses_only_current_visits_active_attempts(self):
+		session = frappe._dict(
+			gateway_attempts='[{"name":"old","loyalty_points":9},{"name":"live","loyalty_points":5}]'
+		)
+		current = [{"name": "live"}]
+		self.assertEqual(payments.reviewed_points(session, current, None), 5)
+		self.assertEqual(payments.reviewed_points(session, [], 2), 2)
+		with self.assertRaises(frappe.ValidationError):
+			payments.reviewed_points(session, current, 2)
+
 	def test_walkout_cannot_ignore_a_pending_payment(self):
 		self.assertTrue(self._start()["ok"])
 		response = restaurant.record_walkout(

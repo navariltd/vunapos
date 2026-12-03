@@ -75,15 +75,15 @@ def all_day(pos_profile: str, station: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def signing_certificate(pos_profile: str) -> dict:
+def signing_certificate(pos_profile: str, purpose: str = "kitchen") -> dict:
 	from vunapos.services.qz_signing import certificate
 
-	return certificate(pos_profile)
+	return certificate(pos_profile, purpose)
 
 
 @frappe.whitelist(methods=["POST"])
 @rate_limit(limit=300, seconds=60)
-def sign_request(message: str, pos_profile: str) -> str:
+def sign_request(message: str, pos_profile: str, purpose: str = "kitchen") -> str:
 	from vunapos.services.qz_signing import sign
 
-	return sign(message, pos_profile)
+	return sign(message, pos_profile, purpose)
