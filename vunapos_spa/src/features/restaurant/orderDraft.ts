@@ -161,6 +161,41 @@ export function addMenuItem(
 	};
 }
 
+export function canSplitUnsentLine(line: UnsentLine): boolean {
+	return Number.isSafeInteger(line.qty) && line.qty > 1;
+}
+
+export function splitUnsentLine(
+	draft: OrderDraft,
+	lineId: string,
+	newLineId: string,
+): OrderDraft {
+	const source = draft.unsent.find((line) => line.line_id === lineId);
+	if (!source || !canSplitUnsentLine(source)) return draft;
+	if (
+		!newLineId.trim() ||
+		draft.unsent.some((line) => line.line_id === newLineId) ||
+		draft.order?.items.some((line) => line.line_id === newLineId)
+	) return draft;
+
+	const splitLine: UnsentLine = {
+		...source,
+		line_id: newLineId,
+		qty: 1,
+		...(source.modifiers
+			? { modifiers: source.modifiers.map((choice) => ({ ...choice })) }
+			: {}),
+	};
+	return {
+		...draft,
+		unsent: draft.unsent.flatMap((line) =>
+			line.line_id === lineId
+				? [{ ...line, qty: line.qty - 1 }, splitLine]
+				: [line],
+		),
+	};
+}
+
 export function setUnsentQty(draft: OrderDraft, lineId: string, qty: number): OrderDraft {
 	const value = Math.max(1, Math.floor(qty) || 1);
 	return { ...draft, unsent: draft.unsent.map((line) => (line.line_id === lineId ? { ...line, qty: value } : line)) };

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addMenuItem, newOrderDraft } from "../orderDraft";
+import { addMenuItem, newOrderDraft, setUnsentQty, splitUnsentLine } from "../orderDraft";
 import { useOrderDraftStore } from "../stores/orderDraftStore";
 
 const store = () => useOrderDraftStore.getState();
@@ -91,4 +91,20 @@ describe("restaurant draft removal approval", () => {
     store().finishPlacement(null);
     expect(approve).not.toHaveBeenCalled();
   });
+});
+
+
+it("persists split IDs without requesting removal approval and restores them on reload", () => {
+  store().updateDraft((draft) => setUnsentQty(draft, "line-1", 2));
+  const approve = vi.fn();
+  store().setRemovalGuard(approve);
+  store().updateDraft((draft) => splitUnsentLine(draft, "line-1", "split-1"));
+  const accepted = store().draft;
+  expect(approve).not.toHaveBeenCalled();
+  useOrderDraftStore.setState({ scope: null, draft: null });
+  store().activateScope("waiter", "Till");
+  expect(store().draft).toEqual(accepted);
+  store().updateDraft((draft) => ({ ...draft, unsent: draft.unsent.slice(0, 1) }));
+  expect(approve).toHaveBeenCalledOnce();
+  expect(store().draft?.unsent).toHaveLength(2);
 });

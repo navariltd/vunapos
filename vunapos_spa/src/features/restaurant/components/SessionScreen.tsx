@@ -36,12 +36,14 @@ import { newId } from "../ids";
 import { tableSelectionRequired } from "../tableContext";
 import {
   addMenuItem,
+  canSplitUnsentLine,
   effectiveHeader,
   newOrderDraft,
   planSave,
   removeUnsent,
   setContext,
   setHeader,
+  splitUnsentLine,
   type OrderDraft,
 } from "../orderDraft";
 import { committedSessionTotal, newSessionRound } from "../sessionDraft";
@@ -721,6 +723,13 @@ export function SessionScreen({
           session.kiosk_status === "Awaiting Payment" ||
           session.qr_status === "Pending")
     );
+  const handleSplitItem = (lineId: string) => {
+    if (readOnly || inFlight.current || cartQueue.current.pending) return;
+    const generatedId = newId();
+    void checkedEdit((current) =>
+      splitUnsentLine(current, lineId, generatedId)
+    ).catch(() => undefined);
+  };
   const billAction =
     session &&
     posProfile &&
@@ -949,7 +958,7 @@ export function SessionScreen({
       }}
       beforeCustomer={context}
       renderItemFooter={(id) => {
-        const line = activeDraft.unsent.find((row) => row.line_id === id);
+        const line = visibleDraft?.unsent.find((row) => row.line_id === id);
         const item = [...(menu.menu?.items || []), ...knownItems].find(
           (row) => row.item_code === line?.item_code
         );
@@ -957,22 +966,35 @@ export function SessionScreen({
           item &&
           (menu.menu?.modifier_groups?.[item.item_code] ||
             menu.menu?.modifier_groups?.[item.variant_of || ""]);
-        if (!line || !item || (!groups?.length && !line.modifiers?.length))
-          return null;
+        if (!line) return null;
         return (
-          <button
-            type="button"
-            disabled={readOnly}
-            className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs text-primary hover:bg-surface-container-low"
-            onClick={() =>
-              setCustomizing({ item, groups: groups || [], lineId: id })
-            }
-          >
-            {line.modifiers?.length
-              ? line.modifiers.map((choice) => choice.label).join(" · ")
-              : "Customize options"}{" "}
-            · Edit
-          </button>
+          <>
+            {item && (groups?.length || line.modifiers?.length) ? (
+              <button
+                type="button"
+                disabled={readOnly}
+                className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs text-primary hover:bg-surface-container-low"
+                onClick={() =>
+                  setCustomizing({ item, groups: groups || [], lineId: id })
+                }
+              >
+                {line.modifiers?.length
+                  ? line.modifiers.map((choice) => choice.label).join(" · ")
+                  : "Customize options"}{" "}
+                · Edit
+              </button>
+            ) : null}
+            {canSplitUnsentLine(line) ? (
+              <button
+                type="button"
+                disabled={readOnly}
+                className="w-full cursor-pointer rounded-md px-3 py-2 text-left text-xs text-primary hover:bg-surface-container-low"
+                onClick={() => handleSplitItem(id)}
+              >
+                Split item
+              </button>
+            ) : null}
+          </>
         );
       }}
       customerDisabled={customerControls.disabled}
