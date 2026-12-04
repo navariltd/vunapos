@@ -21,20 +21,10 @@ add_to_apps_screen = [
 		"logo": app_logo_url,
 		"title": app_title,
 		"route": "/vunapos",
-		# "desk_route": "/desk/vunapos/pos-profile",
-		"has_permission": "vunapos.permissions.has_app_permission",
-	},
-	{
-		"name": "vunapos_setup",
-		"logo": "/assets/vunapos/workspace_logo.png",
-		"title": "POS Setup",
-		"route": "/desk/vunapos/pos-profile",
+		"desk_route": "/desk/vunapos/pos-profile",
 		"has_permission": "vunapos.permissions.has_app_permission",
 	},
 ]
-
-# Some Desk versions expose only the first hook entry in their desktop payload.
-boot_session = "vunapos.boot.add_setup_app_entry"
 
 fixtures = [
 	{
