@@ -1,16 +1,19 @@
 """Operator-only, read-only inspection. Does not require VunaPOS DocTypes on the site."""
 
+import json
+from pathlib import Path
+
 import frappe
 from frappe.model import no_value_fields
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Count
 
 from vunapos.services.checkout_receipt_service import QUEUE_FIELDS
-from vunapos.setup.utils import custom_field_definitions
+from vunapos.setup.utils import ROLE_PERMISSIONS, custom_field_definitions
 
 
 def _retired(doctype):
-	if doctype == "Sales Order":
+	if doctype not in ("Sales Invoice", "POS Invoice"):
 		return {}
 	fields = {name: "text" for name in QUEUE_FIELDS.values()}
 	fields.update(
@@ -42,12 +45,47 @@ def _counts(doctype, fields):
 	return query.run(as_dict=True)[0]
 
 
+def _manifest():
+	manifest = {}
+	root = Path(__file__).resolve().parents[1]
+	for path in sorted(root.glob("*/custom/*.json")):
+		export = json.loads(path.read_text(encoding="utf-8"))
+		fields = manifest.setdefault(export["doctype"], {})
+		fields.update({field["fieldname"]: field for field in export.get("custom_fields", [])})
+	for dt, rows in custom_field_definitions().items():
+		manifest.setdefault(dt, {}).update({field["fieldname"]: field for field in rows})
+	return manifest
+
+
+def _reservation_option():
+	filters = {"doc_type": "Stock Reservation Entry", "field_name": "voucher_type", "property": "options"}
+	setter = frappe.db.get_value("Property Setter", filters, ["name", "value"], as_dict=True)
+	options = (
+		setter.value
+		if setter
+		else frappe.db.get_value(
+			"DocField", {"parent": "Stock Reservation Entry", "fieldname": "voucher_type"}, "options"
+		)
+	)
+	return {
+		"field": "voucher_type",
+		"required_option": "Sales Invoice",
+		"setter": setter.name if setter else None,
+		"option_present": "Sales Invoice" in (options or "").splitlines(),
+	}
+
+
 def report():
 	"""Compare install definitions, stored Custom Fields, and actual MariaDB columns."""
-	manifest = custom_field_definitions()
+	manifest = _manifest()
+	roles = {}
+	for role, grants in ROLE_PERMISSIONS.items():
+		for dt in grants:
+			roles.setdefault(dt, []).append(role)
 	result = {}
-	for dt in ("Sales Invoice", "POS Invoice", "Sales Order"):
-		expected = {f["fieldname"]: f for f in manifest[dt]}
+	for dt in sorted(manifest.keys() | roles.keys() | {"Stock Reservation Entry"}):
+		expected = manifest.get(dt, {})
+		single = frappe.db.get_value("DocType", dt, "issingle")
 		retired = _retired(dt)
 		definitions = {
 			row.fieldname: row
@@ -79,10 +117,11 @@ def report():
 				if (
 					spec["fieldtype"] not in no_value_fields
 					and not spec.get("is_virtual")
+					and not single
 					and name not in columns
 				):
 					issues.append("missing_column")
-			if actual and actual.fieldtype == "Dynamic Link" and actual.options not in columns:
+			if not single and actual and actual.fieldtype == "Dynamic Link" and actual.options not in columns:
 				issues.append("missing_dynamic_link_target_column")
 			fields[name] = {
 				"classification": "expected" if spec else "retired" if name in retired else "unrecognized",
@@ -95,5 +134,17 @@ def report():
 				fields[name]["dynamic_link_target"] = actual.options
 			if name in counts:
 				fields[name]["rows_with_nondefault_value"] = counts[name]
-		result[dt] = {"table_exists": bool(columns), "fields": fields}
+		result[dt] = {
+			"doctype_exists": single is not None,
+			"storage": "Singles" if single else "table",
+			"table_exists": bool(columns),
+			"fields": fields,
+		}
+		if dt in roles:
+			present = set(
+				frappe.get_all("Custom DocPerm", filters={"parent": dt, "permlevel": 0}, pluck="role")
+			)
+			result[dt]["configured_role_rows"] = {role: role in present for role in sorted(roles[dt])}
+		if dt == "Stock Reservation Entry":
+			result[dt]["reservation_option"] = _reservation_option()
 	return result
