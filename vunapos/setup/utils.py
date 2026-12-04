@@ -154,6 +154,20 @@ def ensure_vunapos_custom_fields():
 		if frappe.db.exists("Custom Field", custom_field):
 			frappe.delete_doc("Custom Field", custom_field, ignore_permissions=True)
 	ensure_vunapos_roles()
+	create_custom_fields(custom_field_definitions(), ignore_validate=True)
+	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
+	from vunapos.services.restaurant_service import backfill_branch_companies
+	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults
+
+	ensure_bank_payment_reference_default()
+	ensure_sound_defaults()
+	backfill_branch_companies()
+	ensure_sales_invoice_stock_reservation_option()
+	ensure_default_service_types()
+
+
+def custom_field_definitions():
+	"""Return the install manifest without touching site data or schema."""
 	custom_fields = {
 		"Stock Entry": [
 			{
@@ -1096,20 +1110,11 @@ def ensure_vunapos_custom_fields():
 			"description": "Extras linked to ERPNext Items, priced using the transaction's selling price list. These choices are optional and apply per main selling unit.",
 		},
 	]
-	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults, sound_custom_fields
+	from vunapos.services.restaurant_sound_settings import sound_custom_fields
 
 	custom_fields["POS Settings"].extend(sound_custom_fields())
 	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
-	create_custom_fields(custom_fields, ignore_validate=True)
-	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
-
-	ensure_bank_payment_reference_default()
-	ensure_sound_defaults()
-	from vunapos.services.restaurant_service import backfill_branch_companies
-
-	backfill_branch_companies()
-	ensure_sales_invoice_stock_reservation_option()
-	ensure_default_service_types()
+	return custom_fields
 
 
 def _restaurant_order_fields():
