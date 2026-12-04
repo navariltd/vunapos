@@ -33,9 +33,6 @@ add_to_apps_screen = [
 	},
 ]
 
-# Some Desk versions expose only the first hook entry in their desktop payload.
-boot_session = "vunapos.boot.add_setup_app_entry"
-
 fixtures = [
 	{
 		"doctype": "Custom HTML Block",
