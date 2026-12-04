@@ -68,6 +68,8 @@ def receive_customer_payment(
 	remarks=None,
 	idempotency_key=None,
 	gateway_payment_link=None,
+	*,
+	checkout=False,
 ):
 	if not idempotency_key:
 		frappe.throw(_("An idempotency key is required"))
@@ -79,12 +81,13 @@ def receive_customer_payment(
 		return payment_entry_to_dict(frappe.get_doc("Payment Entry", existing), duplicate=True)
 
 	profile = resolve_pos_profile(pos_profile)
-	_require_profile_feature(
-		profile,
-		"vunapos_allow_customer_payments",
-		"CUSTOMER_PAYMENTS_DISABLED",
-		_("Customer payments are disabled for this POS Profile"),
-	)
+	if not checkout:
+		_require_profile_feature(
+			profile,
+			"vunapos_allow_customer_payments",
+			"CUSTOMER_PAYMENTS_DISABLED",
+			_("Customer payments are disabled for this POS Profile"),
+		)
 	if sales_invoice and sales_order:
 		frappe.throw(_("Select either a Sales Invoice or a Sales Order, not both"))
 	if sales_order:
@@ -130,7 +133,7 @@ def receive_customer_payment(
 	reference_doc = None
 	reference_doctype = None
 	if sales_invoice:
-		invoice_doctype = get_invoice_mode()
+		invoice_doctype = "Sales Invoice" if checkout else get_invoice_mode()
 		require_read(invoice_doctype, sales_invoice)
 		reference_doc = frappe.get_doc(invoice_doctype, sales_invoice)
 		if reference_doc.docstatus != 1 or reference_doc.is_return:
@@ -179,6 +182,15 @@ def receive_customer_payment(
 	company_currency = frappe.get_cached_value("Company", profile.company, "default_currency")
 	party_currency = frappe.get_cached_value("Account", paid_from, "account_currency") or company_currency
 	paid_to_currency = frappe.get_cached_value("Account", paid_to, "account_currency") or company_currency
+	if checkout and (
+		reference_doc.currency != company_currency
+		or reference_doc.debit_to != paid_from
+		or party_currency != company_currency
+		or paid_to_currency != company_currency
+	):
+		frappe.throw(
+			_("Checkout Payment Entries require matching company-currency receivable and payment accounts.")
+		)
 
 	doc = frappe.new_doc("Payment Entry")
 	doc.update(
@@ -205,7 +217,9 @@ def receive_customer_payment(
 			"vunapos_opening_entry": opening_entry.name,
 			"vunapos_session_cashier": frappe.session.user,
 			"vunapos_receipt_type": (
-				"Outstanding Invoice Payment"
+				"Checkout Payment"
+				if checkout
+				else "Outstanding Invoice Payment"
 				if sales_invoice
 				else "Sales Order Advance"
 				if sales_order

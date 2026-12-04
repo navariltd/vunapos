@@ -395,7 +395,13 @@ class TestCheckoutQueueRealtime(IntegrationTestCase):
 			vunapos_queue_error="Insufficient stock",
 		)
 
-		with patch("frappe.publish_realtime") as publish_realtime:
+		with (
+			patch(
+				"vunapos.services.queue_state.read",
+				return_value=frappe._dict(status="Failed", attempts=2, last_error="Insufficient stock"),
+			),
+			patch("frappe.publish_realtime") as publish_realtime,
+		):
 			publish_checkout_queue_change(doc)
 
 		publish_realtime.assert_called_once_with(

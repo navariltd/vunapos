@@ -13,6 +13,7 @@ from erpnext.stock.utils import get_or_make_bin
 from frappe import _
 from frappe.utils import flt
 
+from vunapos.services import queue_state
 from vunapos.utils.transactions import rollback_savepoint
 
 SUPPORTED_RESERVATION_DOCTYPE = "Sales Invoice"
@@ -205,8 +206,7 @@ def create_invoice_stock_reservations(doc) -> list[str]:
 		)
 	rows = _stock_rows(doc)
 	if not rows:
-		doc.vunapos_reservation_fingerprint = reservation_fingerprint(doc, [])
-		doc.db_set("vunapos_reservation_fingerprint", doc.vunapos_reservation_fingerprint)
+		queue_state.write(doc, reservation_fingerprint=reservation_fingerprint(doc, []))
 		return []
 	if not frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"):
 		_reservation_error(
@@ -256,8 +256,7 @@ def create_invoice_stock_reservations(doc) -> list[str]:
 			sre.submit()
 			reservations.append(sre.name)
 
-		doc.vunapos_reservation_fingerprint = reservation_fingerprint(doc, rows)
-		doc.db_set("vunapos_reservation_fingerprint", doc.vunapos_reservation_fingerprint)
+		queue_state.write(doc, reservation_fingerprint=reservation_fingerprint(doc, rows))
 		validate_invoice_stock_reservations(doc)
 		return reservations
 	except Exception:
@@ -309,7 +308,9 @@ def validate_invoice_stock_reservations(doc) -> None:
 			)
 		actual[key] = {"qty": flt(reservation.reserved_qty), "tracking": tracking}
 
-	if actual != expected or doc.get("vunapos_reservation_fingerprint") != reservation_fingerprint(doc, rows):
+	if actual != expected or queue_state.read(doc).reservation_fingerprint != reservation_fingerprint(
+		doc, rows
+	):
 		_reservation_error(
 			"STOCK_RESERVATION_MISMATCH",
 			_("The Sales Invoice stock reservations no longer match its item rows"),
@@ -339,7 +340,7 @@ def validate_invoice_stock_reservations(doc) -> None:
 
 
 def release_invoice_stock_reservations(doc) -> None:
-	if doc.doctype != SUPPORTED_RESERVATION_DOCTYPE or not doc.get("vunapos_reservation_fingerprint"):
+	if doc.doctype != SUPPORTED_RESERVATION_DOCTYPE or not queue_state.read(doc).reservation_fingerprint:
 		return
 	validate_invoice_stock_reservations(doc)
 	cancel_stock_reservation_entries(voucher_type=doc.doctype, voucher_no=doc.name, notify=False)
