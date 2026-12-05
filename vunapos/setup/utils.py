@@ -1099,6 +1099,46 @@ def ensure_vunapos_custom_fields():
 	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults, sound_custom_fields
 
 	custom_fields["POS Settings"].extend(sound_custom_fields())
+	custom_fields["POS Settings"].extend(
+		[
+			{
+				"fieldname": "vunapos_branding_section",
+				"label": "Branding",
+				"fieldtype": "Section Break",
+				"insert_after": "vunapos_ready_sound_volume",
+				"description": "Shown in the apps screen, Desk sidebar and app switcher. Leave blank to use the defaults.",
+			},
+			{
+				"fieldname": "vunapos_app_title",
+				"label": "App Title",
+				"fieldtype": "Data",
+				"length": 80,
+				"reqd": 0,
+				"permlevel": 0,
+				"insert_after": "vunapos_branding_section",
+				"description": "Leave blank to use the original app title.",
+			},
+			{
+				"fieldname": "vunapos_branding_column",
+				"fieldtype": "Column Break",
+				"insert_after": "vunapos_app_title",
+			},
+			{
+				"fieldname": "vunapos_app_logo",
+				"label": "App Logo",
+				"fieldtype": "Attach Image",
+				"reqd": 0,
+				"permlevel": 0,
+				"make_attachment_public": 1,
+				"insert_after": "vunapos_branding_column",
+				"description": (
+					"Upload a public PNG, JPEG or WebP (max 2 MiB, 2048 × 2048 px). "
+					"Square 256 × 256 recommended. Anyone with the URL can view it. "
+					"Leave blank to restore the original logo. External links are not allowed."
+				),
+			},
+		]
+	)
 	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
 	create_custom_fields(custom_fields, ignore_validate=True)
 	from vunapos.services.payment_settings import ensure_bank_payment_reference_default

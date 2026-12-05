@@ -151,3 +151,44 @@ for (const doctype of ["POS Profile", "POS Settings"]) {
 		},
 	});
 }
+
+function setup_vunapos_branding_fields(frm) {
+	const is_admin =
+		frappe.session.user === "Administrator" || frappe.user.has_role("System Manager");
+
+	frm.set_df_property("vunapos_app_title", "read_only", is_admin ? 0 : 1);
+	frm.set_df_property("vunapos_app_logo", "read_only", is_admin ? 0 : 1);
+
+	if (!is_admin) {
+		return;
+	}
+
+	const logo_field = frm.get_field("vunapos_app_logo");
+	if (logo_field && !logo_field._vunapos_branding_upload_wrapped) {
+		logo_field._vunapos_branding_upload_wrapped = true;
+		const orig_set_upload_options = logo_field.set_upload_options.bind(logo_field);
+		logo_field.set_upload_options = function () {
+			orig_set_upload_options();
+			this.upload_options.make_attachments_public = 1;
+			this.upload_options.allow_web_link = false;
+			this.upload_options.allow_toggle_private = false;
+			this.upload_options.allow_take_photo = false;
+			this.upload_options.restrictions = Object.assign({}, this.upload_options.restrictions, {
+				allowed_file_types: ["image/png", "image/jpeg", "image/webp"],
+				max_file_size: 2 * 1024 * 1024,
+			});
+		};
+	}
+
+	frm.remove_custom_button(__("Restore Default Branding"));
+	frm.add_custom_button(__("Restore Default Branding"), () => {
+		frm.set_value("vunapos_app_title", "");
+		frm.set_value("vunapos_app_logo", "");
+	});
+}
+
+frappe.ui.form.on("POS Settings", {
+	refresh(frm) {
+		setup_vunapos_branding_fields(frm);
+	},
+});
