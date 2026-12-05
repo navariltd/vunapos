@@ -38,7 +38,12 @@ fixtures = [
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/vunapos/css/vunapos.css"
-app_include_js = ["/assets/vunapos/js/receipt_inspection_context.js"]
+app_include_js = [
+	"/assets/vunapos/js/receipt_inspection_context.js",
+	"/assets/vunapos/js/branding_fallback.js",
+]
+
+boot_session = "vunapos.branding.apply_branding_to_boot"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/vunapos/css/vunapos.css"
@@ -207,8 +212,12 @@ doc_events["POS Settings"] = {
 	"validate": [
 		"vunapos.services.checkout_field_service.validate_global_checkout_fields",
 		"vunapos.services.restaurant_sound_settings.validate_sound_settings",
+		"vunapos.branding.validate_branding",
 	],
-	"on_update": "vunapos.realtime.publish_configuration_change",
+	"on_update": [
+		"vunapos.realtime.publish_configuration_change",
+		"vunapos.branding.invalidate_branding_cache",
+	],
 	"on_trash": "vunapos.realtime.publish_configuration_change",
 }
 doc_events["POS Profile"] = {
