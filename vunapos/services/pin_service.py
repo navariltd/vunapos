@@ -191,6 +191,7 @@ MANAGER_PIN_PURPOSES = {
 	"item_removal": "manager",
 	"order_cancel": "manager_order_cancel",
 	"kiosk_exit": "manager_kiosk_exit",
+	"cash_drop": "manager_cash_drop",
 }
 
 
