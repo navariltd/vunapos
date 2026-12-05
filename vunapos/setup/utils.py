@@ -1100,6 +1100,7 @@ def ensure_vunapos_custom_fields():
 
 	custom_fields["POS Settings"].extend(sound_custom_fields())
 	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
+<<<<<<< HEAD
 	create_custom_fields(custom_fields, ignore_validate=True)
 	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
 
@@ -1110,6 +1111,41 @@ def ensure_vunapos_custom_fields():
 	backfill_branch_companies()
 	ensure_sales_invoice_stock_reservation_option()
 	ensure_default_service_types()
+=======
+	custom_fields["POS Profile"].extend(cash_drop_fields())
+	for definitions in custom_fields.values():
+		for field in definitions:
+			field["module"] = "VunaPOS"
+	return custom_fields
+>>>>>>> 2dd3664 (feat(shifts): reconcile cash drops and batch safe-to-bank transfers)
+
+
+def cash_drop_fields():
+	fields = []
+	previous = "vunapos_allow_end_transit"
+	for name, label, fieldtype, options in (
+		("cash_drop_section", "Cash drops", "Section Break", None),
+		("enable_cash_drops", "Enable cash drops", "Check", None),
+		("drop_cash_mode", "Drawer payment mode", "Link", "Mode of Payment"),
+		("drop_safe", "Branch safe account", "Link", "Account"),
+		("drop_bank", "Bank deposit account", "Link", "Account"),
+		("drop_manager_pin", "Require manager PIN for handover", "Check", None),
+	):
+		field = {
+			"fieldname": "vunapos_" + name,
+			"fieldtype": fieldtype,
+			"label": label,
+			"insert_after": previous,
+		}
+		if options:
+			field["options"] = options
+		if name not in ("cash_drop_section", "enable_cash_drops"):
+			field["depends_on"] = "eval:doc.vunapos_enable_cash_drops"
+			if options:
+				field["mandatory_depends_on"] = field["depends_on"]
+		fields.append(field)
+		previous = field["fieldname"]
+	return fields
 
 
 def _restaurant_order_fields():
