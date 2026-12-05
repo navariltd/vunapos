@@ -62,6 +62,14 @@ class TestVunaPOSDesktopNavigation(IntegrationTestCase):
 		self.assertEqual(entries[0]["app_route"], "/vunapos")
 		self.assertEqual(entries[0]["desk_route"], "/desk/vunapos/pos-profile")
 
+	def test_pos_sidebar_links_to_cash_drop_list(self):
+		from frappe.boot import get_module_sidebars
+
+		rows = get_module_sidebars()["POS"]["items"]
+		self.assertTrue(
+			any(row.get("link_type") == "DocType" and row.get("link_to") == "POS Cash Drop" for row in rows)
+		)
+
 	def test_desk_route_opens_a_real_list_in_the_vunapos_shell_not_a_removed_workspace(self):
 		from frappe.boot import get_module_sidebars
 
