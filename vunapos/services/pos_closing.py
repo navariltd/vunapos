@@ -13,6 +13,7 @@ from frappe.query_builder.custom import ConstantColumn
 from frappe.utils import flt, now_datetime
 
 from vunapos.services import queue_state
+from vunapos.services.cash_drop_service import lock_shift, shift_controls, shift_drops
 from vunapos.services.profile_service import get_invoice_mode, get_pos_session, require_open_pos_session
 from vunapos.utils.permissions import require_create, require_read
 
@@ -183,8 +184,11 @@ def _populate_vunapos_invoices(closing_entry, opening_entry):
 	closing_entry.flags.vunapos_reconciled_customer_credits = _get_reconciled_customer_credits(opening_entry)
 
 
-def _prepare_closing_entry(pos_profile):
+def _prepare_closing_entry(pos_profile, *, lock=False):
 	opening_entry = require_open_pos_session(pos_profile)
+	if lock:
+		lock_shift(opening_entry.name)
+		require_open_pos_session(pos_profile)
 	require_read("POS Opening Entry", opening_entry.name)
 	_require_checkout_queue_drained(opening_entry)
 	closing_entry = make_closing_entry_from_opening(opening_entry)
@@ -206,6 +210,17 @@ def _prepare_closing_entry(pos_profile):
 		row.opening_amount = flt(opening_row.opening_amount)
 		row.expected_amount = flt(row.expected_amount) + flt(opening_row.opening_amount)
 
+	drops = shift_drops(opening_entry.name, lock=lock)
+	for drop in drops:
+		row = payments.get(drop.mode_of_payment)
+		if not row:
+			row = closing_entry.append("payment_reconciliation", {"mode_of_payment": drop.mode_of_payment})
+			payments[drop.mode_of_payment] = row
+		row.expected_amount = flt(row.expected_amount) - flt(drop.amount)
+	closing_entry.flags.cash_drops = drops
+	profile = frappe.get_cached_doc("POS Profile", opening_entry.pos_profile)
+	if profile.get("vunapos_enable_cash_drops"):
+		closing_entry.flags.cash_drop_controls = shift_controls(profile)
 	for row in closing_entry.get("payment_reconciliation", []):
 		row.closing_amount = flt(row.expected_amount)
 		row.difference = 0
@@ -243,6 +258,8 @@ def _closing_summary(closing_entry):
 		"period_start_date": closing_entry.period_start_date,
 		"period_end_date": closing_entry.period_end_date,
 		"invoice_count": len(vunapos_invoices),
+		"cash_drops": closing_entry.flags.get("cash_drops") or [],
+		"cash_drop_controls": closing_entry.flags.get("cash_drop_controls"),
 		"invoices": [
 			{
 				"name": row.name,
@@ -326,7 +343,7 @@ def close_pos_session(pos_profile, closing_balances, opening_entry=None):
 	if not frappe.has_permission("POS Closing Entry", "submit"):
 		frappe.throw(_("Not permitted to submit POS Closing Entry"), frappe.PermissionError)
 
-	closing_entry = _prepare_closing_entry(pos_profile)
+	closing_entry = _prepare_closing_entry(pos_profile, lock=True)
 	if opening_entry is not None and opening_entry != closing_entry.pos_opening_entry:
 		frappe.throw(_("The active shift changed. Refresh the closing preview."))
 	provided = _validate_closing_balances(closing_entry, closing_balances)
