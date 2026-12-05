@@ -248,7 +248,9 @@ class TestVunaPOSBranding(IntegrationTestCase):
 			with self.assertRaises(frappe.ValidationError):
 				bad_doc.save()
 
-		priv = _attach_public_file("priv-logo.png", _make_image_bytes("PNG", color=(70, 80, 90)), is_private=1)
+		priv = _attach_public_file(
+			"priv-logo.png", _make_image_bytes("PNG", color=(70, 80, 90)), is_private=1
+		)
 		bad_doc = frappe.get_single(SETTINGS_DOCTYPE)
 		bad_doc.set(LOGO_FIELD, priv.file_url)
 		with self.assertRaises(frappe.ValidationError):
@@ -273,14 +275,18 @@ class TestVunaPOSBranding(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			bad_doc.save()
 
-		wide = _attach_public_file("too-wide.png", _make_image_bytes("PNG", (2049, 10), color=(130, 140, 150)))
+		wide = _attach_public_file(
+			"too-wide.png", _make_image_bytes("PNG", (2049, 10), color=(130, 140, 150))
+		)
 		bad_doc = frappe.get_single(SETTINGS_DOCTYPE)
 		bad_doc.set(LOGO_FIELD, wide.file_url)
 		with self.assertRaises(frappe.ValidationError):
 			bad_doc.save()
 
 		# > 2 MiB rejected even if valid PNG bytes
-		oversize_bytes = _make_image_bytes("PNG", (64, 64), color=(140, 150, 160)) + (b"\x00" * (2 * 1024 * 1024 + 16))
+		oversize_bytes = _make_image_bytes("PNG", (64, 64), color=(140, 150, 160)) + (
+			b"\x00" * (2 * 1024 * 1024 + 16)
+		)
 		oversize = _attach_public_file("too-big.png", oversize_bytes)
 		bad_doc = frappe.get_single(SETTINGS_DOCTYPE)
 		bad_doc.set(LOGO_FIELD, oversize.file_url)
@@ -288,13 +294,17 @@ class TestVunaPOSBranding(IntegrationTestCase):
 			bad_doc.save()
 
 		# Exact 2048x2048 PNG and valid JPEG/WebP accepted
-		max_dim = _attach_public_file("exact-2048.png", _make_image_bytes("PNG", (2048, 2048), color=(150, 160, 170)))
+		max_dim = _attach_public_file(
+			"exact-2048.png", _make_image_bytes("PNG", (2048, 2048), color=(150, 160, 170))
+		)
 		ok_doc = frappe.get_single(SETTINGS_DOCTYPE)
 		ok_doc.set(LOGO_FIELD, max_dim.file_url)
 		ok_doc.save()
 		self.assertTrue(get_app_branding()["logo"].startswith(max_dim.file_url))
 
-		jpg_doc = _attach_public_file("valid-logo.jpg", _make_image_bytes("JPEG", (128, 64), color=(160, 170, 180)))
+		jpg_doc = _attach_public_file(
+			"valid-logo.jpg", _make_image_bytes("JPEG", (128, 64), color=(160, 170, 180))
+		)
 		ok_doc = frappe.get_single(SETTINGS_DOCTYPE)
 		ok_doc.set(LOGO_FIELD, jpg_doc.file_url)
 		ok_doc.save()

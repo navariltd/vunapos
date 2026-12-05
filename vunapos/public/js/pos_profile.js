@@ -173,10 +173,14 @@ function setup_vunapos_branding_fields(frm) {
 			this.upload_options.allow_web_link = false;
 			this.upload_options.allow_toggle_private = false;
 			this.upload_options.allow_take_photo = false;
-			this.upload_options.restrictions = Object.assign({}, this.upload_options.restrictions, {
-				allowed_file_types: ["image/png", "image/jpeg", "image/webp"],
-				max_file_size: 2 * 1024 * 1024,
-			});
+			this.upload_options.restrictions = Object.assign(
+				{},
+				this.upload_options.restrictions,
+				{
+					allowed_file_types: ["image/png", "image/jpeg", "image/webp"],
+					max_file_size: 2 * 1024 * 1024,
+				}
+			);
 		};
 	}
 

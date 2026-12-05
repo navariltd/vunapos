@@ -1132,8 +1132,8 @@ def ensure_vunapos_custom_fields():
 				"make_attachment_public": 1,
 				"insert_after": "vunapos_branding_column",
 				"description": (
-					"Upload a public PNG, JPEG or WebP (max 2 MiB, 2048 × 2048 px). "
-					"Square 256 × 256 recommended. Anyone with the URL can view it. "
+					"Upload a public PNG, JPEG or WebP (max 2 MiB, 2048 x 2048 px). "
+					"Square 256 x 256 recommended. Anyone with the URL can view it. "
 					"Leave blank to restore the original logo. External links are not allowed."
 				),
 			},

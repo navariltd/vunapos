@@ -121,7 +121,9 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 
 	head = raw[:512].lstrip().lower()
 	if head.startswith(b"<svg") or head.startswith(b"<?xml") or b"<svg" in head:
-		frappe.throw(_("SVG uploads are not allowed for App Logo. Use PNG, JPEG or WebP."), frappe.ValidationError)
+		frappe.throw(
+			_("SVG uploads are not allowed for App Logo. Use PNG, JPEG or WebP."), frappe.ValidationError
+		)
 
 	prev_max_pixels = Image.MAX_IMAGE_PIXELS
 	Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
@@ -137,7 +139,7 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 				width, height = img.size
 				if width < 1 or height < 1 or width > MAX_LOGO_DIMENSION or height > MAX_LOGO_DIMENSION:
 					frappe.throw(
-						_("App Logo dimensions must not exceed {0} × {0} pixels.").format(MAX_LOGO_DIMENSION),
+						_("App Logo dimensions must not exceed {0} x {0} pixels.").format(MAX_LOGO_DIMENSION),
 						frappe.ValidationError,
 					)
 				img.verify()
@@ -235,8 +237,12 @@ def validate_branding(doc, method=None) -> None:
 	raw_title = doc.get(TITLE_FIELD)
 	raw_logo = doc.get(LOGO_FIELD)
 
-	incoming_title_raw = "" if raw_title is None else str(raw_title) if not isinstance(raw_title, str) else raw_title
-	incoming_logo_raw = "" if raw_logo is None else str(raw_logo) if not isinstance(raw_logo, str) else raw_logo
+	incoming_title_raw = (
+		"" if raw_title is None else str(raw_title) if not isinstance(raw_title, str) else raw_title
+	)
+	incoming_logo_raw = (
+		"" if raw_logo is None else str(raw_logo) if not isinstance(raw_logo, str) else raw_logo
+	)
 
 	title_changed = incoming_title_raw != old_title
 	logo_changed = incoming_logo_raw != old_logo
