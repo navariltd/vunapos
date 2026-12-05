@@ -211,8 +211,10 @@ doc_events["POS Settings"] = {
 	"on_update": "vunapos.realtime.publish_configuration_change",
 	"on_trash": "vunapos.realtime.publish_configuration_change",
 }
+doc_events["Payment Entry"] = {"before_cancel": "vunapos.services.cash_drop_service.reverse_transfer"}
 doc_events["POS Profile"] = {
 	"validate": [
+		"vunapos.services.cash_drop_service.validate_settings",
 		"vunapos.services.payment_settings.validate_checkout_payment_entries",
 		"vunapos.services.checkout_field_service.validate_global_checkout_fields",
 		"vunapos.services.restaurant_service.validate_profile_restaurant",
