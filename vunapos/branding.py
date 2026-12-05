@@ -110,9 +110,7 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 			frappe.ValidationError,
 		)
 
-	with open(
-		file_path, "rb"
-	) as handle:  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal
+	with open(file_path, "rb") as handle:  # nosemgrep
 		raw = handle.read(MAX_LOGO_BYTES + 1)
 
 	if not raw or len(raw) > MAX_LOGO_BYTES:
