@@ -154,7 +154,9 @@ def ensure_vunapos_custom_fields():
 		if frappe.db.exists("Custom Field", custom_field):
 			frappe.delete_doc("Custom Field", custom_field, ignore_permissions=True)
 	ensure_vunapos_roles()
-	create_custom_fields(custom_field_definitions(), ignore_validate=True)
+	fields = custom_field_definitions()
+	_preserve_existing_field_ownership(fields)
+	create_custom_fields(fields, ignore_validate=True)
 	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
 	from vunapos.services.restaurant_service import backfill_branch_companies
 	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults
@@ -164,6 +166,24 @@ def ensure_vunapos_custom_fields():
 	backfill_branch_companies()
 	ensure_sales_invoice_stock_reservation_option()
 	ensure_default_service_types()
+
+
+def _preserve_existing_field_ownership(fields):
+	"""Do not transfer foreign or historically ambiguous fields to VunaPOS on migrate."""
+	shared = {("Customer", "is_walkin"), ("POS Payment Method", "payment_gateway")}
+	existing = {
+		(row.dt, row.fieldname): row.module
+		for row in frappe.get_all(
+			"Custom Field", filters={"dt": ["in", list(fields)]}, fields=["dt", "fieldname", "module"]
+		)
+	}
+	for doctype, definitions in fields.items():
+		for field in definitions:
+			key = (doctype, field["fieldname"])
+			if key in existing and (
+				existing[key] not in (None, "", "VunaPOS") or (key in shared and not existing[key])
+			):
+				field.pop("module")
 
 
 def custom_field_definitions():
@@ -1114,6 +1134,9 @@ def custom_field_definitions():
 
 	custom_fields["POS Settings"].extend(sound_custom_fields())
 	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
+	for definitions in custom_fields.values():
+		for field in definitions:
+			field["module"] = "VunaPOS"
 	return custom_fields
 
 
