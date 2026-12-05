@@ -149,6 +149,11 @@ def _ensure_role_permission(doctype, role, flags):
 
 
 def ensure_vunapos_custom_fields():
+	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
+	from vunapos.services.restaurant_service import backfill_branch_companies
+	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults
+	from vunapos.setup.schema_sync import sync_missing_custom_field_columns
+
 	for fieldname in ("vunapos_allow_delivery_items", "vunapos_delivery_item", "vunapos_apply_workflow"):
 		custom_field = f"POS Profile-{fieldname}"
 		if frappe.db.exists("Custom Field", custom_field):
@@ -157,10 +162,7 @@ def ensure_vunapos_custom_fields():
 	fields = custom_field_definitions()
 	_preserve_existing_field_ownership(fields)
 	create_custom_fields(fields, ignore_validate=True)
-	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
-	from vunapos.services.restaurant_service import backfill_branch_companies
-	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults
-
+	sync_missing_custom_field_columns()
 	ensure_bank_payment_reference_default()
 	ensure_sound_defaults()
 	backfill_branch_companies()
