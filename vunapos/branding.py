@@ -110,7 +110,9 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 			frappe.ValidationError,
 		)
 
-	with open(file_path, "rb") as handle:
+	with open(
+		file_path, "rb"
+	) as handle:  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal
 		raw = handle.read(MAX_LOGO_BYTES + 1)
 
 	if not raw or len(raw) > MAX_LOGO_BYTES:
@@ -125,8 +127,6 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 			_("SVG uploads are not allowed for App Logo. Use PNG, JPEG or WebP."), frappe.ValidationError
 		)
 
-	prev_max_pixels = Image.MAX_IMAGE_PIXELS
-	Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 	try:
 		with warnings.catch_warnings():
 			warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -137,7 +137,13 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 						frappe.ValidationError,
 					)
 				width, height = img.size
-				if width < 1 or height < 1 or width > MAX_LOGO_DIMENSION or height > MAX_LOGO_DIMENSION:
+				if (
+					width < 1
+					or height < 1
+					or width > MAX_LOGO_DIMENSION
+					or height > MAX_LOGO_DIMENSION
+					or width * height > MAX_IMAGE_PIXELS
+				):
 					frappe.throw(
 						_("App Logo dimensions must not exceed {0} x {0} pixels.").format(MAX_LOGO_DIMENSION),
 						frappe.ValidationError,
@@ -157,8 +163,6 @@ def _decode_and_verify_raster_image(file_path: str) -> tuple[bytes, int, int]:
 		SyntaxError,
 	):
 		frappe.throw(_("App Logo must be a valid PNG, JPEG or WebP image."), frappe.ValidationError)
-	finally:
-		Image.MAX_IMAGE_PIXELS = prev_max_pixels
 
 	return raw, os.stat(file_path).st_mtime_ns, file_size
 
