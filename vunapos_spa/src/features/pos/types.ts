@@ -175,6 +175,8 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
+	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
 	name?: string;
 	status?: string;
 	opening_entry: string;

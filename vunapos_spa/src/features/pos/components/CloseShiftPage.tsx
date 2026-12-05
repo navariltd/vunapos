@@ -5,6 +5,7 @@ import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import type { POSClosingPreviewDTO } from "../types";
 import { formatCurrency } from "../utils";
 import { Button } from "../../../components/ui/Button";
+import { ShiftCashActions } from "./ShiftCashActions";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { cachePosSession } from "../../../lib/cacheEngine";
 import type { CachedPosSession } from "../../../lib/types";
@@ -204,6 +205,8 @@ export function ClosingShiftForm({
         ) : null}
         {preview ? (
           <>
+            {preview.cash_drop_controls && <ShiftCashActions key={preview.opening_entry} preview={preview} controls={preview.cash_drop_controls} currency={currency} refresh={refresh} disabled={!reachable || busy} />}
+            {Boolean(preview.cash_drops?.length) && <p className="text-sm">Cash handed over: <strong>{money(preview.cash_drops!.reduce((total, row) => total + Number(row.amount), 0), currency)}</strong> · {preview.cash_drops!.length} handover(s). Already deducted from expected cash.</p>}
             <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
               <h3 className="font-semibold">Payment reconciliation</h3>
               <div className="mt-3 space-y-3">
