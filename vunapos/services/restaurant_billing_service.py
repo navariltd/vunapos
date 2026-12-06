@@ -743,6 +743,7 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 		_materialize_batch_bundles,
 		_prepare_invoice_for_checkout,
 		_stamp_validated_session,
+		post_invoice_and_checkout_entries,
 	)
 	from vunapos.services.workflow_service import workflow_enabled_for
 	from vunapos.utils.permissions import require_create
@@ -787,6 +788,12 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 			_("The orders changed since this bill was reviewed. Refresh the bill before taking payment."),
 		)
 	require_create(doc.doctype)
+	separate_entries = bool(profile.get("vunapos_checkout_payment_entries"))
+	workflow = workflow_enabled_for(profile, doc.doctype)
+	if separate_entries and (doc.doctype != "Sales Invoice" or workflow):
+		frappe.throw(
+			_("Checkout Payment Entries require Sales Invoice billing without a Sales Invoice workflow.")
+		)
 	from vunapos.services.restaurant_payment_service import validate_checkout
 
 	if _walkout_reason is not None:
@@ -849,7 +856,11 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 	doc.insert()
 	_materialize_batch_bundles(doc)
 	_prepare_invoice_for_checkout(
-		doc, payments=payments, idempotency_key=doc.vunapos_idempotency_key, **options
+		doc,
+		payments=payments,
+		idempotency_key=doc.vunapos_idempotency_key,
+		separate_entries=separate_entries,
+		**options,
 	)
 	# Workflow drafts retain their table and bill identity until native submission.
 	session.billing_doctype, session.billing_invoice = doc.doctype, doc.name
@@ -870,9 +881,15 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 				"vunapos_billed_at": now_datetime(),
 			}
 		)
-	consume_gateway_payment_links(doc.flags.get("vunapos_gateway_payment_links", []), doc)
-	if not workflow_enabled_for(profile, doc.doctype):
-		doc.submit()
+	if separate_entries:
+		from vunapos.services.checkout_receipt_service import create_checkout
+
+		checkout_record = create_checkout(doc, doc.flags.vunapos_checkout_tenders)
+		post_invoice_and_checkout_entries(doc, profile, checkout_record)
+	else:
+		consume_gateway_payment_links(doc.flags.get("vunapos_gateway_payment_links", []), doc)
+		if not workflow:
+			doc.submit()
 	if profile.get("vunapos_enable_salesperson_pin") and profile.get("vunapos_require_pin_before_every_sale"):
 		from vunapos.services.pin_service import consume_pin_token
 

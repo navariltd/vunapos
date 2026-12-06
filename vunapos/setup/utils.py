@@ -330,8 +330,8 @@ def custom_field_definitions():
 				"fieldtype": "Check",
 				"default": "0",
 				"insert_after": "vunapos_allow_customer_payments",
-				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
-				"description": "For retail Sales Invoice checkout in company currency. Collect the exact amount using one or more payment methods.",
+				"depends_on": None,
+				"description": "Post collections as linked Payment Entries instead of invoice payment rows. Requires Sales Invoice checkout in company currency without a Sales Invoice workflow.",
 			},
 			{
 				"fieldname": "vunapos_retail_receipt_printer",

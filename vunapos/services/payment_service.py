@@ -70,6 +70,7 @@ def receive_customer_payment(
 	gateway_payment_link=None,
 	*,
 	checkout=False,
+	restaurant_session=None,
 ):
 	if not idempotency_key:
 		frappe.throw(_("An idempotency key is required"))
@@ -121,6 +122,7 @@ def receive_customer_payment(
 			amount=amount,
 			currency=profile.currency,
 			precision=precision,
+			restaurant_session=restaurant_session if checkout else None,
 		)
 		amount = flt(gateway_link.amount, precision)
 		gateway_metadata = gateway_payment_metadata(gateway_link.name)

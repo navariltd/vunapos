@@ -129,6 +129,19 @@ class TestRestaurantPayments(IntegrationTestCase):
 		self.assertFalse(response["ok"], response)
 		self.assertEqual(response["errors"][0]["code"], "WALKOUT_NOT_UNPAID")
 
+	def test_walkout_links_confirmed_collection_to_entry_and_keeps_unpaid_balance(self):
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_checkout_payment_entries", 1)
+		link = self._paid(self.total / 2)
+		result = restaurant.record_walkout(
+			self.session, self.profile.name, self.quote["fingerprint"], "Guests left"
+		)
+		self.assertTrue(result["ok"], result)
+		self.assertAlmostEqual(result["data"]["invoice"]["totals"]["outstanding_amount"], self.total / 2)
+		link.reload()
+		self.assertEqual(link.consumed_by_doctype, "Payment Entry")
+		entry = frappe.get_doc("Payment Entry", link.consumed_by_name)
+		self.assertEqual(entry.references[0].reference_name, result["data"]["invoice"]["name"])
+
 	def test_attempt_commits_before_dispatch_and_reload_reuses_it_despite_new_browser_key(self):
 		first, second = self._start(), self._start()
 		self.assertTrue(first["ok"], first)

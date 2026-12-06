@@ -609,6 +609,7 @@ export function SessionBill({
         customerLoyalty={loyalty}
         allowCreditSales={bootstrap?.allow_credit_sales}
         allowPartialPayment={bootstrap?.allow_partial_payment}
+        disallowChange={bootstrap?.restaurant?.checkout_payment_entries}
         requireBankPaymentReference={bootstrap?.require_bank_payment_reference}
         autoAllocatePaymentBalance={bootstrap?.auto_allocate_payment_balance}
         defaultSaleType={bootstrap?.default_sale_type}

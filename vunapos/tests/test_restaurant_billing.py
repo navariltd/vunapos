@@ -20,7 +20,11 @@ class TestRestaurantBilling(IntegrationTestCase):
 	def setUp(self):
 		fixtures.TestKitchenService.setUp(self)
 		set_invoice_mode("Sales Invoice")
-		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_complete_preparation_on_billing", 0)
+		frappe.db.set_value(
+			"POS Profile",
+			self.profile.name,
+			{"vunapos_complete_preparation_on_billing": 0, "vunapos_checkout_payment_entries": 0},
+		)
 		frappe.clear_document_cache("POS Profile", self.profile.name)
 
 	def _ready(self, qty=2):
@@ -238,6 +242,102 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertTrue(first["data"]["submitted_now"])
 		self.assertFalse(second["data"]["submitted_now"])
 		self.assertEqual(frappe.db.count("Sales Invoice", {"vunapos_restaurant_session": self.session}), 1)
+
+	def test_linked_checkout_entries_settle_split_tender_once(self):
+		from vunapos.tests.helpers import ensure_test_payment_mode
+
+		self._ready()
+		if not frappe.db.exists(
+			"Account", {"company": self.profile.company, "account_type": "Bank", "is_group": 0}
+		):
+			frappe.get_doc(
+				{
+					"doctype": "Account",
+					"account_name": f"Restaurant Bank {self.token}",
+					"company": self.profile.company,
+					"account_type": "Bank",
+					"parent_account": frappe.db.get_value(
+						"Account",
+						{"company": self.profile.company, "root_type": "Asset", "is_group": 1},
+						"name",
+					),
+				}
+			).insert()
+		bank = ensure_test_payment_mode(f"_Test Restaurant Bank {self.token}", "Bank")
+		self.profile.reload()
+		self.profile.append("payments", {"mode_of_payment": bank})
+		self.profile.vunapos_checkout_payment_entries = 1
+		self.profile.save()
+		preview = self._preview()
+		total = preview["invoice"]["totals"]["rounded_total"] or preview["invoice"]["totals"]["grand_total"]
+		rows = [
+			{"mode_of_payment": self.profile.payments[0].mode_of_payment, "amount": total - 1},
+			{"mode_of_payment": bank, "amount": 1, "reference_no": "CAFE-BANK-TEST"},
+		]
+		self.assertFalse(self._checkout(preview, payments=[rows[0], {**rows[1], "reference_no": ""}])["ok"])
+		result = self._checkout(preview, payments=rows)
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(result["data"]["session"]["status"], "Settled")
+		name = result["data"]["invoice"]["name"]
+		doc = frappe.get_doc("Sales Invoice", name)
+		self.assertEqual(doc.outstanding_amount, 0)
+		self.assertFalse(any(row.amount for row in doc.payments))
+		self.assertTrue(self._checkout(preview, payments=rows)["ok"])
+		receipt = frappe.get_doc(
+			"VunaPOS Checkout", {"reference_doctype": "Sales Invoice", "reference_name": name}
+		)
+		self.assertEqual(receipt.status, "Submitted")
+		self.assertEqual(len(receipt.tenders), 2)
+		for row in receipt.tenders:
+			entry = frappe.get_doc("Payment Entry", row.payment_entry)
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(entry.references[0].reference_name, name)
+			self.assertEqual(entry.references[0].allocated_amount, row.amount)
+
+	def test_entry_posting_failure_does_not_close_visit_or_leave_an_invoice(self):
+		self._ready()
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_checkout_payment_entries", 1)
+		preview = self._preview()
+		with patch(
+			"vunapos.services.payment_service.receive_customer_payment",
+			side_effect=frappe.ValidationError("Posting failed"),
+		):
+			result = self._checkout(preview)
+		self.assertFalse(result["ok"], result)
+		self.assertEqual(frappe.db.get_value("Restaurant Session", self.session, "status"), "Open")
+		self.assertFalse(frappe.db.exists("Sales Invoice", {"vunapos_restaurant_session": self.session}))
+		self.assertTrue(self._checkout(preview)["ok"])
+
+	def test_linked_partial_payment_keeps_only_authorized_balance_outstanding(self):
+		self._ready()
+		frappe.db.set_value(
+			"POS Profile",
+			self.profile.name,
+			{"vunapos_checkout_payment_entries": 1, "allow_partial_payment": 0},
+		)
+		preview = self._preview()
+		total = preview["invoice"]["totals"]["rounded_total"] or preview["invoice"]["totals"]["grand_total"]
+		mode = self.profile.payments[0].mode_of_payment
+		for invalid in (total - 1, total + 1):
+			self.assertFalse(
+				self._checkout(preview, payments=[{"mode_of_payment": mode, "amount": invalid}])["ok"]
+			)
+		try:
+			frappe.db.set_value("POS Profile", self.profile.name, "allow_partial_payment", 1)
+			response = self._checkout(preview, payments=[{"mode_of_payment": mode, "amount": total - 1}])
+			self.assertTrue(response["ok"], response)
+			self.assertEqual(response["data"]["invoice"]["totals"]["outstanding_amount"], 1)
+			name = response["data"]["invoice"]["name"]
+			self.assertEqual(
+				frappe.db.get_value(
+					"Payment Entry Reference", {"reference_name": name, "docstatus": 1}, "allocated_amount"
+				),
+				total - 1,
+			)
+		finally:
+			frappe.db.set_value(
+				"POS Profile", self.profile.name, "allow_partial_payment", self.profile.allow_partial_payment
+			)
 
 	def test_changed_round_set_requires_a_new_bill_review(self):
 		self._ready()

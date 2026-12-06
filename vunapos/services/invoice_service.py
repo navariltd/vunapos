@@ -1712,12 +1712,18 @@ def post_invoice_and_checkout_entries(doc, profile, checkout):
 	rows = checkout.tenders
 	if len(rows) != checkout.expected_tenders:
 		frappe.throw(_("The saved checkout payment instructions are missing or inconsistent."))
+	precision = _currency_precision(doc)
+	collected = flt(sum(row.amount for row in rows), precision)
+	# Restaurant credit, partial collection and approved walkouts may leave a reviewed balance.
+	expected_remaining = (
+		flt(_invoice_total_for_payment(doc) - collected, precision)
+		if doc.get("vunapos_restaurant_session")
+		else 0
+	)
 	doc.flags.vunapos_posting_checkout_entries = True
 	doc.submit()
 	doc.reload()
-	if rows and flt(doc.outstanding_amount, _currency_precision(doc)) != flt(
-		sum(row.amount for row in rows), _currency_precision(doc)
-	):
+	if rows and flt(doc.outstanding_amount, precision) != flt(collected + expected_remaining, precision):
 		frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
 	for row in rows:
 		mode = row.mode_of_payment
@@ -1734,10 +1740,13 @@ def post_invoice_and_checkout_entries(doc, profile, checkout):
 			gateway_payment_link=row.gateway_payment_link,
 			idempotency_key=key,
 			checkout=True,
+			restaurant_session=doc.get("vunapos_restaurant_session"),
 		)
 		row.db_set("payment_entry", payment["name"])
 	doc.reload()
-	if rows and flt(doc.outstanding_amount, _currency_precision(doc)):
+	if (rows or doc.get("vunapos_restaurant_session")) and flt(
+		doc.outstanding_amount, precision
+	) != expected_remaining:
 		frappe.throw(_("Checkout payments did not settle this invoice. No checkout changes were saved."))
 	if rows:
 		precision = _currency_precision(doc)
@@ -1952,13 +1961,18 @@ def _prepare_invoice_for_checkout(
 		require_entry_reference=separate_entries,
 	)
 	if separate_entries:
-		if payment_rows and is_credit_sale:
+		restaurant = doc.get("vunapos_restaurant_session")
+		collected = flt(sum(row["amount"] for row in payment_rows), _currency_precision(doc))
+		payable = flt(_invoice_total_for_payment(doc), _currency_precision(doc))
+		if restaurant and collected > payable:
+			frappe.throw(
+				_("Payment Entries cannot give change. Enter only the amount collected for this bill.")
+			)
+		if not restaurant and payment_rows and is_credit_sale:
 			frappe.throw(
 				_("Choose Cash Sale to collect the full balance, or leave payments empty for a credit sale.")
 			)
-		if not is_credit_sale and flt(
-			sum(row["amount"] for row in payment_rows), _currency_precision(doc)
-		) != flt(_invoice_total_for_payment(doc), _currency_precision(doc)):
+		if not restaurant and not is_credit_sale and collected != payable:
 			frappe.throw(_("Collect the exact invoice balance when using checkout Payment Entries."))
 		doc.flags.vunapos_checkout_tenders = payment_rows
 		# Preserve POS stock/tax behaviour, but let only Payment Entries post collections.

@@ -16,7 +16,7 @@ def ensure_bank_payment_reference_default():
 
 
 def validate_checkout_payment_entries(doc, method=None):
-	if not doc.get("vunapos_checkout_payment_entries") or doc.get("vunapos_pos_mode") == "Restaurant":
+	if not doc.get("vunapos_checkout_payment_entries"):
 		return
 	from vunapos.services.profile_service import get_invoice_mode
 	from vunapos.services.workflow_service import workflow_enabled_for
