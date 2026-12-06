@@ -16,6 +16,26 @@ const dish: ItemDTO = {
 };
 
 describe("contextual QSR catalogue", () => {
+  it.each([true, false])("shows variant promotions before selection (QSR: %s)", (is_qsr) => {
+    const html = renderToStaticMarkup(
+      <VariantPickerDialog
+        isOpen
+        template={{ ...dish, has_variants: true }}
+        variants={[
+          { ...dish, is_qsr, rate: 156, price_list_rate: 260,
+            pricing_rule: { kind: "price", discount_percentage: 40, rate: 156,
+              preview_qty: 1, pricing_rules: ["Happy Hour"] } },
+          { ...dish, is_qsr, item_code: "Tea-Single", rate: 220, price_list_rate: 220 },
+        ]}
+        onClose={() => {}}
+        onSelect={() => {}}
+      />
+    );
+    expect(html).toContain("260.00");
+    expect(html).toContain("156.00");
+    expect(html).toContain("220.00");
+    expect(html.match(/40% off/g)).toHaveLength(1);
+  });
   it("keeps operational pauses separate from stock and Sales Order stock bypass", () => {
     const paused = {
       ...dish,

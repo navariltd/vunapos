@@ -3,7 +3,7 @@ import { Search, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import type { ItemDTO } from "../types";
-import { formatCurrency } from "../utils";
+import { ItemTaxPrice } from "./ItemTaxPrice";
 
 export type TemplateVariant = ItemDTO & {
   attributes?: Array<{ attribute: string; value: string }>;
@@ -197,9 +197,7 @@ export function VariantPickerDialog({
                     ) : null}
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="font-medium text-on-surface">
-                      {formatCurrency(Number(variant.rate || 0), currency)}
-                    </p>
+                    <ItemTaxPrice item={variant} currency={currency} align="right" />
                     <p
                       className={`text-xs ${
                         variant.is_qsr || Number(variant.actual_qty || 0) > 0

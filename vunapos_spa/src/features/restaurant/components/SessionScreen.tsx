@@ -405,8 +405,8 @@ export function SessionScreen({
         const response = await getTemplateVariants(variantsCall.call, {
           template_item_code: item.item_code,
           pos_profile: posProfile,
-          customer: header?.customer || undefined,
-          price_list: priceList || undefined,
+          customer: session?.customer || header?.customer || undefined,
+          price_list: priceList || type?.price_list || undefined,
         });
         if (request === variantRequest.current)
           setVariants(

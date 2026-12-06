@@ -802,27 +802,7 @@ def _search_items_uncached(
 		"doctype": "Item",
 		"filters": query_filters,
 		"or_filters": or_filters,
-		"fields": [
-			"name",
-			"item_code",
-			"item_name",
-			"item_group",
-			"brand",
-			"description",
-			"image",
-			"stock_uom",
-			"sales_uom",
-			"weight_per_unit",
-			"standard_rate",
-			"is_stock_item",
-			"allow_negative_stock",
-			"has_batch_no",
-			"has_serial_no",
-			"has_variants",
-			"variant_based_on",
-			"variant_of",
-			"modified",
-		],
+		"fields": CATALOGUE_ITEM_FIELDS,
 		"order_by": "item_name asc",
 	}
 	if limit > 0:
@@ -850,13 +830,50 @@ def _search_items_uncached(
 			item_by_code[barcode_item_code] = barcode_item
 
 	item_codes = [item_code for item_code in item_codes if item_code in item_by_code]
+	return _catalogue_payloads(
+		[item_by_code[code] for code in item_codes],
+		profile,
+		customer,
+		price_list,
+		barcode_overrides={barcode_item_code: query} if barcode_item_code else None,
+	)
+
+
+CATALOGUE_ITEM_FIELDS = [
+	"name",
+	"item_code",
+	"item_name",
+	"item_group",
+	"brand",
+	"description",
+	"image",
+	"stock_uom",
+	"sales_uom",
+	"weight_per_unit",
+	"standard_rate",
+	"is_stock_item",
+	"allow_negative_stock",
+	"has_batch_no",
+	"has_serial_no",
+	"has_variants",
+	"variant_based_on",
+	"variant_of",
+	"modified",
+]
+
+
+def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=None):
+	item_codes = [item.name for item in items]
+	if not item_codes:
+		return []
 	barcode_map = _get_first_barcode_map(item_codes)
 	actual_qty_map = _get_actual_qty_map(item_codes, profile.warehouse)
 	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
 	rate_map = {}
-	for item_code in item_codes:
+	for item in items:
+		item_code = item.name
 		item_rates = uom_rate_map.get(item_code, {})
-		stock_uom = item_by_code[item_code].stock_uom
+		stock_uom = item.stock_uom
 		for price_uom in (stock_uom, None, ""):
 			if price_uom in item_rates:
 				rate_map[item_code] = item_rates[price_uom]
@@ -871,7 +888,7 @@ def _search_items_uncached(
 	bundle_map = _get_product_bundle_map(item_codes, profile.warehouse)
 	variant_count_map = _get_variant_count_map(item_codes)
 	pricing_rule_map = _get_catalogue_pricing_rule_map(
-		[item_by_code[item_code] for item_code in item_codes],
+		items,
 		rate_map,
 		profile,
 		customer,
@@ -879,12 +896,11 @@ def _search_items_uncached(
 		uom_rate_map,
 		uom_map,
 	)
-	if barcode_item_code:
-		barcode_map[barcode_item_code] = query
+	barcode_map.update(barcode_overrides or {})
 
 	return [
 		_to_item_payload_from_row(
-			item_by_code[item_code],
+			item,
 			rate_map,
 			actual_qty_map,
 			barcode_map,
@@ -895,7 +911,7 @@ def _search_items_uncached(
 			bundle_map,
 			variant_count_map,
 		)
-		for item_code in item_codes
+		for item in items
 	]
 
 
@@ -972,9 +988,8 @@ def get_product_bundle_details(item_code, pos_profile=None, customer=None, price
 
 def get_template_variants(template_item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
-	price_list = resolve_price_list(
-		profile, customer=customer or profile.customer, requested_price_list=price_list
-	)
+	customer = customer or profile.customer
+	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
 	template = frappe.get_cached_doc("Item", template_item_code)
 	if template.get("is_fixed_asset"):
 		frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(template_item_code))
@@ -983,7 +998,7 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 	variants = frappe.get_all(
 		"Item",
 		filters={"variant_of": template_item_code, "disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0},
-		fields=["name", "item_name", "description", "item_group", "variant_based_on"],
+		fields=CATALOGUE_ITEM_FIELDS,
 		order_by="item_name asc",
 	)
 	attribute_rows = frappe.get_all(
@@ -997,13 +1012,11 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 		attributes.setdefault(row.parent, []).append(
 			{"attribute": row.attribute, "value": row.attribute_value}
 		)
-	variant_items = [
-		{
-			**_to_item_payload(row.name, profile, price_list=price_list),
-			"attributes": attributes.get(row.name, []),
-		}
-		for row in variants
-	]
+	for row in variants:
+		require_read("Item", row.name)
+	variant_items = _catalogue_payloads(variants, profile, customer, price_list)
+	for item in variant_items:
+		item["attributes"] = attributes.get(item["item_code"], [])
 	if profile.get("vunapos_pos_mode") == "Restaurant" and profile.get("vunapos_restaurant"):
 		from vunapos.services.kitchen_service import classify_items
 
