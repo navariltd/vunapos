@@ -87,6 +87,8 @@ def protect_checkout_intent(doc, method=None):
 	if doc.is_new() or not read(doc).queued_at:
 		return
 	previous = doc.get_doc_before_save()
+	if doc.docstatus == 0 and previous and previous.get("vunapos_restaurant_session"):
+		frappe.throw(_("This restaurant bill is in the checkout queue. Review or retry it there."))
 	if previous and any(
 		previous.get(key) != doc.get(key)
 		for key in (

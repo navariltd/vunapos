@@ -308,6 +308,93 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("Sales Invoice", {"vunapos_restaurant_session": self.session}))
 		self.assertTrue(self._checkout(preview)["ok"])
 
+	def _queue_bill(self, separate_entries=False):
+		from vunapos.services.checkout_queue_service import get_checkout_queue
+
+		order = self._ready()
+		frappe.db.set_value(
+			"POS Profile",
+			self.profile.name,
+			{
+				"vunapos_enable_background_submission": 1,
+				"vunapos_checkout_payment_entries": int(separate_entries),
+			},
+		)
+		preview = self._preview()
+		with patch("frappe.enqueue") as enqueue:
+			result = self._checkout(preview)
+			self.assertTrue(result["ok"], result)
+			name = result["data"]["invoice"]["name"]
+			self.assertEqual(result["data"]["invoice"]["queue_status"], "Queued")
+			self.assertFalse(result["data"]["submitted_now"])
+			self.assertTrue(result["data"]["queued_now"])
+			self.assertEqual(result["data"]["session"]["status"], "Settling")
+			replay = self._checkout(preview)
+			self.assertTrue(replay["ok"], replay)
+			self.assertEqual(replay["data"]["invoice"]["name"], name)
+			jobs = [
+				call
+				for call in enqueue.call_args_list
+				if call.args and call.args[0].endswith("process_queued_invoice")
+			]
+			self.assertEqual(len(jobs), 1)
+			self.assertTrue(jobs[0].kwargs["enqueue_after_commit"])
+		self.assertIn(name, [row.name for row in get_checkout_queue(self.profile.name)])
+		self.assertFalse(
+			frappe.db.exists("Stock Reservation Entry", {"voucher_type": "Sales Invoice", "voucher_no": name})
+		)
+		ticket = self._tickets(order)[0]
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Ready")
+		return name, ticket
+
+	def test_background_billing_finishes_visit_only_once_submission_succeeds(self):
+		from vunapos.services.checkout_queue_service import process_queued_invoice
+
+		self._dine_in_visit()
+		name, ticket = self._queue_bill()
+		self.assertFalse(restaurant.get_session(self.session)["data"]["tables"][0]["released_at"])
+		draft = frappe.get_doc("Sales Invoice", name)
+		draft.payments[0].amount = 0
+		with self.assertRaises(frappe.ValidationError):
+			draft.save()
+		with patch("frappe.db.commit"):
+			for _ in range(2):
+				result = process_queued_invoice("Sales Invoice", name)
+				self.assertEqual(result["status"], "Submitted", result)
+		self.assertEqual(frappe.db.get_value("Restaurant Session", self.session, "status"), "Settled")
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Served")
+		self.assertTrue(restaurant.get_session(self.session)["data"]["tables"][0]["released_at"])
+
+	def test_failed_background_payment_keeps_restaurant_bill_for_retry(self):
+		from vunapos.services.checkout_queue_service import process_queued_invoice, retry_queued_invoice
+
+		name, ticket = self._queue_bill(separate_entries=True)
+		# Isolate the worker's transaction boundaries without committing the test fixture.
+		rollback = frappe.db.rollback
+		with (
+			patch("frappe.db.commit", side_effect=lambda: frappe.db.savepoint("worker_checkpoint")),
+			patch("frappe.db.rollback", side_effect=lambda: rollback(save_point="worker_checkpoint")),
+			patch(
+				"vunapos.services.payment_service.receive_customer_payment",
+				side_effect=frappe.ValidationError("Posting failed"),
+			),
+		):
+			result = process_queued_invoice("Sales Invoice", name)
+		self.assertEqual(result["status"], "Failed", result)
+		self.assertIn("Posting failed", result["error"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", name, "docstatus"), 0)
+		self.assertEqual(frappe.db.get_value("Restaurant Session", self.session, "status"), "Settling")
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Ready")
+		with patch("frappe.enqueue"):
+			retry_queued_invoice(self.profile.name, name)
+		with patch("frappe.db.commit"):
+			result = process_queued_invoice("Sales Invoice", name)
+		self.assertEqual(result["status"], "Submitted", result)
+		self.assertEqual(frappe.db.get_value("Restaurant Session", self.session, "status"), "Settled")
+		self.assertEqual(
+			frappe.db.count("Payment Entry Reference", {"reference_name": name, "docstatus": 1}), 1
+		)
+
 	def test_linked_partial_payment_keeps_only_authorized_balance_outstanding(self):
 		self._ready()
 		frappe.db.set_value(
@@ -439,6 +526,7 @@ class TestRestaurantBilling(IntegrationTestCase):
 
 	def test_workflow_draft_holds_visit_until_native_submission(self):
 		self._ready()
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_enable_background_submission", 1)
 		with patch("vunapos.services.workflow_service.workflow_enabled_for", return_value=True):
 			response = self._checkout()
 		self.assertTrue(response["ok"], response)
@@ -468,7 +556,14 @@ class TestRestaurantBilling(IntegrationTestCase):
 
 		self._ready()
 		set_invoice_mode("POS Invoice")
-		frappe.db.set_value("POS Profile", self.profile.name, "validate_stock_on_save", 1)
+		frappe.db.set_value(
+			"POS Profile",
+			self.profile.name,
+			{
+				"validate_stock_on_save": 1,
+				"vunapos_enable_background_submission": 1,
+			},
+		)
 		frappe.clear_document_cache("POS Profile", self.profile.name)
 		stock = frappe.db.get_value(
 			"Bin",
@@ -853,6 +948,18 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertTrue(self._checkout(preview)["ok"])
 
 	def test_table_is_released_only_after_submission_not_on_preview(self):
+		self._dine_in_visit()
+		self._ready()
+		preview = self._preview()
+		self.assertFalse(preview["session"]["tables"][0]["released_at"])
+		with patch("vunapos.services.workflow_service.workflow_enabled_for", return_value=True):
+			response = self._checkout(preview)
+		self.assertTrue(response["ok"], response)
+		self.assertFalse(response["data"]["session"]["tables"][0]["released_at"])
+		frappe.get_doc("Sales Invoice", response["data"]["invoice"]["name"]).submit()
+		self.assertTrue(restaurant.get_session(self.session)["data"]["tables"][0]["released_at"])
+
+	def _dine_in_visit(self):
 		from vunapos.services.service_type_service import get_profile_service_types
 
 		floor = frappe.get_doc(
@@ -884,15 +991,6 @@ class TestRestaurantBilling(IntegrationTestCase):
 		)
 		session.flags.restaurant_session_write = True
 		session.save()
-		self._ready()
-		preview = self._preview()
-		self.assertFalse(preview["session"]["tables"][0]["released_at"])
-		with patch("vunapos.services.workflow_service.workflow_enabled_for", return_value=True):
-			response = self._checkout(preview)
-		self.assertTrue(response["ok"], response)
-		self.assertFalse(response["data"]["session"]["tables"][0]["released_at"])
-		frappe.get_doc("Sales Invoice", response["data"]["invoice"]["name"]).submit()
-		self.assertTrue(restaurant.get_session(self.session)["data"]["tables"][0]["released_at"])
 
 	def test_another_cashier_till_bills_source_prices_and_warehouse(self):
 		from vunapos.services.pos_entry import create_pos_opening_entry
@@ -1030,7 +1128,10 @@ class TestRestaurantBilling(IntegrationTestCase):
 	def test_selected_serial_and_its_batch_are_issued(self):
 		self._batch_direct_sale(manual=True, serial=True)
 
-	def _batch_direct_sale(self, manual, serial=False):
+	def test_background_bill_issues_the_original_serials(self):
+		self._batch_direct_sale(manual=True, serial=True, queue=True)
+
+	def _batch_direct_sale(self, manual, serial=False, queue=False):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		from vunapos.tests.helpers import ensure_test_batch_item
@@ -1095,9 +1196,20 @@ class TestRestaurantBilling(IntegrationTestCase):
 				),
 				1,
 			)
-		response = self._checkout()
+		if queue:
+			frappe.db.set_value("POS Profile", self.profile.name, "vunapos_enable_background_submission", 1)
+		with patch("frappe.enqueue"):
+			response = self._checkout()
 		self.assertTrue(response["ok"], response)
-		doc = frappe.get_doc("Sales Invoice", response["data"]["invoice"]["name"])
+		name = response["data"]["invoice"]["name"]
+		if queue:
+			from vunapos.services.checkout_queue_service import process_queued_invoice
+
+			self.assertTrue(response["data"]["queued_now"])
+			with patch("frappe.db.commit"):
+				result = process_queued_invoice("Sales Invoice", name)
+			self.assertEqual(result["status"], "Submitted", result)
+		doc = frappe.get_doc("Sales Invoice", name)
 		bundle = frappe.get_doc("Serial and Batch Bundle", doc.items[0].serial_and_batch_bundle)
 		self.assertEqual(sum(abs(row.qty) for row in bundle.entries), line["qty"])
 		if serial:

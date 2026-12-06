@@ -170,6 +170,7 @@ class TestRestaurantPayments(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value(payments.LINK, link.name, "consumed"), 0)
 
 	def test_partial_gateway_receipt_recovers_and_bills_with_cash_remainder(self):
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_enable_background_submission", 1)
 		link = self._paid(self.total / 2)
 		quote = self._preview()
 		self.assertEqual(quote["gateway_links"][0]["amount"], self.total / 2)
@@ -181,6 +182,7 @@ class TestRestaurantPayments(IntegrationTestCase):
 			],
 		)
 		self.assertTrue(response["ok"], response)
+		self.assertEqual(response["data"]["invoice"]["docstatus"], 1)
 		self.assertEqual(frappe.db.get_value(payments.LINK, link.name, "consumed"), 1)
 
 	def test_receipt_cannot_be_spent_on_another_visit_with_same_customer_and_profile(self):

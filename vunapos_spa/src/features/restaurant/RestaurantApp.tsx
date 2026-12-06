@@ -5,6 +5,9 @@ import { useRestaurantPin } from "./pinContext";
 import { useEffect, useRef, useState } from "react";
 import { StockOperationsPage } from "../stock/StockOperationsPage";
 import { useStockAccess } from "../stock/useStockAccess";
+import { useCheckoutQueueRealtime } from "../pos/hooks/useCheckoutQueueRealtime";
+import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
+import { pendingBillMessage } from "./billQueue";
 
 import { AppShell } from "../../components/layout/AppShell";
 import {
@@ -77,6 +80,19 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   );
   const user = bootstrap.data?.current_user;
   const profile = bootstrap.data?.pos_profile;
+  useCheckoutQueueRealtime(event => {
+    if (!canTakePayment || !profile || event.pos_profile !== profile) return;
+    if (event.opening_entry && bootstrap.data?.session?.opening_entry &&
+      event.opening_entry !== bootstrap.data.session.opening_entry) return;
+    if (event.status === "Queued" || event.status === "Processing") return;
+    useOrderDraftStore.getState().markOrdersChanged();
+    const submitted = event.status === "Submitted";
+    useUiFeedbackStore.getState().showToast({
+      type: submitted ? "info" : "error",
+      message: submitted ? `Bill ${event.invoice_name} submitted. The receipt is available in Sales History.`
+        : pendingBillMessage({ name: event.invoice_name, docstatus: 0, queue_status: event.status }),
+    });
+  });
   const scope = useOrderDraftStore((state) => state.scope);
   const storageError = useOrderDraftStore((state) => state.storageError);
   const savedDraft = useOrderDraftStore((state) => state.draft);

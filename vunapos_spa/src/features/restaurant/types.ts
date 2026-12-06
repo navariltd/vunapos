@@ -300,7 +300,7 @@ export type SelectedModifier = { group: string; option: string; label: string; e
 
 export type OrderPreviewDTO = { order: RestaurantOrderDTO; invoice: InvoiceDTO };
 export type SessionBillDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; fingerprint: string; account_reference: string; gateway_links?: import("../pos/types").GatewayPaymentLinkDTO[]; can_checkout?: boolean; can_record_walkout?: boolean; checkout_block_reason?: string | null; will_complete_preparation?: boolean };
-export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; submitted_now: boolean };
+export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; submitted_now: boolean; queued_now?: boolean };
 
 export type KitchenRoutingIssue = {
 	items: Array<{ item_code: string; item_group: string; reason: "missing" | "ambiguous" | "invalid"; candidates: string[] }>;
