@@ -939,13 +939,104 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.assertEqual(doc.selling_price_list, self.profile.selling_price_list)
 		self.assertEqual(doc.items[0].warehouse, self.profile.warehouse)
 
+	def test_selected_visit_price_list_and_discount_reach_the_invoice(self):
+		service = frappe.db.get_value("Restaurant Session", self.session, "service_type")
+		price_list = (
+			frappe.get_doc(
+				{
+					"doctype": "Price List",
+					"price_list_name": f"Dining {self.token}",
+					"enabled": 1,
+					"selling": 1,
+					"currency": self.profile.currency,
+				}
+			)
+			.insert()
+			.name
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": self.item,
+				"price_list": price_list,
+				"price_list_rate": 200,
+			}
+		).insert()
+
+		def open_visit():
+			return restaurant.open_session(
+				self.profile.name, str(uuid4()), service_type=service, price_list=price_list
+			)
+
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_allow_price_list_switching", 0)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		self.assertFalse(open_visit()["ok"])
+		self.profile.reload()
+		self.profile.vunapos_allow_price_list_switching = 1
+		self.profile.set("vunapos_allowed_price_lists", [{"price_list": price_list}])
+		self.profile.allow_discount_change = 0
+		self.profile.vunapos_complete_preparation_on_billing = 1
+		self.profile.save()
+		opened = open_visit()
+		self.assertTrue(opened["ok"], opened)
+		self.session = opened["data"]["name"]
+		self.assertEqual(opened["data"]["selling_price_list"], price_list)
+		line = {
+			"item_code": self.item,
+			"qty": 1,
+			"pricing_override": {"type": "discount_percentage", "value": 10},
+		}
+		result = self._send(items=[line])
+		self.assertFalse(result["ok"], result)
+		self.assertEqual(result["errors"][0]["code"], "DISCOUNT_CHANGE_NOT_ALLOWED")
+		frappe.db.set_value("POS Profile", self.profile.name, "allow_discount_change", 1)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		result = self._send(items=[line])
+		self.assertTrue(result["ok"], result)
+		billed = self._checkout()
+		self.assertTrue(billed["ok"], billed)
+		doc = frappe.get_doc("Sales Invoice", billed["data"]["invoice"]["name"])
+		self.assertEqual(doc.selling_price_list, price_list)
+		self.assertEqual(doc.items[0].rate, 180)
+
+	def test_manual_rate_requires_permission_and_survives_billing(self):
+		line = {"item_code": self.item, "qty": 1, "pricing_override": {"type": "rate", "value": 487}}
+		frappe.db.set_value("POS Profile", self.profile.name, "allow_rate_change", 0)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		result = self._send(items=[line])
+		self.assertFalse(result["ok"], result)
+		self.assertEqual(result["errors"][0]["code"], "RATE_CHANGE_NOT_ALLOWED")
+		frappe.db.set_value(
+			"POS Profile",
+			self.profile.name,
+			{"allow_rate_change": 1, "vunapos_complete_preparation_on_billing": 1},
+		)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		placed = self._send(items=[line])
+		self.assertTrue(placed["ok"], placed)
+		self.assertEqual(frappe.get_doc("Sales Order", placed["data"]["name"]).items[0].rate, 487)
+		billed = self._checkout()
+		self.assertTrue(billed["ok"], billed)
+		self.assertEqual(
+			frappe.get_doc("Sales Invoice", billed["data"]["invoice"]["name"]).items[0].rate, 487
+		)
+
+	def test_manual_batch_is_issued_even_when_first_batch_has_stock(self):
+		self._batch_direct_sale(manual=True)
+
 	def test_multi_batch_direct_sale_uses_its_exact_native_reservations(self):
+		self._batch_direct_sale(manual=False)
+
+	def test_selected_serial_and_its_batch_are_issued(self):
+		self._batch_direct_sale(manual=True, serial=True)
+
+	def _batch_direct_sale(self, manual, serial=False):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		from vunapos.tests.helpers import ensure_test_batch_item
 
 		frappe.db.set_single_value("Stock Settings", "auto_reserve_serial_and_batch", 1)
-		item = ensure_test_batch_item(f"_Test Bill Batch {self.token}")
+		item = ensure_test_batch_item(f"_Test Bill Batch {self.token}", has_serial_no=int(serial))
 		group = frappe.get_doc(
 			{
 				"doctype": "Item Group",
@@ -964,21 +1055,56 @@ class TestRestaurantBilling(IntegrationTestCase):
 					"expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 60),
 				}
 			).insert(ignore_permissions=True)
+			units = [f"BILL-{label}-{i}-{self.token}" for i in range(qty)] if serial else []
+			for unit in units:
+				frappe.get_doc(
+					{
+						"doctype": "Serial No",
+						"serial_no": unit,
+						"item_code": item,
+						"company": self.profile.company,
+						"batch_no": batch.name,
+					}
+				).insert()
 			make_stock_entry(
 				item_code=item,
+				serial_no=units or None,
 				qty=qty,
 				to_warehouse=self.profile.warehouse,
 				rate=100,
 				batch_no=batch.name,
 				use_serial_batch_fields=1,
 			)
-		placed = self._send(items=[{"item_code": item, "qty": 5}])
+		line = {"item_code": item, "qty": 2 if manual else 5}
+		if serial:
+			line["serial_allocations"] = [{"serial_no": unit} for unit in units[-2:]]
+		elif manual:
+			line["batch_allocations"] = [{"batch_no": f"BILL-B-{self.token}", "qty": 2}]
+		key = str(uuid4())
+		placed = self._send(items=[line], key=key)
 		self.assertTrue(placed["ok"], placed)
+		if serial:
+			self.assertNotIn("batch_no", line["serial_allocations"][0])
+			retry = self._send(items=[line], key=key)
+			self.assertTrue(retry["ok"], retry)
+			self.assertEqual(retry["data"]["name"], placed["data"]["name"])
+			self.assertEqual(
+				frappe.db.count(
+					"Stock Reservation Entry",
+					{"voucher_type": "Sales Order", "voucher_no": placed["data"]["name"], "docstatus": 1},
+				),
+				1,
+			)
 		response = self._checkout()
 		self.assertTrue(response["ok"], response)
 		doc = frappe.get_doc("Sales Invoice", response["data"]["invoice"]["name"])
 		bundle = frappe.get_doc("Serial and Batch Bundle", doc.items[0].serial_and_batch_bundle)
-		self.assertEqual(sum(abs(row.qty) for row in bundle.entries), 5)
+		self.assertEqual(sum(abs(row.qty) for row in bundle.entries), line["qty"])
+		if serial:
+			self.assertEqual({row.serial_no for row in bundle.entries}, set(units[-2:]))
+		if manual:
+			self.assertEqual({row.batch_no for row in bundle.entries}, {f"BILL-B-{self.token}"})
+			return
 		self.assertEqual(
 			{row.batch_no for row in bundle.entries}, {f"BILL-A-{self.token}", f"BILL-B-{self.token}"}
 		)

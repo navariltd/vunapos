@@ -1,7 +1,7 @@
 // Mirrors vunapos/dto/restaurant.py and vunapos/services/floor_plan_service.py.
 // Positions and sizes are in virtual canvas units (1000 x 700), not pixels.
 
-import type { InvoiceDTO, ItemDTO } from "../pos/types";
+import type { InvoiceDTO, InvoiceItemDTO, ItemDTO } from "../pos/types";
 
 export type FloorElementType = "Wall" | "Door" | "Window" | "Bar Counter" | "Plant" | "Label";
 
@@ -289,7 +289,8 @@ export type KioskOrderDTO = {
 	print_format: string;
 };
 
-export type OrderLineInput = { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
+export type SellingControls = Pick<InvoiceItemDTO, "pricing_override" | "serial_allocations" | "batch_allocations">;
+export type OrderLineInput = SellingControls & { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
 
 export type ModifierGroupDTO = {
 	name: string; label: string; min_selections: number; max_selections: number;

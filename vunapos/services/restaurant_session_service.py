@@ -359,11 +359,18 @@ def update_session(
 	if customer is not None and customer != doc.customer:
 		if frappe.db.exists("Sales Order", {"vunapos_restaurant_session": doc.name, "docstatus": ["!=", 2]}):
 			_fail("SESSION_CUSTOMER_LOCKED", _("The customer cannot change after a round is submitted."))
-		doc.customer = customer
 		from vunapos.services.invoice_service import _build_sales_order_doc
+		from vunapos.services.price_list_service import get_default_price_list
+		from vunapos.services.service_type_service import get_service_type_pricing
 
+		profile = resolve_pos_profile(doc.pos_profile)
+		old_default = get_service_type_pricing(profile, doc.service_type)[
+			"price_list"
+		] or get_default_price_list(doc.customer, profile)
+		override = doc.selling_price_list if doc.selling_price_list != old_default else None
+		doc.customer = customer
 		priced, _profile = _build_sales_order_doc(
-			doc.pos_profile, customer=customer, service_type=doc.service_type
+			doc.pos_profile, customer=customer, service_type=doc.service_type, price_list=override
 		)
 		doc.selling_price_list = priced.selling_price_list
 		doc.currency = priced.currency
@@ -409,14 +416,32 @@ def update_session(
 	return session_to_dict(doc)
 
 
-def open_session(pos_profile, idempotency_key, tables=None, service_type=None, customer=None, guest_count=0):
+def open_session(
+	pos_profile,
+	idempotency_key,
+	tables=None,
+	service_type=None,
+	customer=None,
+	guest_count=0,
+	price_list=None,
+):
 	return session_to_dict(
-		open_session_doc(pos_profile, idempotency_key, tables, service_type, customer, guest_count)
+		open_session_doc(
+			pos_profile, idempotency_key, tables, service_type, customer, guest_count, price_list=price_list
+		)
 	)
 
 
 def open_session_doc(
-	pos_profile, idempotency_key, tables=None, service_type=None, customer=None, guest_count=0, values=None
+	pos_profile,
+	idempotency_key,
+	tables=None,
+	service_type=None,
+	customer=None,
+	guest_count=0,
+	values=None,
+	*,
+	price_list=None,
 ):
 	"""Open a visit, or return the one opened with this key. `values` sets extra fields, e.g. kiosk ones."""
 	idempotency_key = requests.request_key(idempotency_key)
@@ -433,6 +458,8 @@ def open_session_doc(
 		"customer": customer or "",
 		"guest_count": cint(guest_count),
 	}
+	if price_list:
+		payload["price_list"] = price_list
 	previous = requests.replay("Open Session", idempotency_key, profile.name, payload)
 	if previous:
 		return _load(previous, for_update=True)
@@ -459,8 +486,13 @@ def open_session_doc(
 	lock_tables(tables, restaurant, branch=profile.vunapos_branch)
 	from vunapos.services.invoice_service import _build_sales_order_doc
 
+	if price_list:
+		from vunapos.services.price_list_service import get_permitted_price_lists
+
+		if price_list not in {row["name"] for row in get_permitted_price_lists(profile)}:
+			frappe.throw(_("This price list is not available for this POS Profile."), frappe.PermissionError)
 	priced, _profile = _build_sales_order_doc(
-		profile.name, customer=customer or profile.customer, service_type=service_type
+		profile.name, customer=customer or profile.customer, service_type=service_type, price_list=price_list
 	)
 	doc = frappe.get_doc(
 		{

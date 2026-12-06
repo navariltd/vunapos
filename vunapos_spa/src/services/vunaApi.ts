@@ -724,7 +724,7 @@ export function getTableStatus(call: FrappeCall, posProfile: string) {
 
 export function openRestaurantSession(call: FrappeCall, params: {
 	pos_profile: string; idempotency_key: string; tables: string[]; service_type: string;
-	customer: string | null; guest_count: number;
+	customer: string | null; guest_count: number; price_list?: string;
 }) {
 	return callAndUnwrap<RestaurantSessionDTO>(call, { ...params, tables: JSON.stringify(params.tables) });
 }

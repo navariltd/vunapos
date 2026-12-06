@@ -20,7 +20,8 @@ export function restaurantPricingKey(
     effectiveHeader(draft).customer,
     priceList,
     configuration,
-    draft.unsent.map(({ line_id, item_code, qty, uom, modifiers }) => ({
+    draft.unsent.map(({ line_id, item_code, qty, uom, modifiers, pricing_override, serial_allocations, batch_allocations }) => ({
+      pricing_override, serial_allocations, batch_allocations,
       line_id,
       item_code,
       qty,

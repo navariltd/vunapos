@@ -458,11 +458,12 @@ def open_session(
 	service_type: str | None = None,
 	customer: str | None = None,
 	guest_count: int = 0,
+	price_list: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.open_session(
-				pos_profile, idempotency_key, tables, service_type, customer, guest_count
+				pos_profile, idempotency_key, tables, service_type, customer, guest_count, price_list
 			)
 		)
 	except Exception as exc:

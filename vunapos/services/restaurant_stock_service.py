@@ -238,10 +238,7 @@ def preview_cart(
 	_append_cart_items(
 		doc,
 		profile,
-		[
-			{"item_code": line.item_code, "qty": line.qty, "uom": line.uom, "item_note": line.note}
-			for line in lines
-		],
+		[{**line, "item_note": line.note} for line in lines],
 	)
 	for row, line in zip(doc.items, lines, strict=True):
 		row.vunapos_line_id = line.line_id
@@ -280,6 +277,7 @@ def validate_cart(
 		floor=resolve_table_floor(profile.name, table),
 	)
 	plan = plan_stock(profile, lines)
+	selected_tracking(profile, lines)
 	check_stock(plan)
 	return {
 		"valid": True,
@@ -288,6 +286,85 @@ def validate_cart(
 			pos_profile, service_type, items, table, customer, price_list, prepared=lines
 		),
 	}
+
+
+def selected_tracking(profile, lines):
+	"""Validate manual selections in stock UOM against the order warehouse."""
+	from vunapos.services.batch_service import validate_serial_allocation
+	from vunapos.services.invoice_service import _manual_batch_allocations, _resolve_item_uom
+
+	selected, serials, totals = {}, set(), defaultdict(float)
+	for line in lines:
+		batches, units = line.get("batch_allocations"), line.get("serial_allocations")
+		if not (batches or units):
+			continue
+		allocations = units or batches
+		if not isinstance(allocations, list) or not all(isinstance(row, dict) for row in allocations):
+			fail("INVALID_TRACKING", _("Provide a list of batch or serial selections."))
+		item = frappe.get_cached_doc("Item", line.item_code)
+		if (
+			line.get("routed_station")
+			or not item.is_stock_item
+			or bool(units) != bool(item.has_serial_no)
+			or (batches and (units or not item.has_batch_no))
+		):
+			fail(
+				"INVALID_TRACKING",
+				_("Cannot select these batches or serial numbers for {0}.").format(item.name),
+			)
+		qty = flt(line.qty) * _resolve_item_uom(item.name, line.uom)[1]
+		entries = []
+		if units:
+			# The validator fills in batch numbers; keep the original retry payload unchanged.
+			for row in validate_serial_allocation(
+				item.name, qty, [dict(unit) for unit in units], warehouse=profile.warehouse
+			):
+				if row["serial_no"] in serials:
+					fail(
+						"DUPLICATE_SERIAL",
+						_("Serial number {0} is already on this order.").format(row["serial_no"]),
+					)
+				serials.add(row["serial_no"])
+				entries.append({"serial_no": row["serial_no"], "batch_no": row.get("batch_no"), "qty": 1})
+		else:
+			for row in _manual_batch_allocations(item.name, qty, profile.warehouse, batches):
+				key = (item.name, row["batch_no"])
+				totals[key] += row["qty"]
+				if totals[key] > row["available_qty"] + 0.000001:
+					fail(
+						"INSUFFICIENT_BATCH",
+						_("Not enough stock in batch {0} for this order.").format(row["batch_no"]),
+					)
+				entries.append({"batch_no": row["batch_no"], "qty": row["qty"]})
+		selected[line.line_id] = entries
+	return selected
+
+
+def _reserve_selection(order, entry, entries):
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+		get_available_qty_to_reserve,
+	)
+
+	row = entry.line.source
+	sre = frappe.get_doc(
+		{
+			"doctype": "Stock Reservation Entry",
+			"item_code": row.item_code,
+			"warehouse": entry.warehouse,
+			"voucher_type": order.doctype,
+			"voucher_no": order.name,
+			"voucher_detail_no": row.name,
+			"company": order.company,
+			"stock_uom": row.stock_uom,
+			"voucher_qty": entry.qty,
+			"available_qty": get_available_qty_to_reserve(row.item_code, entry.warehouse),
+			"reserved_qty": entry.qty,
+			"reservation_based_on": "Serial and Batch",
+			"sb_entries": [{**detail, "warehouse": entry.warehouse} for detail in entries],
+		}
+	)
+	sre.insert(ignore_permissions=True)
+	sre.submit()
 
 
 def reserve_round(order, profile, lines):
@@ -347,18 +424,26 @@ def reserve_round(order, profile, lines):
 		for entry in plan.direct:
 			entry.line.source.reserve_stock = 1
 			entry.line.source.db_set("reserve_stock", 1, update_modified=False)
-		order._create_stock_reservation_entries(
-			items_details=[
-				{
-					"sales_order_item": entry.line.source.name,
-					"warehouse": entry.warehouse,
-					"qty_to_reserve": entry.qty,
-					"conversion_factor": 1,
-				}
-				for entry in plan.direct
-			],
-			notify=False,
-		)
+		automatic = []
+		for entry in plan.direct:
+			selection = (order.flags.restaurant_tracking or {}).get(entry.line.line_id)
+			if selection:
+				_reserve_selection(order, entry, selection)
+			else:
+				automatic.append(entry)
+		if automatic:
+			order._create_stock_reservation_entries(
+				items_details=[
+					{
+						"sales_order_item": entry.line.source.name,
+						"warehouse": entry.warehouse,
+						"qty_to_reserve": entry.qty,
+						"conversion_factor": 1,
+					}
+					for entry in automatic
+				],
+				notify=False,
+			)
 		for entry in plan.direct:
 			reserved = flt(
 				frappe.db.get_value("Sales Order Item", entry.line.source.name, "stock_reserved_qty")

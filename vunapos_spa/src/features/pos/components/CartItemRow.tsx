@@ -299,7 +299,7 @@ export function CartItemRow({
             allowRateChange={Boolean(allowRateChange)}
             currency={currency}
             disabled={itemDisabled}
-            item={item}
+            item={item.pricing_base ? { ...item, ...item.pricing_base } : item}
             onUpdate={(override) => onUpdatePricing(lineId, override)}
           />
           {item.pricing_override ? (

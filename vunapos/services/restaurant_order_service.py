@@ -274,6 +274,12 @@ def _new_lines(items, existing_line_ids=()):
 			_throw(
 				"INVALID_QTY", _("Quantity must be greater than zero"), {"item_code": item.get("item_code")}
 			)
+		if any(item.get(key) for key in ("pricing_override", "batch_allocations", "serial_allocations")):
+			from vunapos.services.profile_service import is_qr_request, require_restaurant_staff
+
+			if is_qr_request():
+				frappe.throw(_("Selling controls are only available to staff."), frappe.PermissionError)
+			require_restaurant_staff()
 		new_id = requested_id or str(uuid4())
 		seen.add(new_id)
 		# Same default as checkout: the item's Sales UOM, else its Stock UOM.
@@ -286,6 +292,9 @@ def _new_lines(items, existing_line_ids=()):
 				uom=uom,
 				note=_clean_note(item.get("note"), _("Item note")),
 				modifiers=item.get("modifiers"),
+				pricing_override=item.get("pricing_override"),
+				batch_allocations=item.get("batch_allocations"),
+				serial_allocations=item.get("serial_allocations"),
 			)
 		)
 	return lines
@@ -635,6 +644,11 @@ def create_order(
 	if not lines:
 		_throw("ITEMS_REQUIRED", _("Add at least one item"))
 	_validate_lines(profile, service_type, table, lines, price_list=price_list, customer=customer)
+	tracking = {}
+	if any(line.get("batch_allocations") or line.get("serial_allocations") for line in lines) and (
+		draft or not restaurant_session
+	):
+		_throw("SESSION_REQUIRED", _("Select tracked stock on a staff restaurant round."))
 	if restaurant_session:
 		from vunapos.services.kitchen_service import route_lines
 		from vunapos.services.restaurant_stock_service import plan_stock
@@ -646,7 +660,10 @@ def create_order(
 			branch=profile.vunapos_branch,
 			floor=resolve_table_floor(profile.name, table),
 		)
+		from vunapos.services.restaurant_stock_service import selected_tracking
+
 		plan_stock(profile, lines)
+		tracking = selected_tracking(profile, lines)
 
 	doc, profile = _build_sales_order_doc(
 		pos_profile=profile.name, customer=customer or None, service_type=service_type, price_list=price_list
@@ -670,10 +687,7 @@ def create_order(
 	_append_cart_items(
 		doc,
 		profile,
-		[
-			{"item_code": line.item_code, "qty": line.qty, "uom": line.uom, "item_note": line.note}
-			for line in lines
-		],
+		[{**line, "item_note": line.note} for line in lines],
 	)
 	for row, line in zip(doc.get("items"), lines, strict=False):
 		row.update(
@@ -710,6 +724,7 @@ def create_order(
 	finally:
 		frappe.flags.vunapos_inserting_session_round = previous_insert
 	if not draft:
+		doc.flags.restaurant_tracking = tracking
 		submit_session_round(doc, restaurant_session, kitchen_routing)
 	if legacy_payload is not None:
 		requests.record(

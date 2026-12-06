@@ -16,6 +16,7 @@ import {
   navigateToRestaurantSession,
 } from "../../../lib/stores/navigationStore";
 import {
+  getItemBatches,
   validateRestaurantCart,
   getRestaurantSession,
   updateRestaurantSession,
@@ -36,6 +37,7 @@ import { newId } from "../ids";
 import { tableSelectionRequired } from "../tableContext";
 import {
   addMenuItem,
+  changeSellingUnit,
   addUnsentUom,
   effectiveHeader,
   newOrderDraft,
@@ -44,6 +46,7 @@ import {
   setContext,
   setHeader,
   type OrderDraft,
+  type UnsentLine,
 } from "../orderDraft";
 import { committedSessionTotal, newSessionRound } from "../sessionDraft";
 import { useRestaurantPricing } from "../hooks/useRestaurantPricing";
@@ -99,6 +102,7 @@ export function SessionScreen({
       ? draft?.restaurant_session
       : undefined);
   const getCall = useFrappePostCall(vunaMethods.getRestaurantSession);
+  const batchesCall = useFrappePostCall(vunaMethods.getItemBatches);
   const openCall = useFrappePostCall(vunaMethods.openRestaurantSession);
   const roundCall = useFrappePostCall(vunaMethods.createSessionRound);
   const recoverCall = useFrappePostCall(vunaMethods.recoverSessionRound);
@@ -205,12 +209,13 @@ export function SessionScreen({
     type?.requires_table,
     activeDraft?.table
   );
+  const priceList = session?.selling_price_list || activeDraft?.price_list;
   const menu = useMenu(
     posProfile,
     type?.name,
     activeDraft?.table,
     session?.customer || header?.customer,
-    session?.selling_price_list,
+    priceList,
     !needsTable && !viewingOrder
   );
   const floor = useFloorPlan(posProfile);
@@ -284,7 +289,7 @@ export function SessionScreen({
     catalogue,
     menu.menu,
     bootstrap.data,
-    session?.selling_price_list,
+    priceList,
     setError,
     visibleDraft !== activeDraft || needsTable || viewingOrder
   );
@@ -304,6 +309,12 @@ export function SessionScreen({
 
   // Validate the entire candidate round, not just the clicked item's recipe:
   // different items/UOMs can consume the same last ingredient.
+  const editSellingLine = (id: string, patch: Pick<Partial<UnsentLine>,
+    "pricing_override" | "batch_allocations" | "serial_allocations" | "trackingNeedsReview">) =>
+    checkedEdit(current => ({
+      ...current,
+      unsent: current.unsent.map(row => row.line_id === id ? { ...row, ...patch } : row),
+    }));
   const checkedEdit = (edit: (current: OrderDraft) => OrderDraft) => {
     setError(null);
     const epoch = cartEditEpoch.current;
@@ -342,7 +353,7 @@ export function SessionScreen({
               customer: effectiveHeader(next).customer,
               items: step.params.items,
               kitchen_routing: next.kitchen_routing,
-              price_list: session?.selling_price_list,
+              price_list: session?.selling_price_list || next.price_list,
             });
             checkedPrices.current.set(next, checked.invoice);
           }
@@ -395,7 +406,7 @@ export function SessionScreen({
           template_item_code: item.item_code,
           pos_profile: posProfile,
           customer: header?.customer || undefined,
-          price_list: session?.selling_price_list || undefined,
+          price_list: priceList || undefined,
         });
         if (request === variantRequest.current)
           setVariants(
@@ -507,6 +518,11 @@ export function SessionScreen({
       setTablePicker(true);
       return;
     }
+    const unconfirmed = activeDraft.unsent.find(row => row.trackingNeedsReview);
+    if (unconfirmed && !pendingPlacement) {
+      setError(`Select the batch or serial numbers again for ${unconfirmed.item_name} after changing its quantity or unit.`);
+      return;
+    }
     const step = planSave(activeDraft)[0];
     if (!step || step.kind !== "create") return;
     inFlight.current = true;
@@ -526,6 +542,7 @@ export function SessionScreen({
         opening: {
           pos_profile: posProfile,
           idempotency_key: `session:${activeDraft.idempotency_key}`,
+          price_list: activeDraft.price_list,
           service_type: activeDraft.service_type,
           tables: activeDraft.table ? [activeDraft.table] : [],
           customer: header?.customer || null,
@@ -973,6 +990,7 @@ export function SessionScreen({
           item &&
           (menu.menu?.modifier_groups?.[item.item_code] ||
             menu.menu?.modifier_groups?.[item.variant_of || ""]);
+        if (line?.trackingNeedsReview) return <p className="px-3 py-2 text-xs text-error">Select the batch or serial numbers again for the new quantity.</p>;
         if (!line || !item || (!groups?.length && !line.modifiers?.length))
           return null;
         return (
@@ -999,14 +1017,24 @@ export function SessionScreen({
       posProfile={posProfile}
       isOnline={navigator.onLine}
       allowCustomerCreation={customerControls.allowCreate}
-      allowRateChange={false}
-      allowDiscountChange={false}
+      warehouse={bootstrap.data?.warehouse}
+      allowRateChange={bootstrap.data?.allow_rate_change}
+      allowDiscountChange={bootstrap.data?.allow_discount_change}
+      allowPriceListSwitching={!session && !activeDraft.restaurant_session && bootstrap.data?.allow_price_list_switching}
+      allowedPriceLists={bootstrap.data?.allowed_price_lists}
+      defaultPriceList={type?.price_list || bootstrap.data?.price_list}
+      selectedPriceList={priceList || undefined}
       onSelectCustomer={(customer) => void selectCustomer(customer)}
       onClearCustomer={() => void selectCustomer(null)}
       onCheckout={() => void send()}
       onClearCart={() => setClearConfirm(true)}
       onHold={() => {}}
-      onSelectPriceList={() => {}}
+      onSelectPriceList={(price_list) => {
+        void checkedEdit(current => ({
+          ...current, price_list,
+          unsent: current.unsent.map(row => ({ ...row, pricing_override: undefined })),
+        })).catch(() => undefined);
+      }}
       onSelectShippingAddress={() => {}}
       onRemoveItem={(id) => {
         cartEditEpoch.current++;
@@ -1016,7 +1044,7 @@ export function SessionScreen({
         await checkedEdit((current) => ({
           ...current,
           unsent: current.unsent.map((row) =>
-            row.line_id === id ? { ...row, qty } : row
+            row.line_id === id ? changeSellingUnit(row, { qty }) : row
           ),
         }));
       }}
@@ -1032,17 +1060,17 @@ export function SessionScreen({
         await checkedEdit((current) => ({
           ...current,
           unsent: current.unsent.map((row) =>
-            row.line_id === id ? { ...row, uom } : row
+            row.line_id === id ? changeSellingUnit(row, { uom }) : row
           ),
         }));
       }}
       onAddItemUom={(id, uom) => checkedEdit(current =>
         addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position === "Top")
       )}
-      onUpdatePricing={async () => {}}
-      onUpdateBatchAllocations={async () => {}}
-      onUpdateSerialAllocations={async () => {}}
-      onLoadBatches={async (item_code) => ({ item_code, batches: [] })}
+      onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
+      onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}
+      onUpdateSerialAllocations={(id, serial_allocations) => editSellingLine(id, { serial_allocations, trackingNeedsReview: false })}
+      onLoadBatches={(item_code) => getItemBatches(batchesCall.call, { item_code, pos_profile: posProfile, warehouse: bootstrap.data?.warehouse })}
     />
   );
   return (
