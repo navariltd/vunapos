@@ -81,11 +81,17 @@ def _validate_table_kitchens(profile, tables):
 
 
 def validate_session(doc):
+	from vunapos.services.customer_group_service import validate_profile_customer_group
+
 	if not doc.flags.restaurant_session_write:
 		_fail("SESSION_MANAGED_OPERATION", _("Manage Restaurant Sessions through the restaurant actions."))
 	if cint(doc.guest_count) < 0:
 		_fail("INVALID_PAX", _("Guests cannot be negative."))
 	profile = frappe.get_cached_doc("POS Profile", doc.pos_profile)
+	# Choosing the guest belongs to the originating till. Settlement is not
+	# a new selection, even when another cashier/profile is billing the visit.
+	if doc.is_new() or doc.has_value_changed("customer"):
+		validate_profile_customer_group(profile, doc.customer)
 	restaurant = profile.vunapos_restaurant
 	require_restaurant_context(restaurant, profile.company, profile.vunapos_branch)
 	if (doc.restaurant, doc.branch, doc.company) != (restaurant, profile.vunapos_branch, profile.company):

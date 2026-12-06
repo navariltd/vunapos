@@ -35,6 +35,7 @@ from vunapos.dto.restaurant import (
 	waiter_name,
 )
 from vunapos.services import restaurant_request_service as requests
+from vunapos.services.customer_group_service import validate_profile_customer_group
 from vunapos.services.floor_plan_service import (
 	TABLE_DOCTYPE,
 	is_floor_plan_manager,
@@ -530,6 +531,7 @@ def _change_header(doc, profile, customer=None, service_type_changed=False):
 	previous_customer = doc.customer
 	customer_changed = bool(customer) and customer != doc.customer
 	if customer_changed:
+		validate_profile_customer_group(profile, customer)
 		_set_customer(doc, customer)
 	reprice = customer_changed or service_type_changed
 	if reprice:
@@ -621,6 +623,8 @@ def create_order(
 		if table and table not in [row.table for row in session.tables if not row.released_at]:
 			_throw("SESSION_CONTEXT_MISMATCH", _("Table is not assigned to this session."))
 		_validate_table_kitchens(profile, [row.table for row in session.tables if not row.released_at])
+	else:
+		validate_profile_customer_group(profile, customer or profile.customer)
 	table = _validate_table(profile, service_type_row, table or None, restaurant_session=restaurant_session)
 	# A Sales Order cannot be submitted without lines.
 	from vunapos.services.restaurant_availability_service import lock_branch

@@ -806,6 +806,16 @@ class TestRestaurantBilling(IntegrationTestCase):
 		).insert()
 		profile = frappe.copy_doc(self.profile)
 		profile.set("__newname", f"_Test Billing Till {self.token}")
+		# The cashier's own walk-in group must not invalidate the waiter's existing guest.
+		group = frappe.get_doc(
+			{
+				"doctype": "Customer Group",
+				"customer_group_name": f"Billing guests {self.token}",
+				"parent_customer_group": "All Customer Groups",
+			}
+		).insert()
+		profile.set("customer_groups", [{"customer_group": group.name}])
+		profile.vunapos_default_customer_group = group.name
 		profile.selling_price_list = price_list.name
 		profile.allow_rate_change = 0
 		profile.set("applicable_for_users", [])

@@ -441,6 +441,33 @@ class TestCustomerCreate(IntegrationTestCase):
 		self.assertFalse(blocked["ok"], blocked)
 		self.assertEqual(frappe.db.get_value(key[0], key[1], "customer"), allowed)
 
+	def test_restaurant_guest_changes_follow_the_opening_profile(self):
+		from uuid import uuid4
+
+		from vunapos.api import restaurant
+		from vunapos.tests.helpers import TEST_COUNTER_SERVICE
+
+		ensure_open_pos_opening_entry(self.restaurant)
+		allowed = _customer(f"{GROUP_NODE} Leaf")
+		outside = _customer(GROUP_B)
+		self._set_customer_groups(self.restaurant, [GROUP_NODE], default=f"{GROUP_NODE} Leaf")
+
+		def open_for(customer):
+			return restaurant.open_session(
+				self.restaurant, str(uuid4()), customer=customer, service_type=TEST_COUNTER_SERVICE
+			)
+
+		blocked = open_for(outside)
+		self.assertFalse(blocked["ok"], blocked)
+		self.assertIn("Customer Groups", blocked["errors"][0]["message"])
+		opened = open_for(allowed)
+		self.assertTrue(opened["ok"], opened)
+		session = opened["data"]["name"]
+		blocked = restaurant.update_session(session, customer=outside)
+		self.assertFalse(blocked["ok"], blocked)
+		self.assertIn("Customer Groups", blocked["errors"][0]["message"])
+		self.assertEqual(frappe.db.get_value("Restaurant Session", session, "customer"), allowed)
+
 	def test_similar_name_suggestions_follow_the_profile_customer_groups(self):
 		in_a = _customer(GROUP_A, "Lookalike")
 		in_b = _customer(GROUP_B, "Lookalike")
