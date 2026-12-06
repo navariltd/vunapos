@@ -9,8 +9,7 @@ import {
 } from "../lib/stores/navigationStore";
 import { RequestPage } from "../features/stock/RequestPage";
 import { StockOperationsPage } from "../features/stock/StockOperationsPage";
-import { stockMethods, type StockCapabilities } from "../features/stock/types";
-import { unwrapVunaResponse } from "../services/vunaApi";
+import { useStockAccess } from "../features/stock/useStockAccess";
 import { InstallPrompt } from "../components/InstallPrompt";
 import { PrintFeedback } from "../components/PrintFeedback";
 import { POSHomePage } from "../features/pos/POSHomePage";
@@ -68,37 +67,7 @@ function AuthenticatedApp() {
     value: WorkspaceMode;
   } | null>(null);
   const activePage = useNavigationStore((state) => state.activePage);
-  const { call: loadStockCapabilities } = useFrappePostCall(
-    stockMethods.capabilities
-  );
-  const [stockAccess, setStockAccess] = useState<{
-    scope: string;
-    data: StockCapabilities;
-  } | null>(null);
-  const stockScope = JSON.stringify([
-    bootstrap.data?.current_user,
-    bootstrap.data?.pos_profile,
-    bootstrap.data?.warehouse,
-  ]);
-  const stock = stockAccess?.scope === stockScope ? stockAccess.data : null;
-  useEffect(() => {
-    if (!bootstrap.data?.pos_profile) return;
-    let cancelled = false;
-    void loadStockCapabilities({ pos_profile: bootstrap.data.pos_profile })
-      .then((value) => {
-        if (!cancelled)
-          setStockAccess({
-            scope: stockScope,
-            data: unwrapVunaResponse<StockCapabilities>(value),
-          });
-      })
-      .catch(() => {
-        if (!cancelled) setStockAccess(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [bootstrap.data?.pos_profile, stockScope, loadStockCapabilities]);
+  const { stock, stockScope } = useStockAccess(bootstrap.data);
   const [salesperson, setSalesperson] = useState<{
     name: string;
     displayName: string;

@@ -52,11 +52,13 @@ export function isRestaurantPageAllowed(
   features?: {
     allowCustomerPayments?: boolean;
     allowCustomerManagement?: boolean;
+    allowStockReceiving?: boolean;
     kitchenOnly?: boolean;
     canManageShift?: boolean;
   }
 ) {
   if (features?.kitchenOnly) return page === "Kitchen" || page === "Profile";
+  if (page === "End Transit") return features?.allowStockReceiving === true;
   if (page === "Close Shift") return features?.canManageShift ?? canTakePayment;
   if (page === "Payments") return features?.allowCustomerPayments !== false;
   if (page === "Customers") return features?.allowCustomerManagement !== false;

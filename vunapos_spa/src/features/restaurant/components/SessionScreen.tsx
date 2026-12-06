@@ -144,7 +144,10 @@ export function SessionScreen({
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
   const [tableAction, setTableAction] = useState<"join" | "transfer">("join");
   const [roundsOpen, setRoundsOpen] = useState(false);
-  const [addingToSession, setAddingToSession] = useState<string | null>(null);
+  const [addingToSession, setAddingToSession] = useState<string | null>(() =>
+    sessionName && draft?.restaurant_session === sessionName && draft.unsent.length && window.history?.state?.resumeRound
+      ? sessionName : null
+  );
   const viewingOrder = Boolean(
     sessionName && addingToSession !== sessionName && !pendingPlacement
   );
@@ -212,7 +215,8 @@ export function SessionScreen({
   const status = useTableStatus(posProfile);
   const currency = session?.currency || bootstrap.data?.currency;
   const guard = useUnsavedChangesGuard(
-    Boolean(activeDraft?.unsent.length) || busy
+    Boolean(activeDraft?.unsent.length) || busy || checkingCart,
+    !busy && !checkingCart && !storageError && !pendingPlacement
   );
 
   useEffect(() => {
