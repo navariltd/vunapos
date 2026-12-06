@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect } from "react";
 import { FrappeContext } from "frappe-react-sdk";
+import { Button } from "../../../components/ui/Button";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { useKitchenSound } from "../hooks/useKitchenSound";
 import {
@@ -38,15 +39,12 @@ export function WaiterReadyAlerts({
     return subscribeWaiterReady(socket, user, onReady);
   }, [socket, user, onReady]);
 
+  if (!sound.configured || sound.enabled) return null;
   return (
     <div className="flex items-center gap-1">
-      <span role="status" className="text-xs text-on-surface-variant">
-        {sound.configured
-          ? sound.enabled
-            ? "Ready alerts on"
-            : "Tap anywhere to activate ready alerts"
-          : "Ready sound disabled in settings"}
-      </span>
+      <Button variant="ghost" size="sm" title="Enable sound for food-ready alerts" onClick={() => void sound.enable()}>
+        Enable sound
+      </Button>
       {sound.error ? (
         <span
           role="alert"
