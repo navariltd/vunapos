@@ -25,7 +25,7 @@ import {
   vunaMethods,
 } from "../../../services/vunaApi";
 import { useBootstrapData } from "../../pos/hooks/useBootstrapData";
-import { formatCurrency, normalizeDefaultCustomer } from "../../pos/utils";
+import { formatCurrency, isCatalogueItemOutOfStock, normalizeDefaultCustomer } from "../../pos/utils";
 import type { ItemDTO, CustomerDTO, InvoiceDTO } from "../../pos/types";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { useFloorPlan } from "../hooks/useFloorPlan";
@@ -36,6 +36,7 @@ import { newId } from "../ids";
 import { tableSelectionRequired } from "../tableContext";
 import {
   addMenuItem,
+  addUnsentUom,
   effectiveHeader,
   newOrderDraft,
   planSave,
@@ -46,6 +47,7 @@ import {
 } from "../orderDraft";
 import { committedSessionTotal, newSessionRound } from "../sessionDraft";
 import { useRestaurantPricing } from "../hooks/useRestaurantPricing";
+import { useMenuAutoAdd } from "../hooks/useMenuAutoAdd";
 import { useOrderDraftStore } from "../stores/orderDraftStore";
 import { Sheet } from "../../../components/ui/Sheet";
 import { TablePlanPicker } from "./TablePlanPicker";
@@ -460,6 +462,24 @@ export function SessionScreen({
     );
   };
 
+  const readOnly =
+    busy || checkingCart || Boolean(pendingPlacement) ||
+    Boolean(session && (session.status !== "Open" || session.kiosk_status === "Awaiting Payment" || session.qr_status === "Pending"));
+  const singleMatch = visibleItems.length === 1 ? visibleItems[0] : null;
+  const canSearchToAdd =
+    bootstrap.data?.automatically_add_filtered_item_to_cart &&
+    query.trim() && activeDraft && invoice && (!sessionName || session) &&
+    !needsTable && !viewingOrder && !readOnly && !pending &&
+    !menu.isLoading && !menu.error && !cameraOpen && !template && !customizing &&
+    !tablePicker && !routingIssue && !clearConfirm;
+  const autoAddCode = canSearchToAdd && singleMatch && !singleMatch.ordering_paused &&
+    !isCatalogueItemOutOfStock(singleMatch) ? singleMatch.item_code : null;
+  useMenuAutoAdd(query, autoAddCode, () => {
+    if (!singleMatch || !autoAddCode) return;
+    setQuery("");
+    void addItem(singleMatch);
+  });
+
   const scan = (value: string) => {
     if (needsTable) {
       setTablePicker(true);
@@ -468,8 +488,10 @@ export function SessionScreen({
     const item = menu.menu?.items.find(
       (row) => row.item_code === value || row.barcode === value
     );
-    if (item) void addItem(item);
-    else setQuery(value);
+    if (item) {
+      setQuery("");
+      if (!readOnly) void addItem(item);
+    } else setQuery(value);
   };
 
   const send = async (kitchenRouting?: Record<string, string>) => {
@@ -714,16 +736,6 @@ export function SessionScreen({
           ) : undefined
         }
       />
-    );
-  const readOnly =
-    busy ||
-    checkingCart ||
-    Boolean(pendingPlacement) ||
-    Boolean(
-      session &&
-        (session.status !== "Open" ||
-          session.kiosk_status === "Awaiting Payment" ||
-          session.qr_status === "Pending")
     );
   const billAction =
     session &&
@@ -1024,6 +1036,9 @@ export function SessionScreen({
           ),
         }));
       }}
+      onAddItemUom={(id, uom) => checkedEdit(current =>
+        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position === "Top")
+      )}
       onUpdatePricing={async () => {}}
       onUpdateBatchAllocations={async () => {}}
       onUpdateSerialAllocations={async () => {}}
@@ -1190,7 +1205,10 @@ export function SessionScreen({
             window.localStorage.setItem("vunapos.catalogue-view", value);
           }}
           onAddItem={(item) => {
-            if (!readOnly) void addItem(item);
+            if (!readOnly) {
+              if (autoAddCode) setQuery("");
+              void addItem(item);
+            }
           }}
           onScan={scan}
           onOpenCamera={() => {

@@ -166,6 +166,15 @@ export function setUnsentQty(draft: OrderDraft, lineId: string, qty: number): Or
 	return { ...draft, unsent: draft.unsent.map((line) => (line.line_id === lineId ? { ...line, qty: value } : line)) };
 }
 
+export function addUnsentUom(draft: OrderDraft, sourceId: string, uom: string, newLineId: () => string, atTop: boolean): OrderDraft {
+	const source = draft.unsent.find(row => row.line_id === sourceId);
+	if (!source) throw new Error("This order line has changed. Review the cart.");
+	if (draft.unsent.some(row => row.item_code === source.item_code && row.uom === uom))
+		throw new Error(`${source.item_name} is already in the cart using ${uom}.`);
+	const line = { ...source, line_id: newLineId(), qty: 1, uom, note: "" };
+	return { ...draft, unsent: atTop ? [line, ...draft.unsent] : [...draft.unsent, line] };
+}
+
 export function setUnsentNote(draft: OrderDraft, lineId: string, note: string): OrderDraft {
 	const value = note.slice(0, MAX_NOTE_LENGTH);
 	return { ...draft, unsent: draft.unsent.map((line) => (line.line_id === lineId ? { ...line, note: value } : line)) };

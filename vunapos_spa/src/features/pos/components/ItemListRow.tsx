@@ -3,7 +3,7 @@ import { Loader2, Plus } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import type { ItemDTO } from "../types";
-import { formatAvailableStock } from "../utils";
+import { formatAvailableStock, isCatalogueItemOutOfStock } from "../utils";
 import { ItemTaxLabel, ItemTaxPrice } from "./ItemTaxPrice";
 import { StockBalanceInfo } from "./StockBalanceInfo";
 
@@ -26,14 +26,7 @@ export const ItemListRow = memo(function ItemListRow({
   onAdd,
   pending,
 }: ItemListRowProps) {
-  const outOfStock =
-    !item.is_qsr &&
-    !item.has_variants &&
-    !item.is_product_bundle &&
-    Boolean(item.is_stock_item ?? true) &&
-    !item.allow_negative_stock &&
-    item.actual_qty !== undefined &&
-    Number(item.actual_qty || 0) <= 0;
+  const outOfStock = isCatalogueItemOutOfStock(item);
   const isDisabled =
     disabled || item.ordering_paused || (outOfStock && !ignoreStock);
 
