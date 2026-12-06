@@ -25,11 +25,16 @@ def _access(pos_profile, purpose="kitchen"):
 		frappe.throw(_("Sign in to use kitchen printing."), frappe.PermissionError)
 	if purpose == "retail":
 		from vunapos.services.profile_service import resolve_pos_profile
+		from vunapos.setup.utils import CASHIER_ROLE
 
 		profile = resolve_pos_profile(pos_profile)
 		printer = (profile.get("vunapos_retail_receipt_printer") or "").strip()
-		if not printer or profile.get("vunapos_pos_mode") == "Restaurant":
-			frappe.throw(_("Retail auto-print is disabled for this profile."), frappe.PermissionError)
+		if not printer:
+			frappe.throw(
+				_("No customer receipt printer is configured for this profile."), frappe.PermissionError
+			)
+		if profile.get("vunapos_pos_mode") == "Restaurant" and CASHIER_ROLE not in frappe.get_roles():
+			frappe.throw(_("Only a cashier can auto-print restaurant receipts."), frappe.PermissionError)
 		return {printer}
 	if purpose != "kitchen":
 		frappe.throw(_("Unknown printer purpose."), frappe.PermissionError)

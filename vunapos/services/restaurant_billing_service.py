@@ -765,7 +765,7 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 					"This visit's bill was cancelled. A manager must review the original bill and any payment before further correction."
 				),
 			)
-		return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
+		return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc), "submitted_now": False}
 	if session.status != "Open":
 		fail("SESSION_NOT_OPEN", _("This visit cannot be billed."))
 	# Fail before manufacturing or taking payment when the cashier has not verified.
@@ -880,7 +880,11 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 			options.get("salesperson_token"), profile, "salesperson", options.get("salesperson")
 		)
 	session.reload()
-	return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
+	return {
+		"session": session_to_dict(session),
+		"invoice": invoice_to_dict(doc),
+		"submitted_now": doc.docstatus == 1,
+	}
 
 
 def on_submit(doc, method=None):

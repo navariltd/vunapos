@@ -6,7 +6,7 @@ const inFlight = new Set<string>();
 
 // Only checkout on the originating till calls this function. A queue broadcast
 // is shared by all registers and must never by itself cause a receipt to print.
-export async function autoPrintRetailReceipt(
+export async function autoPrintCheckoutReceipt(
   { invoice, printPayload }: SubmitCartResult,
   profile: string,
   printer: string,

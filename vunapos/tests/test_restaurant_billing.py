@@ -235,6 +235,8 @@ class TestRestaurantBilling(IntegrationTestCase):
 		second = self._checkout(preview)
 		self.assertTrue(second["ok"], second)
 		self.assertEqual(first["data"]["invoice"]["name"], second["data"]["invoice"]["name"])
+		self.assertTrue(first["data"]["submitted_now"])
+		self.assertFalse(second["data"]["submitted_now"])
 		self.assertEqual(frappe.db.count("Sales Invoice", {"vunapos_restaurant_session": self.session}), 1)
 
 	def test_changed_round_set_requires_a_new_bill_review(self):
@@ -341,6 +343,7 @@ class TestRestaurantBilling(IntegrationTestCase):
 			response = self._checkout()
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(response["data"]["invoice"]["docstatus"], 0)
+		self.assertFalse(response["data"]["submitted_now"])
 		self.assertEqual(response["data"]["session"]["status"], "Settling")
 		ticket = self._tickets()[0]
 		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", ticket, "status"), "Ready")

@@ -11,6 +11,7 @@ import { useGatewayPayments } from "../../pos/hooks/useGatewayPayments";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { formatCurrency, getPaymentModes } from "../../pos/utils";
 import { printHtml } from "../../../lib/printHtml";
+import { autoPrintCheckoutReceipt } from "../../../services/checkoutPrinting";
 import {
   checkoutSession,
   confirmKioskPayment,
@@ -184,7 +185,16 @@ export function SessionBill({
             }`
           : `Bill ${result.invoice.name} saved for workflow approval. The tables remain occupied.`,
       });
-      if (kioskConfirm && result.invoice.docstatus === 1) {
+      const printer = bootstrap?.retail_receipt_printer;
+      if (result.submitted_now && result.invoice.docstatus === 1 && printer) {
+        // Dispatch from this billing till only; never from a visit refresh or KDS update.
+        void autoPrintCheckoutReceipt(
+          { invoice: result.invoice, printPayload: null }, posProfile, printer, bootstrap?.print_format
+        ).catch((cause: unknown) => toast({
+          type: "error",
+          message: `Bill ${result.invoice.name} is submitted, but receipt delivery wasn't confirmed. ${cause instanceof Error ? cause.message : ""} Check the printer before reprinting from Sales History.`,
+        }));
+      } else if (!printer && kioskConfirm && result.invoice.docstatus === 1 && result.submitted_now !== false) {
         try {
           const receipt = await renderInvoice(printCall.call, {
             invoice_doctype: result.invoice.doctype || "Sales Invoice",

@@ -20,7 +20,7 @@ import {
   navigateToPosPage,
   useNavigationStore,
 } from "../../lib/stores/navigationStore";
-import { autoPrintRetailReceipt } from "../../services/retailPrinting";
+import { autoPrintCheckoutReceipt } from "../../services/checkoutPrinting";
 import { printHtml } from "../../lib/printHtml";
 import {
   getItemDetails,
@@ -961,7 +961,7 @@ export function POSHomePage({
       }
       const receiptPrinter = bootstrap.data?.retail_receipt_printer;
       if (result && receiptPrinter && bootstrap.data?.pos_profile) {
-        void autoPrintRetailReceipt(result, bootstrap.data.pos_profile, receiptPrinter, bootstrap.data.print_format)
+        void autoPrintCheckoutReceipt(result, bootstrap.data.pos_profile, receiptPrinter, bootstrap.data.print_format)
           .catch((error: unknown) => {
             setPageError(`Auto-print could not confirm delivery for ${result.invoice.name}. ${error instanceof Error ? error.message : ""} Check the printer and use Print receipt in Sales History once submitted.`);
           });

@@ -335,11 +335,11 @@ def custom_field_definitions():
 			},
 			{
 				"fieldname": "vunapos_retail_receipt_printer",
-				"label": "Retail Auto-print Printer",
+				"label": "Customer Receipt Printer",
 				"fieldtype": "Data",
 				"insert_after": "print_format",
-				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
-				"description": "Enter the exact QZ Tray printer name for submitted retail invoices and sales orders. Leave blank to use the print dialog.",
+				"depends_on": None,
+				"description": "Enter the exact QZ Tray printer name to auto-print customer receipts after checkout. Leave blank to turn off automatic QZ printing.",
 			},
 			{
 				"fieldname": "vunapos_stock_operations_section",
