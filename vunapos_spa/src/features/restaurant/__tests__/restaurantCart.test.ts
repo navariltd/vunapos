@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRestaurantPreview, restaurantCart } from "../restaurantCart";
-import { addMenuItem, newOrderDraft } from "../orderDraft";
+import { addMenuItem, newOrderDraft, setUnsentQty, splitUnsentLine } from "../orderDraft";
 import type { InvoiceDTO, ItemDTO } from "../../pos/types";
 import type { MenuDTO } from "../types";
 
@@ -209,4 +209,33 @@ describe("shared restaurant cart presentation", () => {
     expect(current.unsent).toHaveLength(2);
     expect(current.unsent.map((row) => row.uom)).toEqual(["Cup", "Pot"]);
   });
+});
+
+
+it("preserves selling and converted stock quantities with distinct split cart rows", () => {
+  const current = setUnsentQty(draft(), "line-1", 6);
+  current.unsent[0].uom = "Pot";
+  const before = restaurantCart(current, [item]);
+  const after = restaurantCart(splitUnsentLine(current, "line-1", "split"), [item]);
+  expect(after.items.map((row) => row.row_name)).toEqual(["line-1", "split"]);
+  expect(after.items.map((row) => [row.qty, row.uom, row.conversion_factor])).toEqual([[5, "Pot", 3], [1, "Pot", 3]]);
+  expect(after.items.reduce((sum, row) => sum + row.qty, 0)).toBe(6);
+  expect(after.items.reduce((sum, row) => sum + row.qty * (row.conversion_factor || 1), 0)).toBe(18);
+  expect(after.totals).toEqual(before.totals);
+});
+
+it("folds authoritative add-ons into their own split parent and keeps server totals", () => {
+  const current = splitUnsentLine(setUnsentQty(draft(), "line-1", 2), "line-1", "split");
+  const local = restaurantCart(current, [item]);
+  const preview: InvoiceDTO = {
+    ...local,
+    items: local.items.flatMap((row) => [
+      { ...row, rate: 100, price_list_rate: 100, amount: 100 },
+      { ...row, row_name: `${row.row_name}-addon`, restaurant_parent_line_id: row.row_name, item_code: "Milk", qty: 2, rate: 10, price_list_rate: 10, amount: 20 },
+    ]),
+    totals: { net_total: 240, grand_total: 278.4, total_taxes_and_charges: 38.4 },
+  };
+  const result = applyRestaurantPreview(local, preview);
+  expect(result.items.map((row) => [row.row_name, row.qty, row.rate, row.amount])).toEqual([["line-1", 1, 120, 120], ["split", 1, 120, 120]]);
+  expect(result.totals).toBe(preview.totals);
 });

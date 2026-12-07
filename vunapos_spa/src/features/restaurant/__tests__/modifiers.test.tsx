@@ -8,6 +8,7 @@ import {
   planSave,
   removeUnsent,
   setUnsentQty,
+  splitUnsentLine,
 } from "../orderDraft";
 import { restaurantCart } from "../restaurantCart";
 import type { ModifierGroupDTO, SelectedModifier } from "../types";
@@ -151,4 +152,21 @@ describe("restaurant modifier choices", () => {
     expect(html).toContain("Confirm choices");
     expect(html).toContain("disabled");
   });
+});
+
+
+it("copies split modifier selections and sends only identifiers for each parent line", () => {
+  let current = setUnsentQty(addMenuItem(draft(), { ...baseItem, modifiers: selected }, () => "parent"), "parent", 2);
+  const before = restaurantCart(current, [baseItem], { modifier_groups: { Tea: groups } });
+  current = splitUnsentLine(current, "parent", "split");
+  const after = restaurantCart(current, [baseItem], { modifier_groups: { Tea: groups } });
+  expect(after.items.map((row) => row.amount)).toEqual([175, 175]);
+  expect(after.totals).toEqual(before.totals);
+  const step = planSave(current)[0];
+  if (step.kind !== "create") throw new Error("Expected create");
+  expect(step.params.items).toEqual(["parent", "split"].map((line_id) => ({ line_id, item_code: "Tea", qty: 1, uom: "Cup", modifiers: [{ group: "Milk", option: "extra" }] })));
+  current.unsent[1].modifiers![0].option = "plain";
+  expect(current.unsent[0].modifiers).toEqual(selected);
+  const grouped = addMenuItem(current, { ...baseItem, modifiers: selected }, () => "unused");
+  expect(grouped.unsent.map((row) => row.qty)).toEqual([2, 1]);
 });
