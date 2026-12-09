@@ -10,7 +10,7 @@ vi.mock("frappe-react-sdk", () => ({ FrappeContext: createContext(null) }));
 describe("waiter ready sound control", () => {
   it("removes the prompt once the browser accepts activation", async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    const resume = vi.fn().mockRejectedValueOnce(new Error("Gesture required")).mockResolvedValue(undefined);
+    const resume = vi.fn().mockRejectedValueOnce(new Error("Gesture required")).mockRejectedValueOnce(new Error("Blocked")).mockResolvedValue(undefined);
     vi.stubGlobal("AudioContext", class {
       state = "running";
       resume = resume;
@@ -20,7 +20,10 @@ describe("waiter ready sound control", () => {
     const root = createRoot(node);
     try {
       await act(async () => root.render(<WaiterReadyAlerts user="waiter@example.com" />));
-      expect(node.querySelector("button")?.textContent).toBe("Enable sound");
+      expect(node.textContent).toBe("Enable sound");
+      expect(node.querySelector('[role="status"]')).toBeNull();
+      await act(async () => node.querySelector("button")!.click());
+      expect(node.textContent).toBe("Retry sound");
       await act(async () => node.querySelector("button")!.click());
       expect(node.innerHTML).toBe("");
     } finally {
@@ -47,5 +50,8 @@ describe("waiter ready sound control", () => {
     expect(html).toContain("<button");
     expect(html).toContain(">Enable sound</button>");
     expect(html).not.toContain('role="alert"');
+  });
+  it("does not duplicate the kitchen activation prompt on the KDS", () => {
+    expect(renderToStaticMarkup(<WaiterReadyAlerts user="waiter" showActivation={false} />)).toBe("");
   });
 });

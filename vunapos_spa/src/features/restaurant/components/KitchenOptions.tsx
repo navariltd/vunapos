@@ -60,6 +60,12 @@ export function KitchenOptions({
             />
             Include completed
           </label>
+          <details>
+            <summary className="min-h-10 cursor-pointer rounded-md px-3 py-2 hover:bg-surface-container">Sound</summary>
+            <p className="px-3 pb-2 text-xs text-on-surface-variant">
+              {sound.configured ? "If alerts are silent, unmute this tab and allow sound for this site in your browser." : "Sound is disabled in POS settings."}
+            </p>
+          </details>
           {canManageAvailability && sound.configured && (
             <button
               type="button"

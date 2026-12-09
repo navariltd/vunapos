@@ -184,13 +184,6 @@ export function KitchenPage({
           </span>
         )}
         <div ref={printerControlsRef} className="contents" />
-        <span role="status" className="text-xs text-on-surface-variant">
-          {!sound.configured
-            ? "Sound disabled in settings"
-            : sound.enabled
-            ? "Sound on"
-            : "Tap anywhere to activate sound"}
-        </span>
         <label className="text-sm">
           <span className="sr-only">Kitchen station</span>
           <select
@@ -235,11 +228,6 @@ export function KitchenPage({
           <RefreshCw className="size-4" />
         </Button>
       </header>
-      {sound.error ? (
-        <p role="alert" className="mb-3 text-sm text-error">
-          {sound.error}
-        </p>
-      ) : null}
       {result.data?.stations
         .filter(
           (row) => row.ordering_paused && (!station || row.name === station)
