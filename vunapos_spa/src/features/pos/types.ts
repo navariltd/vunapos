@@ -331,6 +331,7 @@ export type ItemDTO = {
 	variant_based_on?: string | null;
 	variant_of?: string | null;
 	barcode?: string | null;
+	barcodes?: string[];
 	scan_tracking?: {
 		type: "serial" | "batch";
 		serial_no?: string | null;

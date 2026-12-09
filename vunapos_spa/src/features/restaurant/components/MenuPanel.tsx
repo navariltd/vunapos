@@ -1,3 +1,4 @@
+import { searchCatalogue } from "../../../lib/catalogueSearch";
 import { useState } from "react";
 import { LayoutGrid, List, Search } from "lucide-react";
 
@@ -58,12 +59,9 @@ export function MenuPanel({
   }
 
   const activeCategory = menu.categories.some((row) => row.item_group === category) ? category : ALL;
-  const needle = query.trim().toLowerCase();
-  const visible = menu.items.filter(
-    (item) =>
-      (activeCategory === ALL || item.menu_category === activeCategory) &&
-      (!needle || item.item_name.toLowerCase().includes(needle) || item.item_code.toLowerCase().includes(needle)),
-  );
+  const visible = searchCatalogue(menu.items.filter(
+    (item) => activeCategory === ALL || item.menu_category === activeCategory
+  ), query);
   const orderable = visible.filter((item) => !item.has_variants);
   const templates = visible.filter((item) => item.has_variants);
 

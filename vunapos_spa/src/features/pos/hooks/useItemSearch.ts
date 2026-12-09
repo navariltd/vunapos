@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import type { ItemDTO } from "../types";
+import { catalogueMatch, searchCatalogue } from "../../../lib/catalogueSearch";
 import { itemRepository } from "../../../lib/repositories/itemRepository";
 import { profileRepository } from "../../../lib/repositories/profileRepository";
 import { useRuntimeCacheStore } from "../../../lib/stores/runtimeCacheStore";
@@ -12,7 +13,7 @@ import { searchItems } from "../../../services/vunaApi";
 export function useItemSearch(query: string, priceList?: string, includeUnavailable = false) {
 	const searchCall = useFrappePostCall("vunapos.api.item.search_items");
 	const [debouncedQuery, setDebouncedQuery] = useState(query);
-	const [items, setItems] = useState<ItemDTO[]>();
+	const [result, setResult] = useState<{ query: string; items: ItemDTO[] }>();
 	const revision = useRuntimeCacheStore((state) => state.revision);
 	const catalogueReady = useRuntimeCacheStore((state) => state.catalogueReady);
 
@@ -28,12 +29,15 @@ export function useItemSearch(query: string, priceList?: string, includeUnavaila
 		let cancelled = false;
 		void profileRepository.getActive().then(async (profile) => {
 			const localRows = await itemRepository.search(debouncedQuery, 60, {
-				 hideUnavailable: Boolean(profile?.hide_unavailable_items) && !includeUnavailable,
+				hideUnavailable: Boolean(profile?.hide_unavailable_items) && !includeUnavailable,
 			});
 			// Normal item/name searches stay entirely in the hydrated catalogue. Use
 			// the server only when the local catalogue cannot resolve the query,
 			// which is the common case for serial and batch identifiers.
-			if (!debouncedQuery.trim() || !profile?.name || localRows.length) return localRows;
+			if (!debouncedQuery.trim() || !profile?.name) return localRows;
+			// A capped bootstrap may omit an exact barcode or a second partial
+			// match. Resolve the complete query before enabling single-match add.
+			if (localRows.some((row) => catalogueMatch(row, debouncedQuery) !== "suggestion") && await itemRepository.count() < 500) return localRows;
 			try {
 				const serverRows = await searchItems(searchCall.call, {
 					query: debouncedQuery,
@@ -50,22 +54,22 @@ export function useItemSearch(query: string, priceList?: string, includeUnavaila
 					})
 					: serverRows;
 				const merged = new Map(
-					[...localRows, ...visibleServerRows].map((row) => [row.item_code, row]),
+					[...visibleServerRows, ...localRows].map((row) => [row.item_code, row]),
 				);
-				return Array.from(merged.values()).slice(0, 60);
+				return searchCatalogue(Array.from(merged.values()), debouncedQuery, true).slice(0, 60);
 			} catch {
 				return localRows;
 			}
 		}).then((rows) => {
-			if (!cancelled) setItems(rows as ItemDTO[]);
+			if (!cancelled) setResult({ query: debouncedQuery, items: rows as ItemDTO[] });
 		});
 		return () => { cancelled = true; };
 	}, [debouncedQuery, includeUnavailable, priceList, revision, searchCall.call]);
 
 	return {
 		error: null as string | null,
-		isLoading: query !== debouncedQuery || items === undefined || (!catalogueReady && items.length === 0),
-		items: (items ?? []) as ItemDTO[],
+		isLoading: query !== result?.query || (!catalogueReady && !result?.items.length),
+		items: result?.items ?? [],
 		reload: () => { },
 	};
 }

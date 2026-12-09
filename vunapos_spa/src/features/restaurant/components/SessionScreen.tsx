@@ -1,3 +1,4 @@
+import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartPanel } from "../../pos/components/CartPanel";
@@ -296,15 +297,9 @@ export function SessionScreen({
   const invoice = pricing.invoice;
   const checkedPrices = useRef(new WeakMap<OrderDraft, InvoiceDTO>());
   const visibleItems = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (menu.menu?.items || []).filter(
-      (item) =>
-        (!category || item.menu_category === category) &&
-        (!needle ||
-          `${item.item_code} ${item.item_name} ${item.barcode || ""}`
-            .toLowerCase()
-            .includes(needle))
-    );
+    return searchCatalogue((menu.menu?.items || []).filter(
+      (item) => !category || item.menu_category === category
+    ), query);
   }, [menu.menu, category, query]);
 
   // Validate the entire candidate round, not just the clicked item's recipe:
@@ -484,6 +479,7 @@ export function SessionScreen({
     !menu.isLoading && !menu.error && !cameraOpen && !template && !customizing &&
     !tablePicker && !routingIssue && !clearConfirm;
   const autoAddCode = canSearchToAdd && singleMatch && !singleMatch.ordering_paused &&
+    !requiresManualSelection(singleMatch, query) &&
     !isCatalogueItemOutOfStock(singleMatch) ? singleMatch.item_code : null;
   useMenuAutoAdd(query, autoAddCode, () => {
     if (!singleMatch || !autoAddCode) return;
