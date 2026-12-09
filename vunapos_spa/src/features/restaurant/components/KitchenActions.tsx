@@ -383,39 +383,6 @@ export function KitchenActions({
         </div>
       )}
       {showCancel ? children : <div className="contents" inert={Boolean(startOverlay)}>{children}</div>}
-      {showCancel ? (
-        <div className="mt-2">
-          <CancelOrderItems
-            order={ticket.sales_order}
-            allowed={Boolean(ticket.can_cancel_order)}
-            onChanged={onChanged}
-          />
-          <RecordWaste
-            key={`${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_record_waste)}
-            onChanged={onChanged}
-          />
-          <RemakeItems
-            key={`remake:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_remake)}
-            onChanged={onChanged}
-          />
-          <RejectPreparedItems
-            key={`rejection:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_reject)}
-            onChanged={onChanged}
-          />
-          <StopPreparation
-            key={`stop:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_stop_preparation)}
-            onChanged={onChanged}
-          />
-        </div>
-      ) : null}
       {saved.error ? (
         <p role="alert" className="mb-2 text-sm text-error">
           {saved.error}
@@ -490,6 +457,40 @@ export function KitchenActions({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {showCancel && (ticket.can_cancel_order || ticket.can_record_waste || ticket.can_remake || ticket.can_reject || ticket.can_stop_preparation) ? (
+        <details className="mt-3 border-t border-outline-variant pt-3">
+          <summary className="cursor-pointer py-2 text-sm font-medium">Preparation exceptions</summary>
+          <CancelOrderItems
+            order={ticket.sales_order}
+            allowed={Boolean(ticket.can_cancel_order)}
+            onChanged={onChanged}
+          />
+          <RecordWaste
+            key={`${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_record_waste)}
+            onChanged={onChanged}
+          />
+          <RemakeItems
+            key={`remake:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_remake)}
+            onChanged={onChanged}
+          />
+          <RejectPreparedItems
+            key={`rejection:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_reject)}
+            onChanged={onChanged}
+          />
+          <StopPreparation
+            key={`stop:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_stop_preparation)}
+            onChanged={onChanged}
+          />
+        </details>
       ) : null}
       <ConfirmDialog
         isOpen={cancelRemakeOpen}
