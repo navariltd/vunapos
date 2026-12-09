@@ -42,7 +42,7 @@ const ALL_LABELS = {
   Accept: "Accept ticket",
   Start: "Start preparing",
   Ready: "Ready all",
-  Serve: "Serve all",
+  Serve: "Serve",
 };
 type RoutineAction = keyof typeof ALL_LABELS;
 type QuantityAction = keyof typeof LINE_LABELS;
@@ -55,6 +55,31 @@ const KitchenContext = createContext<{
     snapshot: KitchenTicketDTO
   ) => Promise<boolean>;
 } | null>(null);
+
+export function PreparationChecklist({
+  children,
+}: {
+  children: (controls: {
+    checked: (line: KitchenTicketDTO["items"][number]) => boolean;
+    toggle: (id: string) => void;
+    saving: string | null;
+    enabled: (id: string) => boolean;
+  }) => ReactNode;
+}) {
+  const { ticket, disabled, perform } = useContext(KitchenContext)!;
+  const [saving, setSaving] = useState<string | null>(null);
+  const checked = (line: KitchenTicketDTO["items"][number]) =>
+    Number(line.ready_qty) > 0 && Number(line.ready_qty) >= line.qty - (line.cancelled_qty || 0) - 0.000001;
+  const remaining = (id: string) => ticket.items.find((line) => line.line_id === id && !line.parent_line_id)?.available_quantities?.Ready || 0;
+  const enabled = (id: string) => !!ticket.modified && !disabled && !saving &&
+    !!ticket.available_actions?.includes("Ready") && remaining(id) > 0;
+  return children({ checked, enabled, saving, toggle: async (id) => {
+    if (!enabled(id)) return;
+    setSaving(id);
+    try { await perform("Ready", { [id]: remaining(id) }, ticket); }
+    finally { setSaving(null); }
+  } });
+}
 
 function LineAction({
   line,
@@ -177,11 +202,13 @@ export function KitchenActions({
   ticket,
   onChanged,
   showCancel = true,
+  onConfirmed,
   children,
 }: {
   ticket: KitchenTicketDTO;
   onChanged: () => void;
   showCancel?: boolean;
+  onConfirmed?: (ticket: KitchenTicketDTO) => void;
   children?: ReactNode;
 }) {
   const actionCall = useFrappePostCall(vunaMethods.kitchenAction);
@@ -223,7 +250,10 @@ export function KitchenActions({
       action !== "Cancel Remake" &&
       // Finish acknowledging pre-existing partially accepted tickets first.
       !(action === "Start" && ticket.available_actions?.includes("Accept"))
+      && (showCancel || (action !== "Ready" && (action !== "Serve" || ticket.status === "Ready")))
   );
+  const cardStart = !showCancel && ticketActions.find((action) => action === "Start" || action === "Accept");
+  const footerActions = ticketActions.filter((action) => action !== cardStart);
   const requestKey = (action: string) => {
     const key = `${ticket.name}:${action}`;
     if (!keys.current.has(key)) keys.current.set(key, newId());
@@ -270,7 +300,8 @@ export function KitchenActions({
         saveKitchenCommand(scope, command);
         completedAction = command.action;
         setPending(command);
-        await kitchenAction(actionCall.call, command);
+        const updated = await kitchenAction(actionCall.call, command);
+        onConfirmed?.(updated);
         clearKitchenCommand(scope, ticket.name);
         setPending(null);
         setPartial(null);
@@ -278,7 +309,7 @@ export function KitchenActions({
       setConfirm(false);
       setCancelRemakeOpen(false);
       setPinOpen(false);
-      showToast({
+      if (showCancel || completedAction !== "Ready") showToast({
         type: "info",
         message:
           action === "Cancel Order"
@@ -331,6 +362,7 @@ export function KitchenActions({
       ),
     });
   };
+  const startOverlay = cardStart && !saved.error && (!pending || busy);
   return (
     <KitchenContext.Provider
       value={{
@@ -340,40 +372,17 @@ export function KitchenActions({
           perform(action, undefined, quantities, snapshot),
       }}
     >
-      {children}
-      {showCancel ? (
-        <div className="mt-2">
-          <CancelOrderItems
-            order={ticket.sales_order}
-            allowed={Boolean(ticket.can_cancel_order)}
-            onChanged={onChanged}
-          />
-          <RecordWaste
-            key={`${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_record_waste)}
-            onChanged={onChanged}
-          />
-          <RemakeItems
-            key={`remake:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_remake)}
-            onChanged={onChanged}
-          />
-          <RejectPreparedItems
-            key={`rejection:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_reject)}
-            onChanged={onChanged}
-          />
-          <StopPreparation
-            key={`stop:${scope}:${ticket.name}`}
-            ticket={ticket.name}
-            allowed={Boolean(ticket.can_stop_preparation)}
-            onChanged={onChanged}
-          />
+      {startOverlay && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface/35 backdrop-blur-[2px]">
+          <Button size="sm" className="min-h-11" variant="primary"
+            aria-label={`Start cooking for ${ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name || ticket.sales_order}, ${ticket.name}`}
+            disabled={busy || Boolean(pending) || Boolean(saved.error)}
+            onClick={() => void perform(cardStart === "Accept" ? "Start cooking" : "Start")}>
+            {busy ? "Updating…" : "Start cooking"}
+          </Button>
         </div>
-      ) : null}
+      )}
+      {showCancel ? children : <div className="contents" inert={Boolean(startOverlay)}>{children}</div>}
       {saved.error ? (
         <p role="alert" className="mb-2 text-sm text-error">
           {saved.error}
@@ -396,17 +405,17 @@ export function KitchenActions({
           </Button>
         </div>
       ) : null}
-      {ticketActions.length > 0 ||
+      {footerActions.length > 0 ||
       (showCancel &&
         (ticket.available_actions?.includes("Undo Serve") ||
           ticket.can_cancel_order)) ? (
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant px-3 py-2">
-          {ticketActions.map((action) => (
+        <div className={showCancel ? "mt-3 flex flex-wrap gap-2 border-t border-outline-variant px-3 py-2" : "flex flex-wrap justify-end gap-2 px-4 pb-3"}>
+          {footerActions.map((action) => (
             <Button
               key={action}
               size="sm"
               disabled={busy || Boolean(pending) || Boolean(saved.error)}
-              variant={action === "Accept" ? "primary" : "ghost"}
+              variant={showCancel && action === "Accept" ? "primary" : "ghost"}
               onClick={() => void perform(action)}
             >
               {busy ? "Updating…" : ALL_LABELS[action]}
@@ -448,6 +457,40 @@ export function KitchenActions({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {showCancel && (ticket.can_cancel_order || ticket.can_record_waste || ticket.can_remake || ticket.can_reject || ticket.can_stop_preparation) ? (
+        <details className="mt-3 border-t border-outline-variant pt-3">
+          <summary className="cursor-pointer py-2 text-sm font-medium">Preparation exceptions</summary>
+          <CancelOrderItems
+            order={ticket.sales_order}
+            allowed={Boolean(ticket.can_cancel_order)}
+            onChanged={onChanged}
+          />
+          <RecordWaste
+            key={`${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_record_waste)}
+            onChanged={onChanged}
+          />
+          <RemakeItems
+            key={`remake:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_remake)}
+            onChanged={onChanged}
+          />
+          <RejectPreparedItems
+            key={`rejection:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_reject)}
+            onChanged={onChanged}
+          />
+          <StopPreparation
+            key={`stop:${scope}:${ticket.name}`}
+            ticket={ticket.name}
+            allowed={Boolean(ticket.can_stop_preparation)}
+            onChanged={onChanged}
+          />
+        </details>
       ) : null}
       <ConfirmDialog
         isOpen={cancelRemakeOpen}

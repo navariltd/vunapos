@@ -27,11 +27,11 @@ export function KitchenTimings({
   const time = (value: string | null) =>
     value ? new Date(value).toLocaleString() : "Time not recorded";
   return (
-    <section
+    <details
       aria-label="Kitchen timings"
       className="border-t border-outline-variant pt-4"
     >
-      <h3 className="mb-2 text-sm font-semibold">Kitchen timings</h3>
+      <summary className="cursor-pointer py-2 text-sm font-medium">Kitchen timings</summary>
       <dl className="divide-y divide-outline-variant text-sm">
         {Object.entries(KITCHEN_TIMING_STAGES).map(([stage, labels]) => {
           const samples = batches.filter((batch) => batch.stage === stage);
@@ -120,6 +120,6 @@ export function KitchenTimings({
           </ul>
         </details>
       ) : null}
-    </section>
+    </details>
   );
 }

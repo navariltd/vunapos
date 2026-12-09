@@ -34,6 +34,7 @@ import { OrdersPage } from "./components/OrdersPage";
 import { KitchenPage } from "./components/KitchenPage";
 import { RestaurantToast } from "./components/RestaurantToast";
 import { WaiterReadyAlerts } from "./components/WaiterReadyAlerts";
+import { SoundActivationButton } from "./components/SoundActivationButton";
 import { SharedRestaurantPages } from "./components/SharedRestaurantPages";
 import { draftScope, useOrderDraftStore } from "./stores/orderDraftStore";
 import {
@@ -151,13 +152,17 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
       <ConnectivityMonitor />
       <AppShell
         headerActions={
-          !kitchenOnly ? (
-            <WaiterReadyAlerts
-              key={`${user}:${profile}`}
-              user={user}
-              soundSettings={bootstrap.data?.restaurant?.sound_settings}
-            />
-          ) : undefined
+          <>
+            {activePage === "Kitchen" && <SoundActivationButton sound={kitchenSound} />}
+            {!kitchenOnly && (
+              <WaiterReadyAlerts
+                showActivation={activePage !== "Kitchen"}
+                key={`${user}:${profile}`}
+                user={user}
+                soundSettings={bootstrap.data?.restaurant?.sound_settings}
+              />
+            )}
+          </>
         }
         mode="Restaurant"
         kitchenPrintWorker={

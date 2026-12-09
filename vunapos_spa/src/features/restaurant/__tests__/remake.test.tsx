@@ -138,7 +138,7 @@ describe("remake controls and recovery", () => {
     );
     expect(html).toContain("Remake · ");
     expect(html).toContain("KOT-1");
-    expect(html).toContain("Accept ticket");
+    expect(html).toContain("Start cooking");
   });
   it("distinguishes replaced originals from food actually served", () => {
     const line = {

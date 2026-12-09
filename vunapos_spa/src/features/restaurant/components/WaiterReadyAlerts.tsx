@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect } from "react";
 import { FrappeContext } from "frappe-react-sdk";
-import { Button } from "../../../components/ui/Button";
+import { SoundActivationButton } from "./SoundActivationButton";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { useKitchenSound } from "../hooks/useKitchenSound";
 import {
@@ -13,9 +13,11 @@ import type { SoundPreferences } from "../soundPreferences";
 export function WaiterReadyAlerts({
   user,
   soundSettings,
+  showActivation = true,
 }: {
   user: string;
   soundSettings?: SoundPreferences;
+  showActivation?: boolean;
 }) {
   const socket = useContext(FrappeContext)?.socket;
   const sound = useKitchenSound("ready", soundSettings);
@@ -39,20 +41,5 @@ export function WaiterReadyAlerts({
     return subscribeWaiterReady(socket, user, onReady);
   }, [socket, user, onReady]);
 
-  if (!sound.configured || sound.enabled) return null;
-  return (
-    <div className="flex items-center gap-1">
-      <Button variant="ghost" size="sm" title="Enable sound for food-ready alerts" onClick={() => void sound.enable()}>
-        Enable sound
-      </Button>
-      {sound.error ? (
-        <span
-          role="alert"
-          className="absolute right-2 top-14 z-50 max-w-sm rounded-md bg-error-container p-3 text-sm text-on-error-container"
-        >
-          {sound.error}
-        </span>
-      ) : null}
-    </div>
-  );
+  return showActivation ? <SoundActivationButton sound={sound} /> : null;
 }

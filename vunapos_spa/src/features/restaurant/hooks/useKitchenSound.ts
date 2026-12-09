@@ -31,7 +31,7 @@ export function useKitchenSound(
   }, [activation, preference]);
   useEffect(() => {
     const unsubscribe = subscribeSoundActivation(window, () => {
-      void activation.activate(true);
+      void activation.activate(true, false, false);
     });
     return () => {
       unsubscribe();
@@ -42,7 +42,7 @@ export function useKitchenSound(
     configured,
     enabled: configured && state.enabled,
     muted: state.muted,
-    error: state.error,
+    error: configured ? state.error : null,
     busy: state.busy,
     onCreated: activation.notify,
     enable: () => activation.activate(true),

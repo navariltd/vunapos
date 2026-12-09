@@ -62,7 +62,8 @@ describe("read-only kitchen ticket", () => {
     expect(html).toContain("Main Kitchen");
     expect(html).toContain("Waiter: Jane Wanjiku");
     expect(html).not.toContain("waiter@example.com");
-    expect(html).toContain("Tables: 1, 2");
+    expect(html).toContain("Table 1, 2");
+    expect(html.indexOf("No sugar")).toBeLessThan(html.indexOf("Ticket information"));
     expect(html).toContain("No sugar");
     expect(html).toContain("Extra milk");
     expect(html).toContain("48 Pcs");

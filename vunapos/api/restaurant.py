@@ -94,11 +94,13 @@ def _failure_from_exception(exc):
 
 @frappe.whitelist()
 @_staff_only
-def get_kitchen_board(pos_profile: str, station: str | None = None, history: int = 0, start: int = 0):
+def get_kitchen_board(
+	pos_profile: str, station: str | None = None, history: int = 0, start: int = 0, queue: str | None = None
+):
 	from vunapos.services.kitchen_lifecycle_service import list_board
 
 	try:
-		return success(list_board(pos_profile, station, history, start))
+		return success(list_board(pos_profile, station, history, start, queue))
 	except Exception as exc:
 		return _failure_from_exception(exc)
 
