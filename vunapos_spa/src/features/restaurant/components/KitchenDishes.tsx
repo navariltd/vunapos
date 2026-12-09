@@ -44,7 +44,7 @@ export function KitchenDishes({
               <span aria-hidden="true" className="absolute inset-0 rounded-full border border-outline peer-checked:border-secondary peer-checked:bg-secondary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2" />
               {checklist.checked(dish) && <Check aria-hidden="true" className="relative size-3 text-white" />}
             </span>}
-            <span className={`text-base font-semibold ${checklist?.checked(dish) ? "line-through text-on-surface-variant" : ""}`}>
+            <span className={`text-base font-semibold ${checklist?.checked(dish) && !(ticket.status === "Ready" && Number(dish.ready_qty) > Number(dish.served_qty || 0)) ? "line-through text-on-surface-variant" : ""}`}>
               <span className="me-2 inline-block min-w-4 text-center text-sm tabular-nums">{quantity(dish.qty)}</span>
               {!["Nos", "Each", "Unit"].includes(dish.uom) && <small>{dish.uom} × </small>}{dish.item_name}
             </span>

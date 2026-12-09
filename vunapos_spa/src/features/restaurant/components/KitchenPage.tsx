@@ -60,32 +60,34 @@ export function KitchenTicketCard({
     : secondsSince(sent, now);
   const placed = new Date((ticket.placed_at || ticket.sent_at || "").replace(" ", "T"));
   const color = /^#[0-9a-f]{6}$/i.test(ticket.service_color || "") ? ticket.service_color! : undefined;
+  const context = [showStation && ticket.station_label, (terminal || ticket.status === "Ready") && ticket.status, ticket.remake_of && `Remake · ${ticket.remake_of}`].filter(Boolean).join(" · ");
   return (
-    <article className="relative isolate mb-4 inline-flex min-h-56 w-full min-w-0 break-inside-avoid flex-col overflow-hidden rounded-md border border-outline-variant bg-surface align-top">
+    <article className={`relative isolate inline-flex w-full min-w-0 break-inside-avoid flex-col overflow-hidden rounded-md border border-outline-variant bg-surface align-top ${ticket.status === "Ready" ? "" : "min-h-56 mb-4"}`}>
       <KitchenActions ticket={ticket} showCancel={false} onChanged={onChanged}
         onConfirmed={(updated) => setConfirmation({ from: boardTicket.modified, updated })}>
-      <header className="border-b border-outline-variant bg-surface-container px-4 pb-2.5 pt-2"
-        style={color ? {backgroundColor: `color-mix(in srgb, ${color} 28%, var(--color-surface))`} : undefined}>
+      <header className="px-4 pt-2">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="min-w-0 break-words text-lg font-semibold leading-tight">
+          <h3 className="min-w-0 flex-1 break-words text-base font-semibold leading-tight">
             {ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name || ticket.sales_order}
           </h3>
-          <button type="button" aria-label={`Ticket details and actions for ${ticket.name}`} title="Ticket details and actions"
-            className="-me-2 flex size-9 shrink-0 items-center justify-center rounded text-on-surface-variant hover:bg-surface focus-visible:outline-2" onClick={onOpen}>
-            <EllipsisVertical className="size-4" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {Number.isFinite(placed.getTime()) && <time className="text-sm font-medium text-on-surface" dateTime={placed.toISOString()}><span className="sr-only">Placed </span>{placed.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</time>}
-          <span title={timing.text} className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-sm font-semibold tabular-nums ${timing.overdue ? "bg-amber-100 text-amber-950" : "bg-surface text-on-surface"}`}>
+          <span title={timing.text} className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1 text-xs tabular-nums ${timing.overdue ? "bg-amber-100 text-amber-950" : "text-on-surface-variant"}`}>
             <Clock3 className="size-3.5" aria-hidden="true" />
             <span className="sr-only">{terminal ? "Total time" : timing.overdue ? "Overdue" : "In kitchen"}: </span>
             {elapsed !== null && elapsed >= 86400 ? `${Math.floor(elapsed / 86400)}d ${Math.floor(elapsed / 3600) % 24}h` : kitchenDuration(elapsed)}
           </span>
+          <button type="button" aria-label={`Ticket details and actions for ${ticket.name}`} title="Ticket details and actions"
+            className="-me-2 flex size-10 shrink-0 items-center justify-center rounded text-on-surface-variant hover:bg-surface-container focus-visible:outline-2" onClick={onOpen}>
+            <EllipsisVertical className="size-4" aria-hidden="true" />
+          </button>
         </div>
-        <p className="mt-2 text-xs text-on-surface-variant">
-          {[ticket.service_type, showStation && ticket.station_label, (terminal || ticket.status === "Ready") && ticket.status, ticket.remake_of && `Remake · ${ticket.remake_of}`].filter(Boolean).join(" · ")}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-outline-variant pb-2 text-xs text-on-surface-variant">
+        {ticket.service_type && <span className="rounded bg-surface-container px-2 py-1 font-semibold text-on-surface"
+          style={color ? { backgroundColor: `color-mix(in srgb, ${color} 28%, var(--color-surface))` } : undefined}>
+          <span className="sr-only">Service type: </span>{ticket.service_type}
+        </span>}
+        {context && <span>{context}</span>}
+        {Number.isFinite(placed.getTime()) && <time className="ml-auto" dateTime={placed.toISOString()}><span className="sr-only">Placed </span>{placed.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</time>}
+        </div>
       </header>
         {ticket.order_note && <p className="mx-4 mt-3 whitespace-pre-wrap rounded bg-error-container p-2 text-sm font-medium text-on-error-container">{ticket.order_note}</p>}
         <PreparationChecklist key={ticket.name + ":" + ticket.modified}>
@@ -280,7 +282,7 @@ export function KitchenPage({
           description={history || queue === "prepare" ? "New placed orders appear here automatically." : "Tickets appear here when all their dishes are ready."}
         />
       ) : (
-        <div className="shrink-0 columns-[20rem] gap-4 rounded-lg bg-surface-container-low p-3">
+        <div className={`shrink-0 gap-4 rounded-lg bg-surface-container-low p-3 ${!history && queue === "pickup" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] items-start" : "columns-[20rem]"}`}>
           {result.data?.tickets.map((row) => (
             <KitchenTicketCard
               key={row.name}
