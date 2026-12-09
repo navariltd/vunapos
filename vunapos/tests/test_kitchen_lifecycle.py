@@ -57,6 +57,42 @@ class TestKitchenLifecycle(IntegrationTestCase):
 		self.assertTrue(served["data"]["timing"]["finished_at"])
 		self.assertEqual(len(served["data"]["timing"]["batches"]), 4)
 
+	def test_start_cooking_and_dish_tap_are_safe_to_retry(self):
+		name = self._placed()
+		version = str(frappe.db.get_value("Kitchen Order Ticket", name, "modified"))
+		key = str(uuid4())
+		for _attempt in range(2):
+			result = restaurant.kitchen_action(name, "Start cooking", key, "Sent", expected_modified=version)
+			self.assertTrue(result["ok"], result)
+			self.assertEqual(result["data"]["status"], "Preparing")
+		row = result["data"]["items"][0]
+		version = str(result["data"]["modified"])
+		ready_key = str(uuid4())
+		for _attempt in range(2):
+			result = restaurant.kitchen_action(
+				name, "Ready", ready_key, "Preparing", {row["line_id"]: row["qty"]}, version
+			)
+			self.assertTrue(result["ok"], result)
+			self.assertEqual(result["data"]["status"], "Ready")
+		self.assertEqual(
+			frappe.db.count(
+				"Stock Entry", {"work_order": row["work_order"], "purpose": "Manufacture", "docstatus": 1}
+			),
+			1,
+		)
+
+	def test_start_cooking_rolls_back_acceptance_if_start_fails(self):
+		name = self._placed()
+		version = str(frappe.db.get_value("Kitchen Order Ticket", name, "modified"))
+		with patch.object(
+			kitchen, "_produce", side_effect=frappe.ValidationError("Insufficient ingredients")
+		):
+			result = restaurant.kitchen_action(
+				name, "Start cooking", str(uuid4()), "Sent", expected_modified=version
+			)
+		self.assertFalse(result["ok"])
+		self.assertEqual(frappe.db.get_value("Kitchen Order Ticket", name, "status"), "Sent")
+
 	def test_full_lifecycle_manufactures_once_and_serving_does_not_consume_again(self):
 		name = self._placed()
 		self._advance(name)
@@ -274,6 +310,12 @@ class TestKitchenLifecycle(IntegrationTestCase):
 		response = restaurant.get_kitchen_board(self.profile.name, self.station)
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(len(response["data"]["tickets"]), 1)
+		row = response["data"]["tickets"][0]
+		self.assertEqual(
+			row["customer_name"], frappe.db.get_value("Sales Order", row["sales_order"], "customer_name")
+		)
+		self.assertTrue(row["placed_at"])
+		self.assertIn("service_color", row)
 		self.assertIn("Accept", response["data"]["tickets"][0]["available_actions"])
 		self.assertNotIn("grand_total", response["data"]["tickets"][0])
 		self.assertNotIn("rate", response["data"]["tickets"][0]["items"][0])

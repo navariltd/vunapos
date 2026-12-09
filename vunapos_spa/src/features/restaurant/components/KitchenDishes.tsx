@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { KitchenNotes } from "./KitchenNotes";
 import type { KitchenTicketDTO } from "../types";
 import { kitchenDishGroups } from "../kitchenDishes";
@@ -9,7 +10,7 @@ const quantity = (value: number) =>
 
 function Instruction({ note }: { note?: string | null }) {
   return note ? (
-    <p className="mt-2 whitespace-pre-wrap rounded bg-tertiary-container p-2 text-sm font-medium text-on-tertiary-container">
+    <p className="mt-1 whitespace-pre-wrap border-s-2 border-amber-500 ps-2 text-sm font-medium text-on-surface">
       {note}
     </p>
   ) : null;
@@ -19,20 +20,41 @@ export function KitchenDishes({
   ticket,
   details = false,
   onUpdated,
+  checklist,
 }: {
   ticket: KitchenTicketDTO;
   details?: boolean;
   onUpdated?: () => void;
+  checklist?: {
+    checked: (line: KitchenTicketDTO["items"][number]) => boolean;
+    toggle: (id: string) => void;
+    enabled: (id: string) => boolean;
+    saving: string | null;
+  };
 }) {
   return (
-    <ul className="flex-1 divide-y divide-outline-variant">
+    <ul className={checklist ? "flex-1" : "flex-1 divide-y divide-outline-variant"}>
       {kitchenDishGroups(ticket.items).map(({ dish, addons, modifiers }) => (
-        <li key={dish.line_id} className="py-3">
-          <p className="text-sm font-semibold">
-            {quantity(dish.qty)} {dish.uom} × {dish.item_name}
-          </p>
+        <li key={dish.line_id} className="py-1">
+          <label className="flex min-h-11 items-center gap-2">
+            {checklist && <span className="relative flex size-4 shrink-0 items-center justify-center">
+              <input type="checkbox" className="peer sr-only"
+              aria-label={`Prepared: ${dish.item_name}`} checked={checklist.checked(dish)}
+              disabled={!checklist.enabled(dish.line_id)} onChange={() => checklist.toggle(dish.line_id)} />
+              <span aria-hidden="true" className="absolute inset-0 rounded-full border border-outline peer-checked:border-secondary peer-checked:bg-secondary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2" />
+              {checklist.checked(dish) && <Check aria-hidden="true" className="relative size-3 text-white" />}
+            </span>}
+            <span className={`text-base font-semibold ${checklist?.checked(dish) ? "line-through text-on-surface-variant" : ""}`}>
+              <span className="me-2 inline-block min-w-4 text-center text-sm tabular-nums">{quantity(dish.qty)}</span>
+              {!["Nos", "Each", "Unit"].includes(dish.uom) && <small>{dish.uom} × </small>}{dish.item_name}
+            </span>
+          </label>
+          <div className={checklist ? "pl-8" : ""}>
+          <Instruction note={dish.note} />
           {dish.note_updated && <p className="font-semibold text-primary">Updated preparation notes</p>}
-          {ticket.status !== "Cancelled" ? (
+          {checklist?.saving === dish.line_id && <p role="status" className="text-xs">Saving…</p>}
+          {ticket.status !== "Cancelled" && (!checklist || !!dish.cancelled_qty || !!dish.retired_qty || !!dish.rejected_qty ||
+            (Number(dish.ready_qty) > 0 && !checklist.checked(dish))) ? (
             <KitchenLineProgress line={dish} />
           ) : null}
           {modifiers.length ? (
@@ -70,7 +92,6 @@ export function KitchenDishes({
               ))}
             </ul>
           ) : null}
-          <Instruction note={dish.note} />
           {ticket.can_update_notes && onUpdated && <KitchenNotes ticket={ticket} lineId={dish.line_id} refresh={onUpdated} />}
           {details ? (
             <>
@@ -91,7 +112,8 @@ export function KitchenDishes({
               ) : null}
             </>
           ) : null}
-          <KitchenLineActions line={dish} />
+          {!checklist && <KitchenLineActions line={dish} />}
+          </div>
         </li>
       ))}
     </ul>

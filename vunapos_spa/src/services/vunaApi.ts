@@ -842,7 +842,7 @@ export function regenerateTableQr(call: FrappeCall, params: { pos_profile: strin
 	return callAndUnwrap<{ table: string; has_code: boolean }>(call, params);
 }
 
-export function getKitchenBoard(call: FrappeCall, params: { pos_profile: string; station?: string; history?: number; start?: number }) {
+export function getKitchenBoard(call: FrappeCall, params: { pos_profile: string; station?: string; history?: number; start?: number; queue?: "prepare" | "pickup" }) {
 	return callAndUnwrap<import("../features/restaurant/types").KitchenBoardDTO>(call, params).then(board => ({
 		...board, tickets: board.tickets.map(ticket => ({...ticket, server_now: board.server_now, received_at: Date.now()}))
 	}));

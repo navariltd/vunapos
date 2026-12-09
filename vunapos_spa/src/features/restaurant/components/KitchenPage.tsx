@@ -2,18 +2,17 @@ import { AllDaySummary } from "./AllDaySummary";
 import { KitchenOptions } from "./KitchenOptions";
 import { useCallback, useContext, useEffect, useState } from "react";
 import { FrappeContext, useFrappePostCall } from "frappe-react-sdk";
-import { Clock3, RefreshCw } from "lucide-react";
+import { Clock3, EllipsisVertical, RefreshCw } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { getKitchenBoard, vunaMethods } from "../../../services/vunaApi";
 import { usePolledData } from "../hooks/usePolledData";
 import { useNow } from "../hooks/useNow";
-import { kitchenStatusClass } from "../kitchenStatus";
 import { subscribeKitchenStation } from "../kitchenRealtime";
-import { KitchenActions } from "./KitchenActions";
+import { KitchenActions, PreparationChecklist } from "./KitchenActions";
 import { KitchenTicketSheet } from "./KitchenTicketSheet";
 import { KitchenDishes } from "./KitchenDishes";
-import { kitchenCardTiming } from "../kitchenTiming";
+import { kitchenCardTiming, kitchenDuration, secondsSince } from "../kitchenTiming";
 import type { KitchenTicketDTO } from "../types";
 import { pendingKitchenTickets } from "../kitchenCommand";
 import { useOrderDraftStore } from "../stores/orderDraftStore";
@@ -38,91 +37,61 @@ function StationSubscription({
 }
 
 export function KitchenTicketCard({
-  ticket,
+  ticket: boardTicket,
   now,
+  showStation = false,
   onOpen,
   onChanged,
 }: {
   ticket: KitchenTicketDTO;
   now: Date;
+  showStation?: boolean;
   onOpen: () => void;
   onChanged: () => void;
 }) {
+  const [confirmation, setConfirmation] = useState<{ from?: string; updated: KitchenTicketDTO } | null>(null);
+  const ticket = confirmation && confirmation.from === boardTicket.modified
+    ? { ...boardTicket, ...confirmation.updated } : boardTicket;
   const timing = kitchenCardTiming(ticket, now);
+  const terminal = ["Served", "Completed", "Cancelled"].includes(ticket.status);
+  const sent = ticket.timing?.sent_at || ticket.sent_at;
+  const elapsed = terminal
+    ? (ticket.timing?.finished_at ? secondsSince(sent, new Date(ticket.timing.finished_at)) : null)
+    : secondsSince(sent, now);
+  const placed = new Date((ticket.placed_at || ticket.sent_at || "").replace(" ", "T"));
+  const color = /^#[0-9a-f]{6}$/i.test(ticket.service_color || "") ? ticket.service_color! : undefined;
   return (
-    <article className="flex flex-col rounded-xl border border-outline-variant bg-surface shadow-sm">
-      <header className="border-b border-outline-variant p-4">
-        {ticket.remake_of ? (
-          <p className="mb-2 text-sm font-semibold text-primary">
-            Remake · {ticket.remake_of}
-          </p>
-        ) : null}
-        <div className="flex items-start justify-between gap-2">
-          <button
-            type="button"
-            className="min-w-0 cursor-pointer text-left"
-            onClick={onOpen}
-          >
-            <h3 className="truncate font-semibold">
-              {ticket.table_labels
-                ? `Table ${ticket.table_labels}`
-                : ticket.service_type || "Takeaway"}
-            </h3>
-            <p className="text-xs text-on-surface-variant">
-              {ticket.name} · {ticket.station_label}
-            </p>
+    <article className="relative isolate mb-4 inline-flex min-h-56 w-full min-w-0 break-inside-avoid flex-col overflow-hidden rounded-md border border-outline-variant bg-surface align-top">
+      <KitchenActions ticket={ticket} showCancel={false} onChanged={onChanged}
+        onConfirmed={(updated) => setConfirmation({ from: boardTicket.modified, updated })}>
+      <header className="border-b border-outline-variant bg-surface-container px-4 pb-2.5 pt-2"
+        style={color ? {backgroundColor: `color-mix(in srgb, ${color} 28%, var(--color-surface))`} : undefined}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="min-w-0 break-words text-lg font-semibold leading-tight">
+            {ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name || ticket.sales_order}
+          </h3>
+          <button type="button" aria-label={`Ticket details and actions for ${ticket.name}`} title="Ticket details and actions"
+            className="-me-2 flex size-9 shrink-0 items-center justify-center rounded text-on-surface-variant hover:bg-surface focus-visible:outline-2" onClick={onOpen}>
+            <EllipsisVertical className="size-4" aria-hidden="true" />
           </button>
-          <span className="flex shrink-0 flex-col items-end gap-1">
-            <span
-              className={`rounded-full px-2 py-1 text-xs font-semibold ${kitchenStatusClass(
-                ticket.status
-              )}`}
-            >
-              {ticket.status}
-            </span>
-            {ticket.production_completed_at_billing ? (
-              <span
-                title="Billed before it was made. Its stock already moved; kitchen steps only update the status."
-                className="rounded-full bg-status-paid-container px-2 py-1 text-xs font-semibold text-on-surface"
-              >
-                Paid
-              </span>
-            ) : null}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {Number.isFinite(placed.getTime()) && <time className="text-sm font-medium text-on-surface" dateTime={placed.toISOString()}><span className="sr-only">Placed </span>{placed.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</time>}
+          <span title={timing.text} className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-sm font-semibold tabular-nums ${timing.overdue ? "bg-amber-100 text-amber-950" : "bg-surface text-on-surface"}`}>
+            <Clock3 className="size-3.5" aria-hidden="true" />
+            <span className="sr-only">{terminal ? "Total time" : timing.overdue ? "Overdue" : "In kitchen"}: </span>
+            {elapsed !== null && elapsed >= 86400 ? `${Math.floor(elapsed / 86400)}d ${Math.floor(elapsed / 3600) % 24}h` : kitchenDuration(elapsed)}
           </span>
         </div>
-        <p
-          className={`mt-2 flex items-center gap-1 text-xs ${
-            timing.overdue
-              ? "font-semibold text-error"
-              : "text-on-surface-variant"
-          }`}
-        >
-          <Clock3 className="size-3" aria-hidden="true" />
-          <span title="Current stage for the oldest outstanding quantities. See Ticket details for all stage times.">
-            {timing.text} · {ticket.sales_order}
-          </span>
+        <p className="mt-2 text-xs text-on-surface-variant">
+          {[ticket.service_type, showStation && ticket.station_label, (terminal || ticket.status === "Ready") && ticket.status, ticket.remake_of && `Remake · ${ticket.remake_of}`].filter(Boolean).join(" · ")}
         </p>
-        {ticket.waiter ? (
-          <p className="mt-1 truncate text-xs text-on-surface-variant">
-            Waiter: {ticket.waiter_name || ticket.waiter}
-          </p>
-        ) : null}
       </header>
-      <KitchenActions ticket={ticket} showCancel={false} onChanged={onChanged}>
-        <div className="px-4">
-          <KitchenDishes ticket={ticket} onUpdated={onChanged} />
-        </div>
-        {ticket.order_note ? (
-          <p className="mx-4 mb-3 whitespace-pre-wrap rounded bg-error-container p-2 text-sm font-medium text-on-error-container">
-            {ticket.order_note}
-          </p>
-        ) : null}
+        {ticket.order_note && <p className="mx-4 mt-3 whitespace-pre-wrap rounded bg-error-container p-2 text-sm font-medium text-on-error-container">{ticket.order_note}</p>}
+        <PreparationChecklist key={ticket.name + ":" + ticket.modified}>
+          {(checklist) => <div className="flex-1 px-4 py-1"><KitchenDishes ticket={ticket} checklist={checklist} /></div>}
+        </PreparationChecklist>
       </KitchenActions>
-      <footer className="space-y-2 border-t border-outline-variant p-3">
-        <Button variant="ghost" size="sm" onClick={onOpen}>
-          Ticket details
-        </Button>
-      </footer>
     </article>
   );
 }
@@ -140,6 +109,7 @@ export function KitchenPage({
   const scope = useOrderDraftStore((state) => state.scope);
   const [station, setStation] = useState("");
   const [history, setHistory] = useState(false);
+  const [queue, setQueue] = useState<"prepare" | "pickup">("prepare");
   const [start, setStart] = useState(0);
   const [ticket, setTicket] = useState<string | null>(null);
   const now = useNow(15000);
@@ -149,12 +119,13 @@ export function KitchenPage({
         pos_profile: posProfile || "",
         station: station || undefined,
         history: history ? 1 : 0,
+        queue,
         start,
       }),
-    [call.call, posProfile, station, history, start]
+    [call.call, posProfile, station, history, start, queue]
   );
   const result = usePolledData(
-    posProfile ? `kitchen:${posProfile}:${station}:${history}:${start}` : null,
+    posProfile ? `kitchen:${posProfile}:${station}:${history}:${queue}:${start}` : null,
     fetcher
   );
   let pendingTickets: string[] = [];
@@ -228,6 +199,15 @@ export function KitchenPage({
           <RefreshCw className="size-4" />
         </Button>
       </header>
+      <div role="group" aria-label="Kitchen queues" className="mb-4 flex flex-wrap gap-2">
+        {(["prepare", "pickup"] as const).map((view) => (
+          <Button key={view} size="sm" aria-pressed={!history && queue === view}
+            variant={!history && queue === view ? "primary" : "ghost"}
+            onClick={() => { setQueue(view); setHistory(false); setStart(0); }}>
+            {view === "prepare" ? "To prepare" : `Ready for pickup${result.data?.pickup_count != null ? ` (${result.data.pickup_count})` : ""}`}
+          </Button>
+        ))}
+      </div>
       {result.data?.stations
         .filter(
           (row) => row.ordering_paused && (!station || row.name === station)
@@ -296,15 +276,16 @@ export function KitchenPage({
         />
       ) : result.data && !result.data.tickets.length ? (
         <EmptyState
-          title="No tickets waiting"
-          description="New placed orders appear here automatically."
+          title={history ? "No tickets" : queue === "prepare" ? "Nothing to prepare" : "Nothing ready for pickup"}
+          description={history || queue === "prepare" ? "New placed orders appear here automatically." : "Tickets appear here when all their dishes are ready."}
         />
       ) : (
-        <div className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
+        <div className="shrink-0 columns-[20rem] gap-4 rounded-lg bg-surface-container-low p-3">
           {result.data?.tickets.map((row) => (
             <KitchenTicketCard
               key={row.name}
               ticket={row}
+              showStation={!station && (result.data?.stations.length || 0) > 1}
               now={now}
               onOpen={() => setTicket(row.name)}
               onChanged={() => void result.refresh()}

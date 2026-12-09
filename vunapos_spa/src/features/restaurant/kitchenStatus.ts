@@ -3,6 +3,7 @@ import type { KitchenAction } from "./types";
 export const KITCHEN_ACTION_LABELS: Record<KitchenAction, string> = {
   Accept: "Accept",
   Start: "Start preparing",
+  "Start cooking": "Start cooking",
   Ready: "Mark ready",
   Serve: "Mark served",
   "Undo Serve": "Correct served quantity",
