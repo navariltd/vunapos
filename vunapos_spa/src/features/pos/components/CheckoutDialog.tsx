@@ -53,6 +53,7 @@ type CheckoutDialogProps = {
   initialGatewayLinks?: GatewayPaymentLinkDTO[];
   allowCreditSales?: boolean;
   allowPartialPayment?: boolean;
+  disallowChange?: boolean;
   requireBankPaymentReference?: boolean;
 	autoAllocatePaymentBalance?: boolean;
   allowSalesOrderPayments?: boolean;
@@ -150,6 +151,7 @@ export function CheckoutDialog({
   initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
+  disallowChange,
   requireBankPaymentReference,
 	autoAllocatePaymentBalance,
   allowSalesOrderPayments,
@@ -198,6 +200,7 @@ export function CheckoutDialog({
       key={`${allowCreditSales ? "credit-enabled" : "credit-disabled"}-${orderType}-${allowSalesOrderPayments ? "deposits" : "no-deposits"}`}
       allowCreditSales={allowCreditSales}
       allowPartialPayment={allowPartialPayment}
+      disallowChange={disallowChange}
       requireBankPaymentReference={requireBankPaymentReference}
 	  autoAllocatePaymentBalance={autoAllocatePaymentBalance}
       allowSalesOrderPayments={allowSalesOrderPayments}
@@ -242,6 +245,7 @@ function CheckoutDialogContent({
   initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
+  disallowChange,
   requireBankPaymentReference = false,
 	autoAllocatePaymentBalance,
   allowSalesOrderPayments,
@@ -555,10 +559,11 @@ function CheckoutDialogContent({
     return !isSuccessfulGatewayLink(gatewayLinks[mode.mode_of_payment]);
   });
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
+  const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
   const isPayable =
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
-    (!hasUnverifiedGatewayPayment &&
+    (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
       isLoyaltySelectionValid &&
       (!isCreditSale || dueDate >= today) &&
@@ -625,7 +630,7 @@ function CheckoutDialogContent({
   };
   const isOverpaid = allocation.remainingMinor < 0;
   const balanceLabel = isOverpaid
-    ? "Change"
+    ? (excessCollection ? "Excess" : "Change")
     : isCreditSale || (allocation.remainingMinor > 0 && allowPartialPayment)
       ? "Outstanding"
       : "Remaining";
@@ -633,7 +638,7 @@ function CheckoutDialogContent({
   const paymentStatus = allocation.hasInvalidAmount
     ? "Invalid allocation"
     : allocation.remainingMinor < 0
-      ? "Change due"
+      ? (excessCollection ? "Overallocated" : "Change due")
       : allocation.remainingMinor === 0
         ? "Fully paid"
         : isCreditSale && allocation.allocatedMinor > 0
@@ -1370,7 +1375,11 @@ function CheckoutDialogContent({
                   amounts with no more than {precision} decimal places.
                 </div>
               ) : null}
-              {(!isSalesOrder || showSalesOrderPayments) && hasNonCashOverpayment ? (
+              {excessCollection ? (
+                <div role="alert" className="order-2 flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
+                  <AlertCircle className="size-4 shrink-0" /> Enter the amount kept after giving change. Payments cannot exceed the bill total.
+                </div>
+              ) : (!isSalesOrder || showSalesOrderPayments) && hasNonCashOverpayment ? (
                 <div className="order-2 flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
                   <AlertCircle className="size-4 shrink-0" /> Electronic
                   payments cannot exceed the amount due.
@@ -1397,6 +1406,7 @@ function CheckoutDialogContent({
               currency={currency}
               precision={precision}
               allocatedMinor={isSalesOrder && !showSalesOrderPayments ? 0 : allocation.allocatedMinor}
+              excessCollection={excessCollection}
               remainingMinor={
                 isSalesOrder && !showSalesOrderPayments ? payableMinor : allocation.remainingMinor
               }
@@ -1606,6 +1616,7 @@ function InvoiceSummary({
   allocatedMinor,
   remainingMinor,
   loyaltyAmountMinor,
+  excessCollection,
 }: {
   invoice: ReturnType<typeof useCartStore.getState>["invoice"];
   hiddenItemCode?: string | null;
@@ -1614,6 +1625,7 @@ function InvoiceSummary({
   allocatedMinor: number;
   remainingMinor: number;
   loyaltyAmountMinor: number;
+  excessCollection?: boolean;
 }) {
   const scale = currencyScale(precision);
   const taxes = invoice?.taxes || [];
@@ -1693,7 +1705,7 @@ function InvoiceSummary({
           value={formatCurrency(allocatedMinor / scale, currency, precision)}
         />
         <SummaryRow
-          label={remainingMinor < 0 ? "Change" : "Balance"}
+          label={excessCollection ? "Excess" : remainingMinor < 0 ? "Change" : "Balance"}
           value={formatCurrency(
             Math.abs(remainingMinor) / scale,
             currency,

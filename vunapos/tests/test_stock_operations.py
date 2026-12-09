@@ -9,6 +9,7 @@ from vunapos.api import stock
 from vunapos.tests.helpers import (
 	ensure_open_pos_opening_entry,
 	ensure_test_pos_profile,
+	ensure_test_restaurant,
 	ensure_test_stock_item,
 )
 
@@ -56,6 +57,25 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertEqual(response["data"]["item"]["actual_qty"], 0)
 		self.assertTrue(stock.scan_request_item(self.profile.name, self.item)["ok"])
 		self.assertFalse(stock.scan_request_item(self.profile.name, "unknown-barcode")["ok"])
+
+	def test_restaurant_profile_requests_and_receives_into_its_warehouse(self):
+		restaurant = ensure_test_restaurant()
+		self.profile.update(
+			{
+				"vunapos_pos_mode": "Restaurant",
+				"vunapos_restaurant": restaurant,
+				"vunapos_branch": f"{restaurant} Branch",
+			}
+		)
+		self.profile.save()
+		access = stock.capabilities(self.profile.name)["data"]
+		self.assertTrue(access["can_request"] and access["can_receive"])
+		entry = self._dispatch()
+		request = entry.items[0].material_request
+		self.assertTrue(stock.request_details(self.profile.name, request)["ok"])
+		result = stock.end_transit(self.profile.name, entry.name, self._review(entry)["fingerprint"])
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(self._qty(self.target), 3)
 
 	def test_request_barcode_enforces_profile_and_item_restrictions(self):
 		self.profile.db_set("vunapos_allow_stock_requests", 0)

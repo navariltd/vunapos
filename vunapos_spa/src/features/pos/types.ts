@@ -438,6 +438,7 @@ export type InvoiceItemDTO = {
 	catalogue_pricing_rule?: ItemDTO["pricing_rule"];
 	pricing_override_audit?: string | null;
 	pricing_override_by?: string | null;
+	pricing_base?: { rate: number; price_list_rate?: number; discount_percentage?: number; discount_amount?: number };
 	pricing_override?: PricingOverrideDTO;
 };
 

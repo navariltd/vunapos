@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from vunapos.api.item import search_items
+from vunapos.api.item import get_template_variants, search_items
 from vunapos.tests.helpers import (
 	ensure_test_batch_item,
 	ensure_test_customer,
@@ -75,6 +75,53 @@ class TestVunaPOSItem(IntegrationTestCase):
 		self.assertEqual(item["rate"], 90)
 		self.assertEqual(item["pricing_rule"]["discount_percentage"], 10)
 		self.assertIn(rule.name, item["pricing_rule"]["pricing_rules"])
+
+	def test_variant_picker_prices_only_the_promoted_size(self):
+		from erpnext.controllers.item_variant import create_variant
+
+		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())
+		attribute = frappe.get_doc(
+			{
+				"doctype": "Item Attribute",
+				"attribute_name": "_Test POS Serving",
+				"item_attribute_values": [
+					{"attribute_value": value, "abbr": value[0]} for value in ("Single", "Double")
+				],
+			}
+		).insert()
+		template = frappe.copy_doc(frappe.get_doc("Item", ensure_test_item()))
+		template.item_code = template.item_name = "_Test POS Variant Coffee"
+		template.barcodes = []
+		template.has_variants = 1
+		template.append("attributes", {"attribute": attribute.name})
+		template.insert()
+		for size in ("Single", "Double"):
+			variant = create_variant(template.name, {attribute.name: size})
+			variant.standard_rate = 100
+			variant.insert()
+		rule = frappe.get_doc(
+			{
+				"doctype": "Pricing Rule",
+				"title": "_Test POS Variant Discount",
+				"company": profile.company,
+				"currency": profile.currency,
+				"selling": 1,
+				"apply_on": "Item Code",
+				"items": [{"item_code": variant.name}],
+				"price_or_product_discount": "Price",
+				"rate_or_discount": "Discount Percentage",
+				"discount_percentage": 40,
+			}
+		).insert()
+
+		response = get_template_variants(template.name, pos_profile=profile.name)
+		self.assertTrue(response["ok"], response)
+		single, double = sorted(response["data"]["variants"], key=lambda row: row["rate"], reverse=True)
+		self.assertEqual(single["rate"], 100)
+		self.assertFalse(single["pricing_rule"])
+		self.assertEqual(double["item_code"], variant.item_code)
+		self.assertEqual((double["price_list_rate"], double["rate"]), (100, 60))
+		self.assertIn(rule.name, double["pricing_rule"]["pricing_rules"])
 
 	def test_catalogue_describes_eligible_product_discount(self):
 		profile_name = ensure_test_pos_profile()

@@ -45,6 +45,7 @@ export function useKitchenSound(
     error: state.error,
     busy: state.busy,
     onCreated: activation.notify,
+    enable: () => activation.activate(true),
     preview: () => activation.activate(true, true),
   };
 }

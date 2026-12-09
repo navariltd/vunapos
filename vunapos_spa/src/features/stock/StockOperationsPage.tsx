@@ -6,7 +6,7 @@ import {
   useNavigationStore,
 } from "../../lib/stores/navigationStore";
 import { unwrapVunaResponse } from "../../services/vunaApi";
-import { navigateToStock, stockRoute, type StockView } from "./navigation";
+import { navigateToNewRequest, navigateToStock, newRequestPath, stockRoute, type StockView } from "./navigation";
 import { StockTransactionDetails } from "./StockTransactionDetails";
 import { StockReceiptDetails } from "./StockReceiptDetails";
 import { RequestPage } from "./RequestPage";
@@ -53,6 +53,9 @@ export function StockOperationsPage({
   warehouse,
   canReceive,
   canViewRequests,
+  canStartRequest = false,
+  workflow,
+  backToPOS = () => navigateToPosPage("Home"),
   user = "",
   atTop = false,
 }: {
@@ -60,11 +63,15 @@ export function StockOperationsPage({
   warehouse: string;
   canReceive: boolean;
   canViewRequests: boolean;
+  canStartRequest?: boolean;
+  workflow?: string | null;
+  backToPOS?: () => void;
   user?: string;
   atTop?: boolean;
 }) {
   const path = useNavigationStore((state) => state.currentPath);
   const route = stockRoute(path);
+  const creating = path.replace(/\/$/, "") === newRequestPath;
   const view: StockView = route.view || (canReceive ? "transfers" : "requests");
   const permitted = view === "requests" ? canViewRequests : canReceive;
   const { call: listRequests } = useFrappePostCall(stockMethods.listRequests);
@@ -94,7 +101,7 @@ export function StockOperationsPage({
     }
   }, [profile, view, filters]);
   useEffect(() => {
-    if (!permitted || route.name) return;
+    if (!permitted || route.name || creating) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -146,6 +153,7 @@ export function StockOperationsPage({
     filters,
     permitted,
     route.name,
+    creating,
     revision,
     queryKey,
   ]);
@@ -161,6 +169,12 @@ export function StockOperationsPage({
     setPages((current) => ({ ...current, [view]: 0 }));
   };
   const visible = rows.slice(0, 20);
+  if (creating)
+    return canStartRequest ? (
+      <RequestPage profile={profile} warehouse={warehouse} workflow={workflow} user={user} atTop={atTop} fromStock />
+    ) : (
+      <div className="p-4">Stock requests are not enabled for this user and profile. <Button onClick={() => navigateToPosPage("End Transit")}>Back to Stock</Button></div>
+    );
   if (route.name && route.editing && permitted)
     return (
       <RequestPage
@@ -206,7 +220,10 @@ export function StockOperationsPage({
               for {warehouse}.
             </p>
           </div>
-          <Button onClick={() => navigateToPosPage("Home")}>Back to POS</Button>
+          <div className="flex gap-2">
+            {canStartRequest && <Button onClick={navigateToNewRequest}>New material request</Button>}
+            <Button variant="secondary" onClick={backToPOS}>Back to POS</Button>
+          </div>
         </header>
         <div
           className="flex overflow-x-auto border-b border-outline-variant"

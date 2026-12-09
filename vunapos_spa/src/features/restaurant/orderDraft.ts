@@ -1,10 +1,11 @@
-import type { OrderLineInput, RestaurantOrderDTO, SelectedModifier } from "./types";
+import type { OrderLineInput, RestaurantOrderDTO, SelectedModifier, SellingControls } from "./types";
 
 // An order being taken on this device. `order` is what the server last returned
 // (null until the first save); everything else is waiting to be sent with Save.
 export const MAX_NOTE_LENGTH = 500;
 
-export type UnsentLine = {
+export type UnsentLine = SellingControls & {
+	trackingNeedsReview?: boolean;
 	modifiers?: SelectedModifier[];
 	line_id: string;
 	item_code: string;
@@ -26,6 +27,7 @@ export type OrderHeader = {
 };
 
 export type OrderDraft = {
+	price_list?: string;
 	kitchen_routing?: Record<string, string>;
 	restaurant_session?: string;
 	order: RestaurantOrderDTO | null;
@@ -148,7 +150,7 @@ export function addMenuItem(
 	// Taps on the same item add to its waiting line, unless that line has a note
 	// (a different instruction gets its own line).
 	const signature = (selections?: SelectedModifier[]) => (selections || []).map((choice) => `${choice.group}:${choice.option}`).sort().join("|");
-	const existing = draft.unsent.find((line) => line.item_code === item.item_code && line.uom === item.uom && !line.note && signature(line.modifiers) === signature(item.modifiers));
+	const existing = draft.unsent.find((line) => line.item_code === item.item_code && line.uom === item.uom && !line.note && !line.pricing_override && !line.batch_allocations?.length && !line.serial_allocations?.length && signature(line.modifiers) === signature(item.modifiers));
 	if (existing) {
 		return setUnsentQty(draft, existing.line_id, existing.qty + 1);
 	}
@@ -161,9 +163,30 @@ export function addMenuItem(
 	};
 }
 
+/** A different stock quantity must not silently replace a cashier's chosen lots with automatic ones. */
+export function changeSellingUnit(row: UnsentLine, change: { qty: number } | { uom: string }): UnsentLine {
+	if ("qty" in change ? row.qty === change.qty : row.uom === change.uom) return row;
+	return {
+		...row, ...change,
+		pricing_override: "uom" in change ? undefined : row.pricing_override,
+		trackingNeedsReview: Boolean(row.trackingNeedsReview || row.batch_allocations?.length || row.serial_allocations?.length),
+		batch_allocations: undefined,
+		serial_allocations: undefined,
+	};
+}
+
 export function setUnsentQty(draft: OrderDraft, lineId: string, qty: number): OrderDraft {
 	const value = Math.max(1, Math.floor(qty) || 1);
 	return { ...draft, unsent: draft.unsent.map((line) => (line.line_id === lineId ? { ...line, qty: value } : line)) };
+}
+
+export function addUnsentUom(draft: OrderDraft, sourceId: string, uom: string, newLineId: () => string, atTop: boolean): OrderDraft {
+	const source = draft.unsent.find(row => row.line_id === sourceId);
+	if (!source) throw new Error("This order line has changed. Review the cart.");
+	if (draft.unsent.some(row => row.item_code === source.item_code && row.uom === uom))
+		throw new Error(`${source.item_name} is already in the cart using ${uom}.`);
+	const line = { ...source, trackingNeedsReview: false, pricing_override: undefined, batch_allocations: undefined, serial_allocations: undefined, line_id: newLineId(), qty: 1, uom, note: "" };
+	return { ...draft, unsent: atTop ? [line, ...draft.unsent] : [...draft.unsent, line] };
 }
 
 export function setUnsentNote(draft: OrderDraft, lineId: string, note: string): OrderDraft {
@@ -251,6 +274,9 @@ export type SaveStep =
 
 export function lineInput(line: UnsentLine): OrderLineInput {
 	const input: OrderLineInput = { line_id: line.line_id, item_code: line.item_code, qty: line.qty };
+	if (line.pricing_override) input.pricing_override = line.pricing_override;
+	if (line.batch_allocations?.length) input.batch_allocations = line.batch_allocations;
+	if (line.serial_allocations?.length) input.serial_allocations = line.serial_allocations;
 	if (line.uom) input.uom = line.uom;
 	if (line.note.trim()) input.note = line.note.trim();
 	if (line.modifiers?.length) input.modifiers = line.modifiers.map(({ group, option }) => ({ group, option }));

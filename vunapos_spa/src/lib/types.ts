@@ -128,6 +128,7 @@ export type CachedRestaurantSettings = {
 	allow_multiple_orders_per_table: boolean;
 	require_manager_pin_order_cancel: boolean;
 	complete_preparation_on_billing?: boolean;
+	checkout_payment_entries?: boolean;
 	// A self-service kiosk profile (see features/kiosk).
 	kiosk_mode?: boolean;
 	kiosk_payment_timing?: KioskPaymentTiming;

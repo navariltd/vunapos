@@ -34,6 +34,7 @@ def _restaurant_settings(profile):
 			cint(profile.get("vunapos_require_manager_pin_order_cancel"))
 		),
 		"complete_preparation_on_billing": bool(cint(profile.get("vunapos_complete_preparation_on_billing"))),
+		"checkout_payment_entries": bool(cint(profile.get("vunapos_checkout_payment_entries"))),
 		"kiosk_mode": bool(cint(profile.get("vunapos_kiosk_mode"))),
 		"kiosk_payment_timing": kiosk_payment_timing(profile),
 		"kiosk_idle_seconds": kiosk_idle_seconds(profile),
@@ -106,11 +107,7 @@ def profile_to_dict(profile, invoice_mode):
 		"rounding_method": frappe.get_system_settings("rounding_method") or "Banker's Rounding (legacy)",
 		"allow_partial_payment": bool(profile.get("allow_partial_payment")),
 		"require_bank_payment_reference": require_bank_payment_reference()
-		or bool(
-			pos_mode == "Retail"
-			and invoice_mode == "Sales Invoice"
-			and profile.get("vunapos_checkout_payment_entries")
-		),
+		or bool(invoice_mode == "Sales Invoice" and profile.get("vunapos_checkout_payment_entries")),
 		"allow_credit_sales": allow_credit_sales,
 		"auto_allocate_payment_balance": bool(profile.get("vunapos_auto_allocate_payment_balance")),
 		"new_item_position": profile.get("vunapos_new_item_position") or "Bottom",
@@ -164,9 +161,7 @@ def profile_to_dict(profile, invoice_mode):
 			)
 		],
 		"print_format": profile.get("print_format"),
-		"retail_receipt_printer": (profile.get("vunapos_retail_receipt_printer") or "").strip()
-		if pos_mode == "Retail"
-		else "",
+		"retail_receipt_printer": (profile.get("vunapos_retail_receipt_printer") or "").strip(),
 		"invoice_mode": invoice_mode,
 		"background_submission": queue,
 		"checkout_fields": get_global_checkout_fields(profile),

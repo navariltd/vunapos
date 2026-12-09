@@ -607,7 +607,14 @@ def _pending_pos_stock_not_reserved(doc, code, warehouse):
 	return pending + flt(packed_qty[0][0] if packed_qty else 0)
 
 
-def validate_billing_stock(doc):
+def _tracking_quantities(entries):
+	quantities = defaultdict(float)
+	for entry in entries:
+		quantities[(entry.get("batch_no") or "", entry.get("serial_no") or "")] += flt(entry["qty"])
+	return quantities
+
+
+def validate_billing_stock(doc, *, verify_saved_tracking=False):
 	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 		get_sre_reserved_qty_for_item_and_warehouse,
 	)
@@ -725,6 +732,22 @@ def validate_billing_stock(doc):
 					row.so_detail, row.item_name
 				),
 			)
+		if verify_saved_tracking:
+			from vunapos.services.stock_reservation_service import _row_tracking_entries
+
+			# The reviewed draft already has an outward bundle (or one batch_no).
+			# Never issue that bundle against a different, subsequently changed reservation.
+			saved = _tracking_quantities(_row_tracking_entries(row, flags))
+			current = _tracking_quantities(entries)
+			if saved.keys() != current.keys() or any(
+				abs(qty - current[key]) > 0.000001 for key, qty in saved.items()
+			):
+				fail(
+					"SESSION_TRACKING_CHANGED",
+					_(
+						"The reserved batches or serial numbers for {0} no longer match the queued bill. Review the stock reservation."
+					).format(row.item_name),
+				)
 		if flags.has_serial_no:
 			_set_row_serial_allocations(row, entries)
 		else:
@@ -738,11 +761,13 @@ def validate_billing_stock(doc):
 
 def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reason=None, **options):
 	from vunapos.dto.invoice import invoice_to_dict
+	from vunapos.services.checkout_queue_service import enqueue_invoice_submission, get_queue_limits
 	from vunapos.services.gateway_payment_service import consume_gateway_payment_links
 	from vunapos.services.invoice_service import (
 		_materialize_batch_bundles,
 		_prepare_invoice_for_checkout,
 		_stamp_validated_session,
+		post_invoice_and_checkout_entries,
 	)
 	from vunapos.services.workflow_service import workflow_enabled_for
 	from vunapos.utils.permissions import require_create
@@ -765,7 +790,7 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 					"This visit's bill was cancelled. A manager must review the original bill and any payment before further correction."
 				),
 			)
-		return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
+		return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc), "submitted_now": False}
 	if session.status != "Open":
 		fail("SESSION_NOT_OPEN", _("This visit cannot be billed."))
 	# Fail before manufacturing or taking payment when the cashier has not verified.
@@ -787,6 +812,12 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 			_("The orders changed since this bill was reviewed. Refresh the bill before taking payment."),
 		)
 	require_create(doc.doctype)
+	separate_entries = bool(profile.get("vunapos_checkout_payment_entries"))
+	workflow = workflow_enabled_for(profile, doc.doctype)
+	if separate_entries and (doc.doctype != "Sales Invoice" or workflow):
+		frappe.throw(
+			_("Checkout Payment Entries require Sales Invoice billing without a Sales Invoice workflow.")
+		)
 	from vunapos.services.restaurant_payment_service import validate_checkout
 
 	if _walkout_reason is not None:
@@ -849,7 +880,11 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 	doc.insert()
 	_materialize_batch_bundles(doc)
 	_prepare_invoice_for_checkout(
-		doc, payments=payments, idempotency_key=doc.vunapos_idempotency_key, **options
+		doc,
+		payments=payments,
+		idempotency_key=doc.vunapos_idempotency_key,
+		separate_entries=separate_entries,
+		**options,
 	)
 	# Workflow drafts retain their table and bill identity until native submission.
 	session.billing_doctype, session.billing_invoice = doc.doctype, doc.name
@@ -870,9 +905,36 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 				"vunapos_billed_at": now_datetime(),
 			}
 		)
-	consume_gateway_payment_links(doc.flags.get("vunapos_gateway_payment_links", []), doc)
-	if not workflow_enabled_for(profile, doc.doctype):
-		doc.submit()
+	tenders = doc.flags.get("vunapos_checkout_tenders") or []
+	gateway_links = doc.flags.get("vunapos_gateway_payment_links") or []
+	queue = (
+		doc.doctype == "Sales Invoice"
+		and not workflow
+		and not kiosk
+		and _walkout_reason is None
+		and not gateway_links
+		and not any(row.get("gateway_payment_link") for row in tenders)
+		and get_queue_limits(profile)["enabled"]
+	)
+	if queue:
+		doc.check_permission("submit")
+		if separate_entries and tenders:
+			require_create("Payment Entry")
+			frappe.has_permission("Payment Entry", "submit", throw=True)
+	if separate_entries:
+		from vunapos.services.checkout_receipt_service import create_checkout
+
+		checkout_record = create_checkout(doc, tenders)
+		if not queue:
+			post_invoice_and_checkout_entries(doc, profile, checkout_record)
+	elif not queue:
+		consume_gateway_payment_links(gateway_links, doc)
+		if not workflow:
+			doc.submit()
+	if queue:
+		# The placed rounds own the reservations, including exact batches and serials.
+		# Creating retail draft-invoice reservations here would reserve the meal twice.
+		enqueue_invoice_submission(doc)
 	if profile.get("vunapos_enable_salesperson_pin") and profile.get("vunapos_require_pin_before_every_sale"):
 		from vunapos.services.pin_service import consume_pin_token
 
@@ -880,7 +942,12 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 			options.get("salesperson_token"), profile, "salesperson", options.get("salesperson")
 		)
 	session.reload()
-	return {"session": session_to_dict(session), "invoice": invoice_to_dict(doc)}
+	return {
+		"session": session_to_dict(session),
+		"invoice": invoice_to_dict(doc),
+		"submitted_now": doc.docstatus == 1,
+		"queued_now": queue,
+	}
 
 
 def on_submit(doc, method=None):

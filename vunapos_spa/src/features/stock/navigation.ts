@@ -1,6 +1,11 @@
 import { useNavigationStore } from "../../lib/stores/navigationStore";
 
 export type StockView = "requests" | "transfers";
+export const newRequestPath = "/vunapos/stock-transfers/new-request";
+export function navigateToNewRequest() {
+  window.history.pushState({ vunaposPage: "End Transit" }, "", newRequestPath);
+  useNavigationStore.getState().setActivePage("End Transit");
+}
 export function stockPath(view: StockView, name?: string, receipt?: string) {
   return `/vunapos/stock-transfers/${view}${
     name ? `/${encodeURIComponent(name)}` : ""

@@ -260,6 +260,13 @@ export function KitchenPrintWorker({
     };
   }, [running, preferenceKey, printerConfigKey, selected, posProfile]);
   useEffect(() => {
+    if (!kitchenPage) {
+      setDetail(false);
+      setReview(null);
+      setReason("");
+    }
+  }, [kitchenPage]);
+  useEffect(() => {
     if (!review) return;
     const node = dialog.current;
     node?.showModal();
@@ -443,14 +450,10 @@ export function KitchenPrintWorker({
       setConnecting(false);
     }
   }
+  // POS terminals can deliver jobs in the background without a visible toolbar.
+  if (!kitchenPage || !toolbarTarget) return null;
   const controls = (
-    <div
-      className={
-        kitchenPage
-          ? "text-sm"
-          : "border-b border-outline-variant bg-surface px-4 py-2 text-sm"
-      }
-    >
+    <div className="text-sm">
       <div className="flex flex-wrap items-center gap-2">
         {config.can_manage ? (
           <Button
@@ -579,20 +582,6 @@ export function KitchenPrintWorker({
             >
               Download trust certificate
             </Button>
-          )}
-          {!kitchenPage && (
-            <>
-              {sound.enabled && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void sound.preview()}
-                >
-                  Test sound
-                </Button>
-              )}
-              {sound.error && <p role="alert">{sound.error}</p>}
-            </>
           )}
           {printers.length > 0 && (
             <p className="text-on-surface-variant">
@@ -765,10 +754,5 @@ export function KitchenPrintWorker({
       )}
     </div>
   );
-  // Keep delivery effects mounted while only the controls move into the KDS toolbar.
-  return kitchenPage
-    ? toolbarTarget
-      ? createPortal(controls, toolbarTarget)
-      : null
-    : controls;
+  return createPortal(controls, toolbarTarget);
 }

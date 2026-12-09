@@ -104,6 +104,7 @@ export function RequestPage({
   user,
   atTop,
   requestName,
+  fromStock = false,
 }: {
   profile: string;
   warehouse: string;
@@ -111,6 +112,7 @@ export function RequestPage({
   user: string;
   atTop: boolean;
   requestName?: string;
+  fromStock?: boolean;
 }) {
   const scope = requestDraftScope(user, profile, warehouse, requestName);
   const { call: loadDraft } = useFrappePostCall(stockMethods.requestDraft);
@@ -369,6 +371,10 @@ export function RequestPage({
   };
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 pb-24 lg:p-4 lg:pb-4">
+      {fromStock && <div className="flex items-center justify-between gap-3">
+        <h1 className="font-semibold">New material request</h1>
+        <Button variant="ghost" disabled={busy} onClick={() => navigateToStock("requests")}>Back to Stock</Button>
+      </div>}
       {requestName ? (
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-semibold">Editing {requestName}</p>

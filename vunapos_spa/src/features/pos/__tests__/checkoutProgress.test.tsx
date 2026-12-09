@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { CheckoutDialog } from "../components/CheckoutDialog";
 import type { InvoiceDTO } from "../types";
 import { useUiFeedbackStore } from "../stores/uiFeedbackStore";
+import * as paymentAllocation from "../paymentAllocation";
 
 const mocks = vi.hoisted(() => ({
   invoice: null as InvoiceDTO | null,
@@ -118,6 +119,23 @@ describe("checkout progress and duplicate-click protection", () => {
     expect(html).toContain('role="status"');
     expect(html).toContain("Finalising checkout… Please wait.");
     expect(html.match(/Processing…/g)).toHaveLength(2);
+  });
+
+  it("blocks excess cash for linked Payment Entries without removing ordinary cash change", async () => {
+    const amounts = vi.spyOn(paymentAllocation, "createInitialPaymentAmounts").mockReturnValue({ Cash: "125" });
+    const modesOfPayment = [{ mode_of_payment: "Cash", type: "Cash", default: 1 }];
+    const confirm = vi.fn();
+    try {
+      const html = render(confirm, { modesOfPayment, disallowChange: true });
+      expect(html).toContain("Enter the amount kept after giving change");
+      await mocks.confirm!();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(render(confirm, { modesOfPayment })).toContain("Change due");
+      await mocks.confirm!();
+      expect(confirm).toHaveBeenCalledOnce();
+    } finally {
+      amounts.mockRestore();
+    }
   });
 
   it("shows only a reference number for the active bank mode and checks it before submission", async () => {

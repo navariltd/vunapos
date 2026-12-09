@@ -1,7 +1,7 @@
 // Mirrors vunapos/dto/restaurant.py and vunapos/services/floor_plan_service.py.
 // Positions and sizes are in virtual canvas units (1000 x 700), not pixels.
 
-import type { InvoiceDTO, ItemDTO } from "../pos/types";
+import type { InvoiceDTO, InvoiceItemDTO, ItemDTO } from "../pos/types";
 
 export type FloorElementType = "Wall" | "Door" | "Window" | "Bar Counter" | "Plant" | "Label";
 
@@ -289,7 +289,8 @@ export type KioskOrderDTO = {
 	print_format: string;
 };
 
-export type OrderLineInput = { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
+export type SellingControls = Pick<InvoiceItemDTO, "pricing_override" | "serial_allocations" | "batch_allocations">;
+export type OrderLineInput = SellingControls & { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
 
 export type ModifierGroupDTO = {
 	name: string; label: string; min_selections: number; max_selections: number;
@@ -299,7 +300,7 @@ export type SelectedModifier = { group: string; option: string; label: string; e
 
 export type OrderPreviewDTO = { order: RestaurantOrderDTO; invoice: InvoiceDTO };
 export type SessionBillDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; fingerprint: string; account_reference: string; gateway_links?: import("../pos/types").GatewayPaymentLinkDTO[]; can_checkout?: boolean; can_record_walkout?: boolean; checkout_block_reason?: string | null; will_complete_preparation?: boolean };
-export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO };
+export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; submitted_now: boolean; queued_now?: boolean };
 
 export type KitchenRoutingIssue = {
 	items: Array<{ item_code: string; item_group: string; reason: "missing" | "ambiguous" | "invalid"; candidates: string[] }>;

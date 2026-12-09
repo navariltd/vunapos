@@ -90,7 +90,7 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
   const activeDraft: OrderDraft | null = needsLoad ? null : draft;
   const readOnly = Boolean(activeDraft?.order && activeDraft.order.status !== "Open");
   const dirty = !readOnly && hasPendingChanges(activeDraft);
-  const guard = useUnsavedChangesGuard(dirty);
+  const guard = useUnsavedChangesGuard(dirty, !saving && !loadError);
 
   const rates = useMemo(
     () => new Map((menu.menu?.items ?? []).map((item) => [item.item_code, Number(item.rate || 0)])),

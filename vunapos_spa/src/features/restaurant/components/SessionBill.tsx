@@ -11,6 +11,8 @@ import { useGatewayPayments } from "../../pos/hooks/useGatewayPayments";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { formatCurrency, getPaymentModes } from "../../pos/utils";
 import { printHtml } from "../../../lib/printHtml";
+import { autoPrintCheckoutReceipt } from "../../../services/checkoutPrinting";
+import { pendingBillMessage } from "../billQueue";
 import {
   checkoutSession,
   confirmKioskPayment,
@@ -175,16 +177,25 @@ export function SessionBill({
       pin.completed();
       const tablesHeld = result.session.kiosk_status === "Paid";
       toast({
-        type: "info",
+        type: ["Failed", "Requires Review"].includes(result.invoice.queue_status || "") ? "error" : "info",
         message: kioskConfirm
           ? `${kioskLabel} paid and sent to the kitchen. Receipt ${result.invoice.name}.`
           : result.invoice.docstatus === 1
           ? `Bill ${result.invoice.name} completed. The visit is settled${
               tablesHeld ? "." : " and its tables released."
             }`
-          : `Bill ${result.invoice.name} saved for workflow approval. The tables remain occupied.`,
+          : pendingBillMessage(result.invoice),
       });
-      if (kioskConfirm && result.invoice.docstatus === 1) {
+      const printer = bootstrap?.retail_receipt_printer;
+      if (((result.submitted_now && result.invoice.docstatus === 1) || result.queued_now) && printer) {
+        // Dispatch from this billing till only; never from a visit refresh or KDS update.
+        void autoPrintCheckoutReceipt(
+          { invoice: result.invoice, printPayload: null }, posProfile, printer, bootstrap?.print_format
+        ).catch((cause: unknown) => toast({
+          type: "error",
+          message: `Receipt delivery for ${result.invoice.name} wasn't confirmed. ${cause instanceof Error ? cause.message : ""} Check Sales History before reprinting.`,
+        }));
+      } else if (!printer && kioskConfirm && result.invoice.docstatus === 1 && result.submitted_now !== false) {
         try {
           const receipt = await renderInvoice(printCall.call, {
             invoice_doctype: result.invoice.doctype || "Sales Invoice",
@@ -405,9 +416,7 @@ export function SessionBill({
             className="mb-4 space-y-2 rounded-md border border-outline-variant p-3 text-sm"
           >
             <p>
-              {bill.invoice.docstatus === 2
-                ? "This bill was cancelled. Recorded receipts are not automatically refunded or released; ask accounts to reconcile them."
-                : "This bill is saved but not yet submitted. Existing receipts remain allocated; do not collect payment again. Review the invoice workflow to continue."}
+              {pendingBillMessage(bill.invoice)}
             </p>
             {bill.invoice.name ? (
               <Button
@@ -487,12 +496,6 @@ export function SessionBill({
                 .map((row) => row.table_label)
                 .join(", ") || session.service_type}
             </p>
-            {bill.session.status === "Settling" ? (
-              <p role="status">
-                Invoice {bill.invoice.name} is awaiting workflow approval in
-                Desk. The table stays occupied until submission succeeds.
-              </p>
-            ) : null}
             <ul className="divide-y divide-outline-variant">
               {bill.invoice.items.map((row, index) => (
                 <li
@@ -599,6 +602,7 @@ export function SessionBill({
         customerLoyalty={loyalty}
         allowCreditSales={bootstrap?.allow_credit_sales}
         allowPartialPayment={bootstrap?.allow_partial_payment}
+        disallowChange={bootstrap?.restaurant?.checkout_payment_entries}
         requireBankPaymentReference={bootstrap?.require_bank_payment_reference}
         autoAllocatePaymentBalance={bootstrap?.auto_allocate_payment_balance}
         defaultSaleType={bootstrap?.default_sale_type}

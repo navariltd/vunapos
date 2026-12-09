@@ -28,8 +28,14 @@ def validate_retail_customer_group(doc, method=None):
 	profile_name = doc.get("pos_profile") or doc.get("vunapos_pos_profile")
 	if not profile_name or not doc.customer:
 		return
-	allowed = profile_customer_groups(frappe.get_cached_doc("POS Profile", profile_name))
-	if allowed and frappe.db.get_value("Customer", doc.customer, "customer_group") not in allowed:
+	validate_profile_customer_group(frappe.get_cached_doc("POS Profile", profile_name), doc.customer)
+
+
+def validate_profile_customer_group(profile, customer):
+	if not customer:
+		return
+	allowed = profile_customer_groups(profile)
+	if allowed and frappe.db.get_value("Customer", customer, "customer_group") not in allowed:
 		frappe.throw(
-			_("Choose a customer from the Customer Groups allowed on POS Profile {0}.").format(profile_name)
+			_("Choose a customer from the Customer Groups allowed on POS Profile {0}.").format(profile.name)
 		)

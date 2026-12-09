@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRestaurantPreview, restaurantCart } from "../restaurantCart";
-import { addMenuItem, newOrderDraft } from "../orderDraft";
+import { addMenuItem, changeSellingUnit, lineInput, newOrderDraft } from "../orderDraft";
 import type { InvoiceDTO, ItemDTO } from "../../pos/types";
 import type { MenuDTO } from "../types";
 
@@ -170,6 +170,7 @@ describe("shared restaurant cart presentation", () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].row_name).toBe("line-1");
     expect(result.items[0].rate).toBe(120);
+    expect(result.items[0].pricing_base?.rate).toBe(100);
     expect(result.totals.grand_total).toBe(139.2);
   });
   it("carries contextual QSR classification into cart item details", () => {
@@ -178,13 +179,24 @@ describe("shared restaurant cart presentation", () => {
     ).toBe(true);
     expect(restaurantCart(draft(), [item]).items[0].is_qsr).toBeUndefined();
   });
-  it("uses the retail cart DTO shape without creating an invoice or applying stock tracking", () => {
+  it("exposes direct-sale batch selection but keeps prepared items under kitchen control", () => {
     const invoice = restaurantCart(draft(), [item]);
     expect(invoice.doctype).toBe("Sales Order");
     expect(invoice.docstatus).toBe(0);
     expect(invoice.items[0].row_name).toBe("line-1");
-    expect(invoice.items[0].has_batch_no).toBe(false);
+    expect(invoice.items[0].has_batch_no).toBe(true);
+    expect(restaurantCart(draft(), [{ ...item, is_qsr: true }]).items[0].has_batch_no).toBe(false);
     expect(invoice.items[0].rate).toBe(85);
+  });
+  it("keeps manually selected stock separate and requires a new selection when quantity changes", () => {
+    const current = draft();
+    const batch_allocations = [{ batch_no: "Tea-B", qty: 1 }];
+    current.unsent[0].batch_allocations = batch_allocations;
+    expect(lineInput(current.unsent[0]).batch_allocations).toEqual(batch_allocations);
+    expect(addMenuItem(current, { ...item, uom: "Cup" }, () => "another").unsent).toHaveLength(2);
+    expect(changeSellingUnit(current.unsent[0], { qty: 2 })).toMatchObject({
+      trackingNeedsReview: true, batch_allocations: undefined,
+    });
   });
   it("shows alternate UOM rates and preserves notes", () => {
     const current = draft();

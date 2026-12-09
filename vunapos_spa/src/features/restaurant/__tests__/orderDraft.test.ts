@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
 	addMenuItem,
+	addUnsentUom,
 	draftSubtotal,
 	effectiveHeader,
 	hasPendingChanges,
@@ -67,6 +68,15 @@ function serverOrder(overrides: Partial<RestaurantOrderDTO> = {}): RestaurantOrd
 }
 
 describe("unsent lines", () => {
+	it.each([true, false])("adds a separate UOM at the configured position (top: %s)", (top) => {
+		let draft = addMenuItem(fresh(), tea, nextId);
+		draft = setUnsentQty(draft, "line-1", 3);
+		const next = addUnsentUom(draft, "line-1", "Box", nextId, top);
+		const added = next.unsent[top ? 0 : 1];
+		expect(added).toMatchObject({ item_code: tea.item_code, line_id: "line-2", qty: 1, uom: "Box" });
+		expect(next.unsent[top ? 1 : 0]).toEqual(draft.unsent[0]);
+		expect(() => addUnsentUom(next, "line-1", "Box", nextId, top)).toThrow("already in the cart");
+	});
 	it("adds a tap to the item's waiting line, but a line with a note stays separate", () => {
 		let draft = addMenuItem(fresh(), biryani, nextId);
 		draft = addMenuItem(draft, biryani, nextId);

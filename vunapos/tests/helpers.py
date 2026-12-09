@@ -328,6 +328,8 @@ def ensure_test_restaurant_profile():
 			"vunapos_pos_mode": "Restaurant",
 			"vunapos_restaurant": restaurant,
 			"vunapos_branch": f"{restaurant} Branch",
+			# Synchronous billing is the baseline; queue tests opt in explicitly.
+			"vunapos_enable_background_submission": 0,
 		},
 	)
 	# Generic order fixtures are direct-sale items. QSR tests explicitly opt

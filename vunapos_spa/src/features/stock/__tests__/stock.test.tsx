@@ -26,7 +26,7 @@ import {
   receiptLineState,
   receivableDrafts,
 } from "../receiving";
-import { stockPath, stockRoute } from "../navigation";
+import { newRequestPath, stockPath, stockRoute } from "../navigation";
 import {
   addRequestLine,
   clearRequestDraft,
@@ -642,6 +642,7 @@ describe("stock navigation and result", () => {
     expect(html).toContain("POS receipt history");
     expect(html).toContain("Clear filters</button>");
     expect(html).toContain("Back to POS</button>");
+    expect(html).not.toContain("New material request</button>");
   });
   it("shows request history without requiring receipt permissions", () => {
     const html = renderToStaticMarkup(
@@ -650,9 +651,12 @@ describe("stock navigation and result", () => {
         warehouse="W"
         canReceive={false}
         canViewRequests
+        canStartRequest
       />
     );
     expect(html).toContain("Material Requests</button>");
+    expect(html).toContain("New material request</button>");
+    expect(getPosPageFromPath(newRequestPath)).toBe("End Transit");
     expect(html).not.toContain("Stock Entries</button>");
     expect(html).toContain('aria-label="Request number"');
     expect(html).not.toContain('<option value="received">');
