@@ -28,6 +28,7 @@ export type CachedItem = {
 	has_batch_no?: boolean | number;
 	has_serial_no?: boolean | number;
 	barcode?: string | null;
+	barcodes?: string[];
 	modified: string;
 	/** N9: this item's assigned Item Tax Template, if any (vunapos/dto/item.py). */
 	item_tax_template?: string | null;

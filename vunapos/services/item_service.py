@@ -19,6 +19,7 @@ from vunapos.services.catalogue_cache import (
 from vunapos.services.catalogue_cache import (
 	set as set_catalogue_cache,
 )
+from vunapos.services.item_name_search import suggested_codes
 from vunapos.services.price_list_service import get_default_price_list, resolve_price_list
 from vunapos.services.profile_service import resolve_pos_profile
 from vunapos.utils.permissions import require_read
@@ -113,7 +114,7 @@ def _to_item_payload(item_code, profile, barcode=None, price_list=None):
 	)
 
 
-def _get_first_barcode_map(item_codes):
+def _get_barcodes_by_item(item_codes):
 	if not item_codes:
 		return {}
 
@@ -125,8 +126,8 @@ def _get_first_barcode_map(item_codes):
 	)
 	barcode_map = {}
 	for row in rows:
-		if row.parent not in barcode_map:
-			barcode_map[row.parent] = row.barcode
+		if row.barcode:
+			barcode_map.setdefault(row.parent, []).append(row.barcode)
 	return barcode_map
 
 
@@ -809,29 +810,37 @@ def _search_items_uncached(
 		get_all_args["limit_page_length"] = limit
 
 	items = frappe.get_all(**get_all_args)
-
-	item_by_code = {}
-	item_codes = []
-	if barcode_item_code:
-		item_codes.append(barcode_item_code)
-	for item in items:
-		if item.name not in item_codes:
-			item_codes.append(item.name)
-		item_by_code[item.name] = item
-
-	if barcode_item_code and barcode_item_code not in item_by_code:
-		barcode_item = frappe.get_value(
-			"Item",
-			{"name": barcode_item_code, **query_filters},
-			get_all_args["fields"],
-			as_dict=True,
+	barcode_codes = {barcode_item_code} if barcode_item_code else set()
+	if len(query) >= 4 and query.isascii() and query.isdecimal():
+		barcode_codes.update(
+			frappe.get_all("Item Barcode", filters={"barcode": ["like", f"%{query}%"]}, pluck="parent")
 		)
-		if barcode_item:
-			item_by_code[barcode_item_code] = barcode_item
-
-	item_codes = [item_code for item_code in item_codes if item_code in item_by_code]
+	if "name" in query_filters:
+		barcode_codes.intersection_update(query_filters["name"][1])
+	if barcode_codes:
+		identifiers = frappe.get_all(
+			"Item",
+			filters={**query_filters, "name": ["in", sorted(barcode_codes)]},
+			fields=CATALOGUE_ITEM_FIELDS,
+			order_by="item_name asc",
+		)
+		identifiers.sort(key=lambda item: item.name != barcode_item_code)
+		items = list({item.name: item for item in [*identifiers, *items]}.values())
+		if limit:
+			items = items[:limit]
+	if query and not since and len(items) < limit:
+		suggestions = suggested_codes(query, query_filters, {item.name for item in items}, limit - len(items))
+		if suggestions:
+			items.extend(
+				frappe.get_all(
+					"Item",
+					filters={"name": ["in", suggestions]},
+					fields=CATALOGUE_ITEM_FIELDS,
+					order_by="item_name asc, name asc",
+				)
+			)
 	return _catalogue_payloads(
-		[item_by_code[code] for code in item_codes],
+		items,
 		profile,
 		customer,
 		price_list,
@@ -866,7 +875,8 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 	item_codes = [item.name for item in items]
 	if not item_codes:
 		return []
-	barcode_map = _get_first_barcode_map(item_codes)
+	barcodes = _get_barcodes_by_item(item_codes)
+	barcode_map = {code: values[0] for code, values in barcodes.items()}
 	actual_qty_map = _get_actual_qty_map(item_codes, profile.warehouse)
 	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
 	rate_map = {}
@@ -911,6 +921,7 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 			bundle_map,
 			variant_count_map,
 		)
+		| {"barcodes": barcodes.get(item.name, [])}
 		for item in items
 	]
 

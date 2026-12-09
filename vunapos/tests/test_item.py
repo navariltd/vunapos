@@ -46,6 +46,38 @@ class TestVunaPOSItem(IntegrationTestCase):
 		self.assertEqual(response["data"][0]["item_code"], item_code)
 		self.assertEqual(response["data"][0]["barcode"], "VUNA-POS-BARCODE")
 
+	def test_typed_search_finds_secondary_barcode(self):
+		profile = ensure_test_pos_profile()
+		item = frappe.get_doc("Item", ensure_test_item())
+		item.append("barcodes", {"barcode": "00984763001"})
+		item.save()
+		response = search_items(query="9847", pos_profile=profile)
+		self.assertTrue(response["ok"], response)
+		self.assertEqual(response["data"][0]["item_code"], item.name)
+		self.assertIn("00984763001", response["data"][0]["barcodes"])
+		self.assertEqual(response["data"][0]["barcode"], "VUNA-POS-BARCODE")
+		short = search_items(query="984", pos_profile=profile)
+		self.assertTrue(short["ok"], short)
+		self.assertNotIn(item.name, [row["item_code"] for row in short["data"]])
+
+	def test_search_item_names_with_typos_and_reordered_words(self):
+		profile = ensure_test_pos_profile()
+		item = frappe.copy_doc(frappe.get_doc("Item", ensure_test_item()))
+		item.item_code = "VUNATYPE-42"
+		item.item_name = "Vanilla Latte 250"
+		item.barcodes = []
+		item.insert()
+		for query, expected in (
+			("vanila latte", True),
+			("latte vanilla", True),
+			("VUNATYPE-43", False),
+			("251 latte", False),
+		):
+			with self.subTest(query=query):
+				response = search_items(query=query, pos_profile=profile)
+				self.assertTrue(response["ok"], response)
+				self.assertEqual(item.name in [row["item_code"] for row in response["data"]], expected)
+
 	def test_catalogue_applies_quantity_one_price_rule(self):
 		profile_name = ensure_test_pos_profile()
 		profile = frappe.get_doc("POS Profile", profile_name)

@@ -1,3 +1,4 @@
+import { requiresManualSelection } from "../../lib/catalogueSearch";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Loader2, RefreshCw, ShoppingCart, X } from "lucide-react";
@@ -665,6 +666,7 @@ export function POSHomePage({
       return;
     }
     const item = items.items[0];
+    if (requiresManualSelection(item, query)) return;
     const autoAddKey = `${query.toLowerCase()}::${item.item_code}`;
     if (lastAutoAddedSearch.current === autoAddKey) return;
     lastAutoAddedSearch.current = autoAddKey;
