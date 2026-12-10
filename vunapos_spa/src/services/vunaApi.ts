@@ -101,6 +101,7 @@ export const vunaMethods = {
 	getCustomerCreateOptions: "vunapos.api.customer.get_customer_create_options",
 	findCustomerMatches: "vunapos.api.customer.find_customer_matches",
 	getCustomerAddresses: "vunapos.api.customer.get_customer_addresses",
+	saveCustomerAddress: "vunapos.api.customer.save_customer_address",
 	createInvoice: "vunapos.api.sales.create_invoice",
 	previewInvoice: "vunapos.api.sales.preview_invoice",
 	getInvoice: "vunapos.api.sales.get_invoice",

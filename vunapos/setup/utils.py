@@ -587,11 +587,25 @@ def custom_field_definitions():
 				"description": "Territory for customers created at this till. Falls back to Selling Settings.",
 			},
 			{
+				"fieldname": "vunapos_add_customer_addresses",
+				"label": "Allow Adding Customer Addresses",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_default_customer_territory",
+			},
+			{
+				"fieldname": "vunapos_manage_customer_addresses",
+				"label": "Allow Editing Customer Addresses",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_add_customer_addresses",
+			},
+			{
 				# Defined in custom/pos_profile.json; re-anchored after the customer
 				# defaults so they stay in the first operations column.
 				"fieldname": "vunapos_operations_column_break",
 				"fieldtype": "Column Break",
-				"insert_after": "vunapos_default_customer_territory",
+				"insert_after": "vunapos_manage_customer_addresses",
 			},
 			{
 				"fieldname": "vunapos_home_screen_section",
