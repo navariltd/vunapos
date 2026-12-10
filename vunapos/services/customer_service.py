@@ -8,6 +8,7 @@ from frappe.contacts.doctype.contact.contact import get_default_contact
 from frappe.utils import cint, flt, getdate, now_datetime, today
 
 from vunapos.dto.customer import customer_to_dict
+from vunapos.services.address_form import BREAKS, apply_values, fields_for
 from vunapos.services.catalogue_cache import (
 	customer_search_key,
 	invalidate_customer_search_cache,
@@ -18,7 +19,7 @@ from vunapos.services.catalogue_cache import (
 from vunapos.services.catalogue_cache import (
 	set as set_catalogue_cache,
 )
-from vunapos.services.customer_group_service import profile_customer_groups
+from vunapos.services.customer_group_service import profile_customer_groups, validate_profile_customer_group
 from vunapos.services.phone_search import national_digits, profile_isd
 from vunapos.services.profile_service import get_invoice_mode, resolve_pos_profile
 from vunapos.utils.permissions import require_create, require_read
@@ -418,6 +419,7 @@ def get_customer_addresses(pos_profile=None, customer=None, limit=100):
 	available_fields = {field.fieldname for field in address_meta.fields if field.fieldname}
 	requested_fields = [
 		"name",
+		"modified",
 		"address_title",
 		"address_type",
 		"address_line1",
@@ -432,7 +434,9 @@ def get_customer_addresses(pos_profile=None, customer=None, limit=100):
 		"is_shipping_address",
 		"disabled",
 	]
-	fields = [field for field in requested_fields if field == "name" or field in available_fields]
+	fields = [
+		field for field in requested_fields if field in {"name", "modified"} or field in available_fields
+	]
 	rows = frappe.get_list(
 		"Address",
 		filters={"name": ["in", links], "disabled": 0}
@@ -486,6 +490,42 @@ def validate_customer_address(pos_profile=None, customer=None, address_name=None
 		),
 		None,
 	)
+
+
+def _exclusive_customer_address(doc, customer):
+	return bool(doc.links) and all(
+		row.link_doctype == "Customer" and row.link_name == customer for row in doc.links
+	)
+
+
+def save_customer_address(pos_profile, customer, values, name=None, modified=None):
+	profile = resolve_pos_profile(pos_profile)
+	if name and not cint(profile.get("vunapos_manage_customer_addresses")):
+		frappe.throw(_("Address editing is disabled on this POS Profile."), frappe.PermissionError)
+	if not name and not cint(profile.get("vunapos_add_customer_addresses")):
+		frappe.throw(_("Adding addresses is disabled on this POS Profile."), frappe.PermissionError)
+	require_read("Customer", customer)
+	validate_profile_customer_group(profile, customer)
+	if frappe.get_cached_value("Customer", customer, "disabled"):
+		frappe.throw(_("This customer is disabled."))
+	require_read("Address")
+	if name:
+		doc = frappe.get_doc("Address", name, for_update=True)
+		doc.check_permission("read")
+		doc.check_permission("write")
+		if doc.disabled or not _exclusive_customer_address(doc, customer):
+			frappe.throw(_("This address cannot be edited for this customer."), frappe.PermissionError)
+		if str(doc.modified) != modified:
+			frappe.throw(_("The address has changed. Refresh the customer and try again."))
+	else:
+		require_create("Address")
+		doc = frappe.new_doc("Address")
+		doc.address_title = frappe.get_cached_value("Customer", customer, "customer_name")
+		doc.address_type = "Billing"
+		doc.append("links", {"link_doctype": "Customer", "link_name": customer})
+	apply_values(doc, values)
+	doc.save()
+	return doc.name
 
 
 def get_customer_loyalty(pos_profile=None, customer=None):
@@ -709,6 +749,7 @@ def get_customer_details(pos_profile=None, customer=None, invoice_limit=20, paym
 	require_read("Customer", customer)
 	customer_doc = frappe.get_doc("Customer", customer)
 	invoice_limit = min(max(cint(invoice_limit) or 20, 1), 100)
+	validate_profile_customer_group(profile, customer)
 	payment_limit = min(max(cint(payment_limit) or 20, 1), 100)
 
 	balance = get_balance_on(party_type="Customer", party=customer_doc.name, company=profile.company)
@@ -817,5 +858,51 @@ def get_customer_details(pos_profile=None, customer=None, invoice_limit=20, paym
 		"payments": payments,
 		"contact": contact,
 		"address": address,
+		**_address_book(profile, customer_doc),
 		"as_of": str(now_datetime()),
+	}
+
+
+def _address_book(profile, customer):
+	if not frappe.has_permission("Address", "read"):
+		return {"addresses": [], "can_add_address": False}
+	rows = get_customer_addresses(profile.name, customer.name)
+	can_edit = not customer.disabled and cint(profile.get("vunapos_manage_customer_addresses"))
+	can_add = bool(not customer.disabled and cint(profile.get("vunapos_add_customer_addresses")))
+	if can_add:
+		can_add = bool(frappe.has_permission("Address", "create"))
+	new_form = None
+	if can_add:
+		new = frappe.new_doc("Address")
+		new.address_title = customer.customer_name
+		new.country = frappe.get_cached_value("Company", profile.company, "country") or new.country
+		new_form = _editor_form(new, True)
+	for row in rows:
+		row["modified"] = str(row["modified"])
+		row["can_edit"] = False
+		if can_edit:
+			doc = frappe.get_doc("Address", row["name"])
+			row["can_edit"] = doc.has_permission("write") and _exclusive_customer_address(doc, customer.name)
+			if row["can_edit"]:
+				row["form"] = _editor_form(doc, False)
+	return {
+		"addresses": rows,
+		"new_address_form": new_form,
+		"can_add_address": can_add,
+		"address_types": (frappe.get_meta("Address").get_field("address_type").options or "").splitlines()
+		if can_add
+		else [],
+		"default_country": frappe.get_cached_value("Company", profile.company, "country"),
+	}
+
+
+def _editor_form(doc, creating):
+	fields = fields_for(doc, creating)
+	return {
+		"fields": fields,
+		"values": {
+			f["name"]: str(doc.get(f["name"])) if doc.get(f["name"]) is not None else ""
+			for f in fields
+			if f["type"] not in BREAKS
+		},
 	}

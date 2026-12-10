@@ -74,6 +74,15 @@ def _failure(exc):
 	)
 
 
+@frappe.whitelist(methods=["POST"])
+def save_customer_address(
+	pos_profile: str, customer: str, values: dict, name: str | None = None, modified: str | None = None
+):
+	from vunapos.services.customer_service import save_customer_address as save
+
+	return success(save(pos_profile, customer, values, name, modified))
+
+
 @frappe.whitelist()
 def create_customer(
 	customer_name: str,
