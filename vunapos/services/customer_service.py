@@ -646,7 +646,9 @@ def get_customer_directory(
 
 	invoice_summary = {}
 	financials_visible = bool(names)
-	invoice_history_visible = bool(names and frappe.has_permission("Sales Invoice", "read"))
+	invoice_history_visible = False
+	if names:
+		invoice_history_visible = frappe.has_permission("Sales Invoice", "read")
 	if invoice_history_visible:
 		invoice_rows = frappe.get_list(
 			"Sales Invoice",
@@ -870,7 +872,7 @@ def _address_book(profile, customer):
 	can_edit = not customer.disabled and cint(profile.get("vunapos_manage_customer_addresses"))
 	can_add = bool(not customer.disabled and cint(profile.get("vunapos_add_customer_addresses")))
 	if can_add:
-		can_add = bool(frappe.has_permission("Address", "create"))
+		can_add = frappe.has_permission("Address", "create")
 	new_form = None
 	if can_add:
 		new = frappe.new_doc("Address")
