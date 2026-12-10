@@ -2,13 +2,13 @@ import { useFrappeGetCall } from "frappe-react-sdk";
 import {
   ArrowLeft,
   CreditCard,
-  MapPin,
   ReceiptText,
   ShoppingCart,
   UserRound,
 } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
+import { CustomerAddresses } from "./CustomerAddresses";
 import {
   navigateToCustomerPayment,
   navigateToPosPage,
@@ -83,7 +83,6 @@ export function CustomerDetailsPage({
     );
 
   const { customer: row } = details;
-  const address = details.address;
   const contact = details.contact;
   return (
     <section className="min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
@@ -160,30 +159,7 @@ export function CustomerDetailsPage({
               {row.tax_id ? <p>Tax ID: {row.tax_id}</p> : null}
             </div>
           </div>
-          <div className="rounded-lg border border-outline-variant p-4">
-            <h3 className="flex items-center gap-2 font-semibold">
-              <MapPin className="size-4" />
-              Primary address
-            </h3>
-            <div className="mt-3 text-sm text-on-surface-variant">
-              {address ? (
-                <p>
-                  {[
-                    address.address_line1,
-                    address.address_line2,
-                    address.city,
-                    address.state,
-                    address.country,
-                    address.pincode,
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                </p>
-              ) : (
-                <p>No permitted primary address available.</p>
-              )}
-            </div>
-          </div>
+          <CustomerAddresses key={`${posProfile}:${customer}`} details={details} profile={posProfile} refresh={() => void response.mutate()} />
         </div>
 
         <div className="rounded-lg border border-outline-variant">

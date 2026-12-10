@@ -81,7 +81,14 @@ export type CustomerContactPhoneDTO = {
 	source?: "Customer" | "Contact" | null;
 };
 
+export type AddressFormDTO = {
+	fields: Array<{type: string; name: string; label: string; required?: boolean; options?: string; readonly?: boolean}>;
+	values: Record<string, string>;
+};
 export type CustomerAddressDTO = {
+	form?: AddressFormDTO;
+	modified?: string;
+	can_edit?: boolean;
 	name: string;
 	customer: string;
 	address_title?: string | null;
@@ -136,6 +143,11 @@ export type CustomerDirectoryDTO = {
 };
 
 export type CustomerDetailsDTO = {
+	new_address_form?: AddressFormDTO;
+	addresses?: CustomerAddressDTO[];
+	can_add_address?: boolean;
+	default_country?: string;
+	address_types?: string[];
 	customer: CustomerDirectoryRowDTO & { tax_id?: string | null };
 	balance: number;
 	loyalty: null | { program?: string | null; points: number; tier?: string | null; conversion_factor?: number };
