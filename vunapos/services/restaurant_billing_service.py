@@ -466,7 +466,7 @@ def render_bill(session, pos_profile, fingerprint):
 		# The session's read/print permissions and profile access were checked
 		# above. Waiters can print this snapshot without invoice permissions.
 		frappe.flags.ignore_print_permissions = True
-		html = frappe.get_print(
+		html = _render_legacy_weasyprint(bill, print_format) or frappe.get_print(
 			bill.doctype,
 			doc=bill,
 			print_format=print_format,
@@ -475,6 +475,30 @@ def render_bill(session, pos_profile, fingerprint):
 	finally:
 		frappe.flags.ignore_print_permissions = previous
 	return {"html": html, "session": session.name, "fingerprint": fingerprint, "print_format": print_format}
+
+
+def _render_legacy_weasyprint(doc, print_format):
+	"""Render an unsaved doc with a builder format still on the WeasyPrint generator.
+
+	Frappe's printview sends these formats to `⁠ weasyprint_legacy.get_html(doctype, name) ⁠`,
+	which reloads the document by name and ignores the in-memory `⁠ doc ⁠`. The bill is never
+	saved, so that fails with "Sales Invoice None not found". Use the same generator on the
+	doc we hold. Returns None for every other format, which `⁠ frappe.get_print ⁠` renders from
+	`⁠ doc ⁠` correctly.
+	"""
+	if not print_format or print_format == "Standard":
+		return None
+	try:
+		from frappe.printing.doctype.print_format.classic_converter import uses_legacy_weasyprint
+		from frappe.utils.weasyprint_legacy import PrintFormatGenerator
+	except ImportError:
+		return None
+	if not frappe.db.exists("Print Format", print_format):
+		return None
+	pf = frappe.get_cached_doc("Print Format", print_format)
+	if not uses_legacy_weasyprint(pf):
+		return None
+	return PrintFormatGenerator(pf, doc).get_html_preview()
 
 
 def _recover_payments(session, profile, orders):
