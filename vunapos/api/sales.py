@@ -436,7 +436,7 @@ def restore_invoice(invoice_doctype, invoice_name):
 
 
 @frappe.whitelist()
-def clear_invoice(invoice_doctype, invoice_name, manager_pin_token=None):
+def clear_invoice(invoice_doctype: str, invoice_name: str, manager_pin_token: str | None = None):
 	try:
 		return success(
 			clear_invoice_service(
