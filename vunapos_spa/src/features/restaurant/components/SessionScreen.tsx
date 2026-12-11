@@ -1222,7 +1222,6 @@ export function SessionScreen({
         </section>
       ) : (
         <SellingWorkspace
-          unitShortcut={bootstrap.data?.selling_unit_shortcut}
           shortcutsEnabled={!readOnly && !cartOpen && !cameraOpen && !customizing && !template && !tablePicker && !roundsOpen && !clearConfirm && !routingIssue && !ticketName}
           items={needsTable ? [] : visibleItems}
           isLoading={menu.isLoading}

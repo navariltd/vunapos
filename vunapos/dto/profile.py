@@ -111,7 +111,6 @@ def profile_to_dict(profile, invoice_mode):
 		"allow_credit_sales": allow_credit_sales,
 		"auto_allocate_payment_balance": bool(profile.get("vunapos_auto_allocate_payment_balance")),
 		"new_item_position": profile.get("vunapos_new_item_position") or "Top",
-		"selling_unit_shortcut": profile.get("vunapos_selling_unit_shortcut") or "F6",
 		"default_sale_type": default_sale_type,
 		"allow_rate_change": bool(profile.get("allow_rate_change")),
 		"allow_discount_change": bool(profile.get("allow_discount_change")),

@@ -1143,7 +1143,6 @@ export function POSHomePage({
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
           checkoutShortcut
-          unitShortcut={bootstrap.data?.selling_unit_shortcut}
           onScan={handleScanBarcode} onOpenCamera={() => setIsBarcodeScannerOpen(true)}
           view={catalogueView} onViewChange={setCatalogueView} isLoading={items.isLoading}
           items={items.items} currency={bootstrap.data?.currency} hideImages={bootstrap.data?.hide_images}

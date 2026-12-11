@@ -1,11 +1,9 @@
 import { isScannerEditableTarget } from "../../lib/keyboardScanner";
-import type { UnitShortcut } from "./unitShortcutContext";
 
 /** Mounted only on the selling workspace. Window capture (the scanner) runs first. */
 export function bindSellingShortcuts(
   root: HTMLElement,
-  revealCart: () => void,
-  unitKey: UnitShortcut = "F6"
+  revealCart: () => void
 ) {
   const keydown = (event: KeyboardEvent) => {
     const cartAction = event.shiftKey && (event.key === "F8" || event.key === "Delete");
@@ -17,8 +15,7 @@ export function bindSellingShortcuts(
       (event.shiftKey && !cartAction) ||
       event.isComposing ||
       document.hidden ||
-      !cartAction && !(unitKey !== "Disabled" && event.key === unitKey) &&
-      !["F2", "F4", "F8", "ArrowDown", "ArrowUp", "Enter", "Escape"].includes(
+      !cartAction && !["F2", "F4", "F6", "F8", "ArrowDown", "ArrowUp", "Enter", "Escape"].includes(
         event.key
       ) ||
       document.querySelector(
@@ -52,7 +49,7 @@ export function bindSellingShortcuts(
       if (!event.repeat) action.click();
       return;
     }
-    if (unitKey !== "Disabled" && event.key === unitKey) {
+    if (event.key === "F6") {
       const selector = "[data-cart-row-id][data-last-added] [data-sale-unit]:not(:disabled)";
       let unit = root.querySelector<HTMLElement>(selector);
       if (!unit) return;

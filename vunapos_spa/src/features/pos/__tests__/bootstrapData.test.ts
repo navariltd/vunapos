@@ -22,7 +22,6 @@ const cached: Required<CachedProfile> = {
   allow_credit_sales: false,
   auto_allocate_payment_balance: true,
   new_item_position: "Top",
-  selling_unit_shortcut: "F5",
   default_sale_type: "Cash Sale",
   allow_rate_change: false,
   allow_discount_change: false,
