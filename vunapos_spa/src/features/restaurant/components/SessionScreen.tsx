@@ -1579,6 +1579,7 @@ export function SessionScreen({
         isOpen={clearConfirm}
         title="Clear cart?"
         description="Only unplaced items will be removed. Placed orders remain saved."
+        focusCancel
         confirmLabel="Clear cart"
         danger
         confirmDisabled={busy}

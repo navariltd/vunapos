@@ -155,6 +155,7 @@ export function POSHomePage({
     closeCheckout: boolean;
   } | null>(null);
   const [managerPinTarget, setManagerPinTarget] = useState<string | null>(null);
+  const [clearNeedsPin, setClearNeedsPin] = useState(false);
   const [customerAddresses, setCustomerAddresses] = useState<CustomerAddressDTO[]>([]);
   const [customerAddressesLoading, setCustomerAddressesLoading] = useState(false);
   const [customerAddressesCustomer, setCustomerAddressesCustomer] = useState<string | null>(null);
@@ -796,11 +797,16 @@ export function POSHomePage({
     return true;
   };
 
-  const confirmClearCart = () => {
+  const confirmClearCart = async (managerPinToken?: string) => {
     const closeCheckout = Boolean(clearCartConfirmation?.closeCheckout);
     setClearCartConfirmation(null);
-    void cartActions.clearCart();
-    if (closeCheckout) setIsCheckoutOpen(false);
+    setClearNeedsPin(false);
+    try {
+      await cartActions.clearCart(managerPinToken);
+      if (closeCheckout) setIsCheckoutOpen(false);
+    } catch (err) {
+      showToast({ type: "error", message: err instanceof Error ? err.message : "Unable to clear cart." });
+    }
   };
 
   const handleHoldCart = async () => {
@@ -1374,12 +1380,22 @@ export function POSHomePage({
       />
 
       <ManagerPinDialog
-        isOpen={Boolean(managerPinTarget)}
+        isOpen={Boolean(managerPinTarget) || clearNeedsPin}
         posProfile={bootstrap.data?.pos_profile}
-        onCancel={() => setManagerPinTarget(null)}
+        onCancel={() => {
+          setManagerPinTarget(null);
+          if (clearNeedsPin) {
+            setClearNeedsPin(false);
+            setClearCartConfirmation(null);
+          }
+        }}
         onApproved={(managerPinToken) => {
           const rowName = managerPinTarget;
           setManagerPinTarget(null);
+          if (clearNeedsPin) {
+            void confirmClearCart(managerPinToken);
+            return;
+          }
           if (rowName) {
             void cartActions.removeCartItem(rowName, managerPinToken).catch((reason: unknown) => {
               showToast({
@@ -1458,13 +1474,15 @@ export function POSHomePage({
       ) : null}
 
       <ConfirmDialog
-        isOpen={Boolean(clearCartConfirmation)}
+        isOpen={Boolean(clearCartConfirmation) && !clearNeedsPin}
+        focusCancel
         title="Clear the current cart?"
         description="Every item, quantity, payment allocation, batch or serial selection, discount, and note in this cart will be removed."
         confirmLabel="Clear Cart"
         danger
         onCancel={() => setClearCartConfirmation(null)}
-        onConfirm={confirmClearCart}
+        onConfirm={() => bootstrap.data?.require_manager_pin_item_removal
+          ? setClearNeedsPin(true) : void confirmClearCart()}
       >
         <div className="flex justify-between gap-3 text-sm">
           <span className="text-on-surface-variant">Items in cart</span>

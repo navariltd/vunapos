@@ -667,7 +667,7 @@ export function restoreInvoice(
 
 export function clearInvoice(
 	call: FrappeCall,
-	params: { invoice_doctype: string; invoice_name: string },
+	params: { invoice_doctype: string; invoice_name: string; manager_pin_token?: string },
 ) {
 	return callAndUnwrap<InvoiceDTO>(call, params);
 }

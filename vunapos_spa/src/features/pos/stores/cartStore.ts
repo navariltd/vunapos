@@ -796,7 +796,7 @@ type CartActions = {
 	listHeld: (api: CartApi) => Promise<HeldInvoiceDTO[]>;
 	/** Unconditional - the confirm-before-clearing dialog is a UI concern that lives
 	 * at the call site (POSHomePage), not here (no Node equivalent to window.confirm). */
-	clearCart: (api: CartApi) => Promise<void>;
+	clearCart: (api: CartApi, managerPinToken?: string) => Promise<void>;
 	validateCart: (
 		api: CartApi,
 		invoiceDoctype?: "Sales Invoice" | "Sales Order",
@@ -1473,7 +1473,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			}
 		},
 
-		clearCart: async (api) => {
+		clearCart: async (api, managerPinToken) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				set({ invoice: null, selectedPriceList: undefined });
@@ -1485,6 +1485,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 				if (invoice.source_invoice_doctype && invoice.source_invoice_name) {
 					await runMutation(() =>
 						clearInvoice(api.clearInvoice, {
+							manager_pin_token: managerPinToken,
 							invoice_doctype: invoice.source_invoice_doctype || "",
 							invoice_name: invoice.source_invoice_name || "",
 						}),
@@ -1498,6 +1499,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 
 			const updatedInvoice = await runMutation(() =>
 				clearInvoice(api.clearInvoice, {
+					manager_pin_token: managerPinToken,
 					invoice_doctype: invoice.doctype,
 					invoice_name: invoice.name,
 				}),

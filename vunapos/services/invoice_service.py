@@ -1423,8 +1423,12 @@ def restore_invoice(invoice_doctype, invoice_name):
 	return result
 
 
-def clear_invoice(invoice_doctype, invoice_name):
+def clear_invoice(invoice_doctype, invoice_name, manager_pin_token=None):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name)
+	if doc.get("items"):
+		profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+		if profile.get("vunapos_require_manager_pin_item_removal"):
+			consume_pin_token(manager_pin_token, profile, "manager")
 	doc.set("items", [])
 	if _has_field(doc.doctype, "taxes"):
 		doc.set("taxes", [])
