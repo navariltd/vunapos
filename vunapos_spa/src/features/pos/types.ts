@@ -162,7 +162,6 @@ export type CustomerDetailsDTO = {
 		received_amount: number; unallocated_amount: number; reference_no?: string | null; remarks?: string | null;
 	}>;
 	contact?: Record<string, string | null> | null;
-	address?: Record<string, string | null> | null;
 	as_of: string;
 };
 
@@ -244,6 +243,7 @@ export type BootstrapData = {
 	allow_credit_sales?: boolean;
 	auto_allocate_payment_balance?: boolean;
 	new_item_position?: "Top" | "Bottom";
+	selling_unit_shortcut?: "F6" | "F5" | "Disabled";
 	default_sale_type?: "Cash Sale" | "Credit Sale";
 	allow_rate_change?: boolean;
 	allow_discount_change?: boolean;
@@ -298,6 +298,7 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;
 	availability_reason?: string | null;

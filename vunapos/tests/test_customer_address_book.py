@@ -9,6 +9,42 @@ from vunapos.tests.helpers import ensure_test_customer, ensure_test_pos_profile
 
 
 class TestCustomerAddressBook(IntegrationTestCase):
+	def test_address_summary_omits_restricted_fields_and_unreadable_documents(self):
+		customer = ensure_test_customer()
+		profile = ensure_test_pos_profile()
+		address = frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_title": "Restricted summary test",
+				"address_type": "Shipping",
+				"address_line1": "Private street",
+				"city": "Visible City",
+				"country": "Kenya",
+				"links": [{"link_doctype": "Customer", "link_name": customer}],
+			}
+		).insert()
+		frappe.db.set_value("Customer", customer, "customer_primary_address", address.name)
+		meta = frappe.get_meta("Address")
+		readable = set(meta.get_permitted_fieldnames(permission_type="read")) - {"address_line1"}
+		with patch.object(meta, "get_permitted_fieldnames", return_value=list(readable)):
+			details = service.get_customer_details(profile, customer)
+		self.assertNotIn("address", details)
+		row = next(row for row in details["addresses"] if row["name"] == address.name)
+		self.assertNotIn("address_line1", row)
+		self.assertNotIn("Private street", row["formatted_address"])
+		self.assertIn("Visible City", row["formatted_address"])
+		permission = frappe.has_permission
+
+		def can_read(doctype, *args, **kwargs):
+			if doctype == "Address" and kwargs.get("doc") == address.name:
+				return False
+			return permission(doctype, *args, **kwargs)
+
+		with patch.object(frappe, "has_permission", side_effect=can_read):
+			details = service.get_customer_details(profile, customer)
+		self.assertNotIn("address", details)
+		self.assertNotIn(address.name, [row["name"] for row in details["addresses"]])
+
 	def test_profile_switch_create_edit_and_stale_edit(self):
 		customer = ensure_test_customer()
 		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())

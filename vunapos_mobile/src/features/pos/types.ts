@@ -562,7 +562,7 @@ export type PosInvoicePaymentEntry = {
 };
 
 export type PosCustomerDetails = {
-  address?: PosCustomerAddress | null;
+  addresses?: PosCustomerShippingAddress[];
   as_of: string;
   balance: number;
   contact?: PosCustomerContact | null;

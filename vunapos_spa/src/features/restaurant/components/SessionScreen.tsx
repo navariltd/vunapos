@@ -177,6 +177,7 @@ export function SessionScreen({
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  const [lastAddedLine, setLastAddedLine] = useState<string>();
   const inFlight = useRef(false);
   const cartQueue = useRef(new ValidatedDraftQueue<OrderDraft>());
   const cartEditEpoch = useRef(0);
@@ -435,6 +436,7 @@ export function SessionScreen({
     ]);
     setPending(item.item_code);
     try {
+      let added: string | undefined;
       await checkedEdit((current) => {
         const next = addMenuItem(
           current,
@@ -446,8 +448,10 @@ export function SessionScreen({
           },
           newId
         );
+        added = next.unsent.find(row => row.item_code === item.item_code &&
+          row.qty > (current.unsent.find(old => old.line_id === row.line_id)?.qty ?? 0))?.line_id;
         if (
-          bootstrap.data?.new_item_position === "Top" &&
+          bootstrap.data?.new_item_position !== "Bottom" &&
           next.unsent.length > current.unsent.length
         )
           return {
@@ -459,6 +463,7 @@ export function SessionScreen({
           };
         return next;
       });
+      if (added) setLastAddedLine(added);
     } catch {
       /* checkedEdit displays the server's actionable error. */
     }
@@ -965,6 +970,7 @@ export function SessionScreen({
   });
   const renderCart = (className: string) => (
     <CartPanel
+      lastAddedLine={lastAddedLine}
       className={className}
       presentation={{
         invoice,
@@ -1061,7 +1067,7 @@ export function SessionScreen({
         }));
       }}
       onAddItemUom={(id, uom) => checkedEdit(current =>
-        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position === "Top")
+        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position !== "Bottom")
       )}
       onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
       onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}
@@ -1216,6 +1222,8 @@ export function SessionScreen({
         </section>
       ) : (
         <SellingWorkspace
+          unitShortcut={bootstrap.data?.selling_unit_shortcut}
+          shortcutsEnabled={!readOnly && !cartOpen && !cameraOpen && !customizing && !template && !tablePicker && !roundsOpen && !clearConfirm && !routingIssue && !ticketName}
           items={needsTable ? [] : visibleItems}
           isLoading={menu.isLoading}
           currency={currency}
@@ -1571,6 +1579,7 @@ export function SessionScreen({
       <ConfirmDialog
         isOpen={clearConfirm}
         title="Clear cart?"
+        focusCancel
         description="Only unplaced items will be removed. Placed orders remain saved."
         confirmLabel="Clear cart"
         danger

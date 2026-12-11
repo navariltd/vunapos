@@ -20,6 +20,7 @@ import { CustomerSelector } from "./CustomerSelector";
 import { CustomerLoyaltyCard } from "./CustomerLoyaltyCard";
 
 type CartPanelProps = {
+  lastAddedLine?: string;
   presentation?: {
     invoice: InvoiceDTO;
     customer: CustomerDTO | null;
@@ -91,6 +92,7 @@ type CartPanelProps = {
 };
 
 export function CartPanel({
+  lastAddedLine,
   renderItemFooter,
   presentation,
   beforeCustomer,
@@ -256,13 +258,14 @@ export function CartPanel({
               (row) => row.uom && !usedUoms.has(row.uom),
             );
             return (
-              <div key={rowIdentity} data-cart-row-id={rowIdentity}>
+              <div key={rowIdentity} data-cart-row-id={rowIdentity} data-last-added={rowIdentity === lastAddedLine ? true : undefined}>
                 <CartItemRow
                   currency={currency}
                   allowDiscountChange={allowDiscountChange}
                   allowRateChange={allowRateChange}
                   disabled={isMutating}
                   expanded={expandedRow === rowIdentity}
+                  lastAdded={lastAddedLine === rowIdentity}
                   isOnline={isOnline}
                   item={item}
                   additionalUoms={additionalUoms}
@@ -340,9 +343,12 @@ export function CartPanel({
               className="gap-2 bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container"
               disabled={isMutating || !items.length}
               onClick={onHold}
+              data-hold-sale
+              aria-keyshortcuts="Shift+F8"
             >
               <Pause className="size-4" />
               Hold
+              <kbd className="hidden text-xs opacity-75 xl:inline">Shift+F8</kbd>
             </Button>
           ) : null}
           <Button
@@ -350,13 +356,18 @@ export function CartPanel({
             className="gap-2"
             disabled={isMutating || !items.length}
             onClick={onClearCart}
+            data-clear-cart
+            aria-keyshortcuts="Shift+Delete"
           >
             <Trash2 className="size-4" />
             Clear Cart
+            <kbd className="hidden text-xs opacity-75 xl:inline">Shift+Del</kbd>
           </Button>
           <div className="col-span-2">
             <Button
               className="w-full"
+              data-review-checkout={presentation ? undefined : true}
+              aria-keyshortcuts={presentation ? undefined : "F8"}
               disabled={
                 isMutating || !items?.length || invoice?.docstatus !== 0
               }
@@ -364,6 +375,7 @@ export function CartPanel({
             >
               {primaryActionLabel ||
                 (invoice?.is_local ? "Checkout" : "Continue Checkout")}
+              {!presentation && <kbd className="ml-2 hidden text-xs opacity-75 xl:inline">F8</kbd>}
             </Button>
           </div>
         </div>

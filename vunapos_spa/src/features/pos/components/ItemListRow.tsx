@@ -33,7 +33,7 @@ export const ItemListRow = memo(function ItemListRow({
   const Name = onAdd ? "button" : "div";
   return (
     <div
-      className={`grid ${onAdd ? "cursor-pointer hover:bg-surface-container" : ""} grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b px-3 py-3 transition-colors sm:grid-cols-[minmax(0,1fr)_12rem_8rem_5rem] sm:px-4 md:grid-cols-[20rem_12rem_minmax(7rem,1fr)_5rem] ${
+      className={`grid ${onAdd ? "cursor-pointer hover:bg-surface-container focus-within:bg-surface-container focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary" : ""} grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b px-3 py-3 transition-colors sm:grid-cols-[minmax(0,1fr)_9rem_10rem_5rem] sm:px-4 ${
         pending ? "border-primary bg-primary/5" : "border-outline-variant"
       }`}
       onClick={() => {
@@ -41,6 +41,7 @@ export const ItemListRow = memo(function ItemListRow({
       }}
     >
       <Name
+        data-sale-result={onAdd ? true : undefined}
         type={onAdd ? "button" : undefined}
         className="min-w-0 text-left disabled:cursor-not-allowed"
         disabled={onAdd && isDisabled}
@@ -49,7 +50,7 @@ export const ItemListRow = memo(function ItemListRow({
           onAdd?.(item);
         }}
       >
-        <span className="block truncate text-sm font-semibold text-on-surface">
+        <span className="block whitespace-normal text-sm font-semibold text-on-surface [overflow-wrap:anywhere]">
           {item.item_name}
         </span>
         {item.is_product_bundle ? (

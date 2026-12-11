@@ -53,7 +53,7 @@ export function useCartActions() {
 				loadItemBatchesAction(itemCode, warehouse, isOnline, api),
 			removeCartItem: (rowName: string, managerPinToken?: string) => removeCartItemAction(rowName, api, managerPinToken),
 			listHeld: () => listHeldAction(api),
-			clearCart: () => clearCartAction(api),
+			clearCart: (managerPinToken?: string) => clearCartAction(api, managerPinToken),
 				validateCart: (invoiceDoctype?: "Sales Invoice" | "Sales Order") =>
 					validateCartAction(api, invoiceDoctype),
 			previewLoyaltyRedemption: (loyaltyPoints: number) => previewLoyaltyRedemptionAction(loyaltyPoints, api),

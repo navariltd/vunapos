@@ -255,6 +255,15 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			response = remove_item(invoice["doctype"], invoice["name"], row_name, approval["data"]["token"])
 			self.assertTrue(response["ok"], response)
 			self.assertEqual(response["data"]["items"], [])
+			self.assertTrue(add_item(invoice["doctype"], invoice["name"], item_code, 1)["ok"])
+			self.assertFalse(clear_invoice(invoice["doctype"], invoice["name"])["ok"])
+			self.assertFalse(
+				clear_invoice(invoice["doctype"], invoice["name"], approval["data"]["token"])["ok"]
+			)
+			approval = verify_manager(profile, "5824", "item_removal")
+			response = clear_invoice(invoice["doctype"], invoice["name"], approval["data"]["token"])
+			self.assertTrue(response["ok"], response)
+			self.assertEqual(response["data"]["items"], [])
 		finally:
 			profile_doc = frappe.get_doc("POS Profile", profile)
 			profile_doc.update(was)

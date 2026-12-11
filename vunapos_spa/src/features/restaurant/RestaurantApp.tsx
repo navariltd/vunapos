@@ -207,7 +207,7 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
           <StockOperationsPage key={stockScope} profile={profile} warehouse={stock.warehouse}
             canReceive={stock.can_receive} canViewRequests={stock.can_view_requests}
             canStartRequest={stock.can_request} workflow={stock.request_workflow}
-            user={user} atTop={bootstrap.data?.new_item_position === "Top"}
+            user={user} atTop={bootstrap.data?.new_item_position !== "Bottom"}
             backToPOS={() => {
               const session = getRestaurantSessionFromPath(lastOrderPath.current);
               const order = getOrderFromPath(lastOrderPath.current);

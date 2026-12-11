@@ -1,6 +1,21 @@
 {
  "custom_fields": [
   {
+   "dt": "POS Profile",
+   "fieldname": "vunapos_selling_unit_shortcut",
+   "fieldtype": "Select",
+   "label": "Change Selling Unit Shortcut",
+   "name": "POS Profile-vunapos_selling_unit_shortcut",
+   "module": "VunaPOS",
+   "insert_after": "vunapos_new_item_position",
+   "default": "F6",
+   "options": "F6\nF5\nDisabled",
+   "creation": "2026-12-11 12:41:41.677658",
+   "modified": "2026-12-11 12:41:41.677658",
+   "owner": "Administrator",
+   "modified_by": "Administrator"
+  },
+  {
    "_assign": null,
    "_comments": null,
    "_liked_by": null,
@@ -1809,7 +1824,7 @@
    "collapsible_depends_on": null,
    "columns": 0,
    "creation": "2026-09-09 11:16:27.925877",
-   "default": "Bottom",
+   "default": "Top",
    "depends_on": null,
    "description": "Choose where newly added cart items appear.",
    "docstatus": 0,
@@ -1843,7 +1858,7 @@
    "name": "POS Profile-vunapos_new_item_position",
    "no_copy": 0,
    "non_negative": 0,
-   "options": "Bottom\nTop",
+   "options": "Top\nBottom",
    "owner": "Administrator",
    "permlevel": 0,
    "placeholder": null,
