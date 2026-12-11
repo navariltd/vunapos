@@ -53,6 +53,13 @@ def render_kitchen_ticket(ticket, action=None, delivery=False):
 	station = frappe.get_doc(STATION, doc.kitchen_station)
 	station.check_permission("read")
 	doc.check_permission("print")
+	if (
+		doc.company != frappe.get_cached_value("Restaurant", doc.restaurant, "company")
+		or station.company != doc.company
+		or station.restaurant != doc.restaurant
+		or station.branch != doc.branch
+	):
+		frappe.throw(_("The kitchen ticket does not match its restaurant and station."))
 	if doc.docstatus != 1:
 		frappe.throw(_("Only submitted kitchen tickets can be printed."))
 	if action:
@@ -63,6 +70,7 @@ def render_kitchen_ticket(ticket, action=None, delivery=False):
 			or event.kitchen_station != doc.kitchen_station
 			or event.restaurant != doc.restaurant
 			or event.branch != doc.branch
+			or event.company != doc.company
 			or event.outcome != "Succeeded"
 			or event.action
 			not in (
@@ -77,31 +85,50 @@ def render_kitchen_ticket(ticket, action=None, delivery=False):
 		if event.action == "Cancel Remake" and (not doc.get("remake_of") or event.to_status != "Cancelled"):
 			frappe.throw(_("Choose the cancelled replacement ticket event."))
 		lines = []
+		items = {row.line_id: row for row in doc.items}
+		if event.action not in ("Cancel Order", "Cancel Remake"):
+			try:
+				payload = frappe.parse_json(event.item_quantities or "{}")
+			except (TypeError, ValueError):
+				frappe.throw(_("Invalid kitchen action payload."))
+			if not isinstance(payload, dict):
+				frappe.throw(_("Invalid kitchen action payload."))
 		if event.action == "Update preparation notes":
-			payload = frappe.parse_json(event.item_quantities or "{}")
-			row = next((row for row in doc.items if row.line_id == payload.get("line_id")), None)
-			if row is None or not isinstance(payload.get("after"), str):
+			line_id = payload.get("line_id")
+			row = items.get(line_id) if isinstance(line_id, str) else None
+			if (
+				row is None
+				or not isinstance(payload.get("before"), str)
+				or not isinstance(payload.get("after"), str)
+			):
 				frappe.throw(_("Invalid preparation correction."))
-			lines = [
-				frappe._dict(
-					item_name=row.item_name, before=payload.get("before", ""), after=payload["after"]
-				)
-			]
+			line = _kitchen_print_line(row)
+			line.update(before=payload["before"], after=payload["after"])
+			lines = [line]
 		elif event.action not in ("Cancel Order", "Cancel Remake"):
-			payload = frappe.parse_json(event.item_quantities or "{}")
-			deltas = payload.get("deltas") if isinstance(payload, dict) else None
+			deltas = payload.get("deltas")
 			if not isinstance(deltas, dict) or not deltas:
 				frappe.throw(_("This cancellation has no printable item quantities."))
-			items = {row.line_id: row for row in doc.items}
 			for line_id, value in deltas.items():
 				row = items.get(line_id)
 				try:
 					qty = float(value)
-				except (TypeError, ValueError):
+				except (TypeError, ValueError, OverflowError):
 					qty = float("nan")
-				if row is None or not math.isfinite(qty) or qty <= 0 or qty > row.qty:
+				if (
+					row is None
+					or isinstance(value, bool)
+					or not math.isfinite(qty)
+					or qty <= 0
+					or qty > row.qty
+				):
 					frappe.throw(_("This cancellation contains invalid item quantities."))
-				lines.append(frappe._dict(item_name=row.item_name, qty=qty, uom=row.uom))
+			# Keep snapshot order and parent/add-on associations, independent of payload key order.
+			for row in doc.items:
+				if row.line_id in deltas:
+					line = _kitchen_print_line(row)
+					line.qty = float(deltas[row.line_id])
+					lines.append(line)
 		# Render-only context: never save the ticket or replay the cancellation command.
 		doc.print_action = frappe._dict(
 			name=event.name,
@@ -112,6 +139,10 @@ def render_kitchen_ticket(ticket, action=None, delivery=False):
 			lines=lines,
 		)
 	doc.print_delivery = frappe._dict(delivery) if isinstance(delivery, dict) else bool(delivery)
+	if not action and not doc.get("remake_of"):
+		doc.print_kind = (
+			delivery.get("kind") if isinstance(delivery, dict) else None
+		) or _kitchen_ticket_kind(doc)
 	print_format = station.get("print_format") or frappe.get_meta(TICKET).default_print_format or "Standard"
 	validate_kitchen_print_format(print_format)
 	return {
@@ -119,6 +150,35 @@ def render_kitchen_ticket(ticket, action=None, delivery=False):
 		"print_format": print_format,
 		"html": frappe.get_print(TICKET, doc.name, print_format=print_format, doc=doc, no_letterhead=1),
 	}
+
+
+def _kitchen_ticket_kind(doc):
+	# Reprints retain the saved dispatch kind, including after later rounds are added.
+	kind = frappe.db.get_value("Kitchen Print Job", {"source_key": f"ticket:{doc.name}"}, "ticket_kind")
+	if kind in ("NEW ORDER", "ADD-ON ROUND"):
+		return kind
+	# KDS-only tickets have no print job. Use the same earlier-round rule as enqueue().
+	earlier = frappe.qb.get_query(
+		"Kitchen Order Ticket",
+		filters={
+			"restaurant_session": doc.restaurant_session,
+			"sales_order": ["!=", doc.sales_order],
+			"docstatus": 1,
+			"creation": ["<", doc.creation],
+		},
+		fields=["name"],
+		limit=1,
+	).run()
+	return "ADD-ON ROUND" if earlier else "NEW ORDER"
+
+
+def _kitchen_print_line(row):
+	return frappe._dict(
+		{
+			field: getattr(row, field, None)
+			for field in ("line_id", "parent_line_id", "item_name", "qty", "uom", "note", "modifiers")
+		}
+	)
 
 
 def validate_kitchen_print_format(name):
