@@ -43,6 +43,8 @@ def capabilities(pos_profile):
 	profile = profile_context(pos_profile)
 	return {
 		"warehouse": profile.warehouse,
+		"can_create_entry": bool(cint(profile.get("vunapos_allow_stock_entry_creation")))
+		and _can_create_entry(),
 		"request_workflow": _request_workflow_name(profile),
 		"can_view_requests": bool(
 			(
@@ -62,6 +64,12 @@ def capabilities(pos_profile):
 			and frappe.has_permission("Stock Entry", "create")
 		),
 	}
+
+
+def _can_create_entry():
+	if not frappe.has_permission("Stock Entry", "read"):
+		return False
+	return frappe.has_permission("Stock Entry", "create")
 
 
 def _request_workflow_name(profile):

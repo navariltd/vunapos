@@ -643,6 +643,15 @@ describe("stock navigation and result", () => {
     expect(html).toContain("Clear filters</button>");
     expect(html).toContain("Back to POS</button>");
     expect(html).not.toContain("New material request</button>");
+    expect(html).not.toContain("Create stock entry</button>");
+  });
+  it("lets a creation-only till open the entry form without exposing receiving or requests", () => {
+    const html = renderToStaticMarkup(<StockOperationsPage profile="P" warehouse="W"
+      canCreateEntry canReceive={false} canViewRequests={false}/>);
+    expect(html).toContain("Create stock entry</button>");
+    expect(html).not.toContain("Stock Entries</button>");
+    expect(html).not.toContain("Material Requests</button>");
+    expect(html).not.toContain("do not have access");
   });
   it("shows request history without requiring receipt permissions", () => {
     const html = renderToStaticMarkup(

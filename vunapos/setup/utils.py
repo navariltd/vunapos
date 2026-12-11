@@ -363,6 +363,14 @@ def custom_field_definitions():
 				"description": "Receive stock transfers targeted at this profile's warehouse. Stock Entry permissions still apply.",
 			},
 			{
+				"fieldname": "vunapos_allow_stock_entry_creation",
+				"label": "Allow Stock Entry Creation",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_allow_end_transit",
+				"description": "Create Repack entries for this warehouse. Stock Entry permissions still apply.",
+			},
+			{
 				"fieldname": "custom_run_kitchen_print_worker_on_pos",
 				"label": "Print Kitchen Tickets from POS Terminal",
 				"fieldtype": "Check",
@@ -1159,7 +1167,7 @@ def custom_field_definitions():
 
 def cash_drop_fields():
 	fields = []
-	previous = "vunapos_allow_end_transit"
+	previous = "vunapos_allow_stock_entry_creation"
 	for name, label, fieldtype, options in (
 		("cash_drop_section", "Cash drops", "Section Break", None),
 		("enable_cash_drops", "Enable cash drops", "Check", None),

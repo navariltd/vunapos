@@ -43,6 +43,49 @@ class TestPOSStockOperations(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 
+	def test_pos_repack_draft_and_submit(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 0)
+		self.assertFalse(stock.stock_entry_form(self.profile.name)["ok"])
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		form = stock.stock_entry_form(self.profile.name)
+		self.assertTrue(form["ok"], form)
+		self.assertIn("Repack", form["data"]["types"])
+		table = next(f for f in form["data"]["header"] if f["name"] == "items")
+		self.assertEqual(table["type"], "Table")
+		self.assertEqual(table["options"], "Stock Entry Detail")
+		for field in form["data"]["row"]:
+			native = frappe.get_meta("Stock Entry Detail").get_field(field["name"])
+			self.assertEqual(field["in_list_view"], bool(native.in_list_view))
+		self.assertIn("qty", [f["name"] for f in form["data"]["row"]])
+		make_stock_entry(item_code=self.item, to_warehouse=self.target, qty=10, rate=100)
+		output = ensure_test_stock_item(f"_Test Repacked {self.token}")
+		args = (self.profile.name, "Repack", {}, [{"item_code": self.item, "qty": 3}])
+		self.assertFalse(
+			stock.create_repack(*args, {"item_code": output, "qty": 1, "t_warehouse": self.source})["ok"]
+		)
+		r = stock.create_repack(*args, {"item_code": output, "qty": 1})
+		self.assertTrue(r["ok"], r)
+		name, modified = r["data"]["name"], r["data"]["modified"]
+		self.assertEqual(r["data"]["docstatus"], 0)
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
+		self.assertFalse(stock.submit_repack(self.profile.name, name, "stale")["ok"])
+		with patch("vunapos.services.stock_entry_creation.get_workflow_name", return_value="Approval"):
+			self.assertFalse(stock.submit_repack(self.profile.name, name, modified)["ok"])
+		for _attempt in range(2):
+			response = stock.submit_repack(self.profile.name, name, modified)
+			self.assertTrue(response["ok"], response)
+		self.assertCountEqual(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": name},
+				fields=["item_code", "actual_qty", "warehouse"],
+				as_list=True,
+			),
+			[(self.item, -3, self.target), (output, 1, self.target)],
+		)
+
 	def test_request_barcode_resolves_item_and_barcode_uom_without_stock(self):
 		item = frappe.get_doc("Item", self.item)
 		item.sales_uom = "Box"

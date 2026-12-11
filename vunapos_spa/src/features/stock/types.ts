@@ -1,4 +1,5 @@
 export type StockCapabilities = {
+  can_create_entry?: boolean;
   can_view_requests: boolean;
   request_workflow?: string | null;
   can_request: boolean;

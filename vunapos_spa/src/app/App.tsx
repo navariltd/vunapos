@@ -206,7 +206,7 @@ function AuthenticatedApp() {
             allowCustomerManagement: bootstrap.data?.allow_customer_management,
             allowCustomerPayments: bootstrap.data?.allow_customer_payments,
             allowStockReceiving: Boolean(
-              stock?.can_receive || stock?.can_view_requests
+              stock?.can_receive || stock?.can_view_requests || stock?.can_create_entry
             ),
           }}
           orderType={orderType}
@@ -223,13 +223,14 @@ function AuthenticatedApp() {
         >
           {activePage === "End Transit" ? (
             stock &&
-            (stock.can_receive || stock.can_view_requests) &&
+            (stock.can_receive || stock.can_view_requests || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (
               <StockOperationsPage
                 key={stockScope}
                 profile={bootstrap.data.pos_profile}
                 warehouse={stock.warehouse}
                 canReceive={stock.can_receive}
+                canCreateEntry={stock.can_create_entry}
                 canViewRequests={stock.can_view_requests}
                 user={bootstrap.data.current_user || ""}
                 atTop={bootstrap.data.new_item_position === "Top"}
