@@ -244,6 +244,7 @@ export type BootstrapData = {
 	allow_credit_sales?: boolean;
 	auto_allocate_payment_balance?: boolean;
 	new_item_position?: "Top" | "Bottom";
+	selling_unit_shortcut?: "F6" | "F5" | "Disabled";
 	default_sale_type?: "Cash Sale" | "Credit Sale";
 	allow_rate_change?: boolean;
 	allow_discount_change?: boolean;

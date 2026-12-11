@@ -1,19 +1,23 @@
 import { isScannerEditableTarget } from "../../lib/keyboardScanner";
+import type { UnitShortcut } from "./unitShortcutContext";
 
 /** Mounted only on the selling workspace. Window capture (the scanner) runs first. */
 export function bindSellingShortcuts(
   root: HTMLElement,
-  revealCart: () => void
+  revealCart: () => void,
+  unitKey: UnitShortcut = "F6"
 ) {
   const keydown = (event: KeyboardEvent) => {
+    const cartAction = event.shiftKey && (event.key === "F8" || event.key === "Delete");
     if (
       event.defaultPrevented ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
-      event.shiftKey ||
+      (event.shiftKey && !cartAction) ||
       event.isComposing ||
       document.hidden ||
+      !cartAction && !(unitKey !== "Disabled" && event.key === unitKey) &&
       !["F2", "F4", "F8", "ArrowDown", "ArrowUp", "Enter", "Escape"].includes(
         event.key
       ) ||
@@ -38,6 +42,33 @@ export function bindSellingShortcuts(
       event.preventDefault();
       event.stopPropagation();
     };
+    if (cartAction) {
+      if (isScannerEditableTarget(target) || isScannerEditableTarget(event.target)) return;
+      const action = root.querySelector<HTMLButtonElement>(
+        event.key === "F8" ? "button[data-hold-sale]:enabled" : "button[data-clear-cart]:enabled"
+      );
+      if (!action) return;
+      handled();
+      if (!event.repeat) action.click();
+      return;
+    }
+    if (unitKey !== "Disabled" && event.key === unitKey) {
+      const selector = "[data-cart-row-id][data-last-added] [data-sale-unit]:not(:disabled)";
+      let unit = root.querySelector<HTMLElement>(selector);
+      if (!unit) return;
+      handled();
+      if (event.repeat) return;
+      if (!unit.getClientRects().length) {
+        revealCart();
+        unit = document.querySelector<HTMLElement>(`[role="dialog"][aria-label="Cart"] ${selector}`);
+      }
+      unit?.focus();
+      if (unit instanceof HTMLSelectElement) {
+        // Some embedded browsers support keyboard focus but not showPicker.
+        try { unit.showPicker?.(); } catch { /* Keep the native select focused. */ }
+      }
+      return;
+    }
     switch (event.key) {
       case "F2":
         handled();

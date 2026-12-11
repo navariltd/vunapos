@@ -47,6 +47,45 @@ it("selects the query, navigates enabled results and adds only the chosen one", 
   expect(add).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(input());
 });
+it.each(["F6", "F5", "Disabled"] as const)("uses only the profile's selling unit shortcut (%s)", (setting) => {
+  teardown();
+  teardown = bindSellingShortcuts(root, vi.fn(), setting);
+  root.querySelector("[data-last-added]")!.insertAdjacentHTML("beforeend", "<select data-sale-unit><option>Carton</option></select>");
+  const select = root.querySelector("select")!;
+  vi.spyOn(select, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
+  const show = vi.fn();
+  select.showPicker = show;
+  input().focus();
+  for (const shortcut of ["F5", "F6"]) {
+    expect(key(shortcut)).toBe(shortcut !== setting);
+    input().focus();
+  }
+  expect(show).toHaveBeenCalledTimes(setting === "Disabled" ? 0 : 1);
+});
+it.each([["F8", "data-hold-sale"], ["Delete", "data-clear-cart"]])(
+  "Shift+%s invokes only the enabled cart action, outside editors and dialogs", (combo, attribute) => {
+    const act = document.createElement("button");
+    act.setAttribute(attribute, "");
+    root.append(act);
+    const click = vi.fn();
+    act.onclick = click;
+    const press = (extra = {}) => key(combo, { shiftKey: true, ...extra });
+    input().focus();
+    press();
+    input().blur();
+    act.disabled = true;
+    press();
+    act.disabled = false;
+    root.insertAdjacentHTML("beforeend", '<div role="alertdialog"></div>');
+    press();
+    root.lastElementChild!.remove();
+    press({ ctrlKey: true });
+    press({ repeat: true });
+    expect(click).not.toHaveBeenCalled();
+    expect(press()).toBe(false);
+    expect(click).toHaveBeenCalledOnce();
+  }
+);
 it("gives scanner capture priority over the highlighted product", () => {
   key("F2");
   key("ArrowDown");

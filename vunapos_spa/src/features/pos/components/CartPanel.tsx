@@ -343,9 +343,12 @@ export function CartPanel({
               className="gap-2 bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container"
               disabled={isMutating || !items.length}
               onClick={onHold}
+              data-hold-sale
+              aria-keyshortcuts="Shift+F8"
             >
               <Pause className="size-4" />
               Hold
+              <kbd className="hidden text-xs opacity-75 xl:inline">Shift+F8</kbd>
             </Button>
           ) : null}
           <Button
@@ -353,9 +356,12 @@ export function CartPanel({
             className="gap-2"
             disabled={isMutating || !items.length}
             onClick={onClearCart}
+            data-clear-cart
+            aria-keyshortcuts="Shift+Delete"
           >
             <Trash2 className="size-4" />
             Clear Cart
+            <kbd className="hidden text-xs opacity-75 xl:inline">Shift+Del</kbd>
           </Button>
           <div className="col-span-2">
             <Button

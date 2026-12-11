@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { bindSellingShortcuts } from "../sellingShortcuts";
+import { UnitShortcutContext, type UnitShortcut } from "../unitShortcutContext";
 import { ShoppingCart, X } from "lucide-react";
 import type { ItemDTO } from "../types";
 import { ItemGrid } from "./ItemGrid";
@@ -8,6 +9,8 @@ import { ItemSearch, type CatalogueView } from "./ItemSearch";
 
 type Props = {
   shortcutsEnabled?: boolean;
+  checkoutShortcut?: boolean;
+  unitShortcut?: UnitShortcut;
   revealCart?: () => void;
   items?: ItemDTO[];
   isLoading?: boolean;
@@ -37,13 +40,14 @@ export function SellingWorkspace(props: Props) {
   const cartOpen = props.mobileCartOpen ?? localCartOpen;
   const setCartOpen = props.onMobileCartOpenChange || setLocalCartOpen;
   const root = useRef<HTMLDivElement>(null);
+  const unitKey = props.unitShortcut ?? "F6";
   useEffect(() => {
     if (!root.current || props.shortcutsEnabled === false || cartOpen) return;
     return bindSellingShortcuts(root.current, () =>
-      flushSync(() => props.revealCart ? props.revealCart() : setCartOpen(true)));
-  }, [props.shortcutsEnabled, props.revealCart, cartOpen, setCartOpen]);
+      flushSync(() => props.revealCart ? props.revealCart() : setCartOpen(true)), unitKey);
+  }, [props.shortcutsEnabled, props.revealCart, cartOpen, setCartOpen, unitKey]);
   return (
-    <>
+    <UnitShortcutContext.Provider value={props.shortcutsEnabled === false ? "Disabled" : unitKey}>
       <div
         ref={root}
         className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
@@ -51,6 +55,7 @@ export function SellingWorkspace(props: Props) {
         <section className="flex min-w-0 min-h-0 flex-col p-4">
           <ItemSearch
             shortcuts={props.shortcutsEnabled !== false}
+            checkoutShortcut={props.checkoutShortcut}
             scannerEnabled={props.scannerEnabled}
             value={props.query}
             onChange={props.onQueryChange}
@@ -124,6 +129,6 @@ export function SellingWorkspace(props: Props) {
           ) : null}
         </>
       ) : null}
-    </>
+    </UnitShortcutContext.Provider>
   );
 }

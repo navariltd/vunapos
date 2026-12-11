@@ -1142,6 +1142,8 @@ export function POSHomePage({
         <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
+          checkoutShortcut
+          unitShortcut={bootstrap.data?.selling_unit_shortcut}
           onScan={handleScanBarcode} onOpenCamera={() => setIsBarcodeScannerOpen(true)}
           view={catalogueView} onViewChange={setCatalogueView} isLoading={items.isLoading}
           items={items.items} currency={bootstrap.data?.currency} hideImages={bootstrap.data?.hide_images}
@@ -1390,12 +1392,12 @@ export function POSHomePage({
           }
         }}
         onApproved={(managerPinToken) => {
-          const rowName = managerPinTarget;
-          setManagerPinTarget(null);
           if (clearNeedsPin) {
             void confirmClearCart(managerPinToken);
             return;
           }
+          const rowName = managerPinTarget;
+          setManagerPinTarget(null);
           if (rowName) {
             void cartActions.removeCartItem(rowName, managerPinToken).catch((reason: unknown) => {
               showToast({

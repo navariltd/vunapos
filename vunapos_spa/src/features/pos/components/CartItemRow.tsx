@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { UnitShortcutContext } from "../unitShortcutContext";
 import {
   AlertCircle,
   ChevronDown,
@@ -115,6 +116,8 @@ export function CartItemRow({
   );
   const itemWarehouse = item.warehouse || warehouse || "";
   const itemDisabled = Boolean(disabled || item.is_free_item);
+  const unitKey = useContext(UnitShortcutContext);
+  const unitHint = lastAdded && !itemDisabled && !changingUom && unitKey !== "Disabled" ? unitKey : undefined;
 
   useEffect(() => {
     if (
@@ -160,7 +163,10 @@ export function CartItemRow({
       <CartLineSummary item={item} lineId={lineId} expanded={expanded} disabled={disabled} currency={currency} lastAdded={lastAdded}
         onToggle={onToggle} onRemove={onRemove} onUpdateQty={onUpdateQty}
         unitPicker={!item.is_free_item && item.uoms && item.uoms.length > 1 && (
+          <span className="inline-flex items-center gap-1">
           <select
+            data-sale-unit
+            aria-keyshortcuts={unitHint}
             aria-label={`Selling unit for ${item.item_name}`}
             className="h-11 min-w-24 max-w-40 cursor-pointer rounded-md border border-outline-variant bg-surface px-3 text-base font-medium focus-visible:outline-primary disabled:cursor-default"
             disabled={itemDisabled || changingUom}
@@ -183,6 +189,8 @@ export function CartItemRow({
               <option key={uom} value={uom} title={`1 ${uom} = ${conversion_factor} ${item.stock_uom || "stock units"}`}>{uom}</option>
             ))}
           </select>
+          {unitHint && <kbd aria-hidden="true" className="hidden text-xs text-on-surface-variant xl:inline">{unitHint}</kbd>}
+          </span>
         )}
       />
       {uomError && <p role="alert" className="px-3 pb-3 text-xs text-error">{uomError}</p>}

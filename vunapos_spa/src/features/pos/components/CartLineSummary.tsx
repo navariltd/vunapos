@@ -186,7 +186,8 @@ export function CartLineSummary({
           </button>
         </div>
         {unitPicker || (
-          <span className="inline-flex h-11 min-w-24 max-w-40 items-center px-3 text-base font-medium text-on-surface-variant">
+          <span data-sale-unit={!itemDisabled && lastAdded ? true : undefined} tabIndex={-1} className="group inline-flex h-11 min-w-24 items-center rounded-md px-3 text-base font-medium text-on-surface-variant focus:outline-primary">
+            <span className="mr-1 hidden text-xs group-focus:inline">Only sold in</span>
             <span className="sr-only">Selling unit: </span>
             <span className="truncate">{item.uom || item.stock_uom || item.uoms?.[0]?.uom || "—"}</span>
           </span>
