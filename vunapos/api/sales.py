@@ -378,10 +378,11 @@ def create_and_submit_sales_order(
 
 
 @frappe.whitelist()
-def hold_invoice(invoice_doctype, invoice_name):
+def hold_invoice(invoice_doctype: str, invoice_name: str, tax_id: str | None = None):
 	try:
 		return success(
 			hold_invoice_service(
+				tax_id=tax_id,
 				invoice_doctype=invoice_doctype,
 				invoice_name=invoice_name,
 			)

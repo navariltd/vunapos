@@ -1901,6 +1901,41 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertFalse(response["data"].get("queue_status"))
 		enqueue.assert_not_called()
 
+	def test_receipt_pin_shaped_barcode_can_still_resolve_an_item(self):
+		from vunapos.api.item import resolve_barcode
+
+		profile = ensure_test_pos_profile()
+		item = frappe.get_doc("Item", ensure_test_item())
+		value = "P051234567A"
+		self.assertEqual(resolve_barcode(value, profile)["errors"][0]["code"], "BarcodeNotFound")
+		item.append("barcodes", {"barcode": value})
+		item.save()
+		resolved = resolve_barcode(value, profile)
+		self.assertTrue(resolved["ok"], resolved)
+		self.assertEqual(resolved["data"]["item_code"], item.name)
+
+	def test_held_walkin_pin_can_be_restored_and_removed(self):
+		profile = ensure_test_pos_profile()
+		customer = frappe.db.get_value("POS Profile", profile, "customer")
+		frappe.db.set_value("Customer", customer, "is_walkin", 1)
+		frappe.db.set_value("POS Profile", profile, "vunapos_ask_walkin_kra_pin", 1)
+		set_invoice_mode("Sales Invoice")
+		invoice = create_invoice(pos_profile=profile)["data"]
+		doc = invoice["doctype"], invoice["name"]
+		item = ensure_test_item()
+		self.assertTrue(add_item(*doc, item, 1)["ok"])
+		bad = hold_invoice(*doc, tax_id="invalid")
+		self.assertFalse(bad["ok"])
+		self.assertEqual(bad["errors"][0]["code"], "INVALID_RECEIPT_PIN")
+		held = hold_invoice(*doc, tax_id="p051234567a")
+		self.assertTrue(held["ok"], held)
+		restored = restore_invoice(*doc)["data"]
+		self.assertTrue(restored["customer_is_walkin"])
+		self.assertEqual(restored["tax_id"], "P051234567A")
+		cleared = hold_invoice(*doc, tax_id="")
+		self.assertTrue(cleared["ok"], cleared)
+		self.assertFalse(restore_invoice(*doc)["data"]["tax_id"])
+
 	def test_hold_list_restore_and_clear_invoice(self):
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()

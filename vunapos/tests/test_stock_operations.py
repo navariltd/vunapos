@@ -36,7 +36,7 @@ class TestPOSStockOperations(IntegrationTestCase):
 			row.default = 0
 		self.profile.set("item_groups", [])
 		self.profile.insert()
-		ensure_open_pos_opening_entry(self.profile.name)
+		self.opening = ensure_open_pos_opening_entry(self.profile.name)
 		self.item = ensure_test_stock_item(f"_Test Request Item {self.token}")
 		self.uom = frappe.get_cached_value("Item", self.item, "stock_uom")
 
@@ -59,6 +59,9 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertFalse(stock.scan_request_item(self.profile.name, "unknown-barcode")["ok"])
 
 	def test_restaurant_profile_requests_and_receives_into_its_warehouse(self):
+		# The shared fixture opened an unused retail shift. Start a fresh
+		# restaurant shift rather than changing the till mode mid-shift.
+		frappe.get_doc("POS Opening Entry", self.opening).cancel()
 		restaurant = ensure_test_restaurant()
 		self.profile.update(
 			{
@@ -68,6 +71,7 @@ class TestPOSStockOperations(IntegrationTestCase):
 			}
 		)
 		self.profile.save()
+		ensure_open_pos_opening_entry(self.profile.name)
 		access = stock.capabilities(self.profile.name)["data"]
 		self.assertTrue(access["can_request"] and access["can_receive"])
 		entry = self._dispatch()

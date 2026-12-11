@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { bindSellingShortcuts } from "../sellingShortcuts";
-import { UnitShortcutContext, type UnitShortcut } from "../unitShortcutContext";
+import { UnitShortcutContext } from "../unitShortcutContext";
 import { ShoppingCart, X } from "lucide-react";
 import type { ItemDTO } from "../types";
 import { ItemGrid } from "./ItemGrid";
@@ -10,7 +10,6 @@ import { ItemSearch, type CatalogueView } from "./ItemSearch";
 type Props = {
   shortcutsEnabled?: boolean;
   checkoutShortcut?: boolean;
-  unitShortcut?: UnitShortcut;
   revealCart?: () => void;
   items?: ItemDTO[];
   isLoading?: boolean;
@@ -40,14 +39,13 @@ export function SellingWorkspace(props: Props) {
   const cartOpen = props.mobileCartOpen ?? localCartOpen;
   const setCartOpen = props.onMobileCartOpenChange || setLocalCartOpen;
   const root = useRef<HTMLDivElement>(null);
-  const unitKey = props.unitShortcut ?? "F6";
   useEffect(() => {
     if (!root.current || props.shortcutsEnabled === false || cartOpen) return;
     return bindSellingShortcuts(root.current, () =>
-      flushSync(() => props.revealCart ? props.revealCart() : setCartOpen(true)), unitKey);
-  }, [props.shortcutsEnabled, props.revealCart, cartOpen, setCartOpen, unitKey]);
+      flushSync(() => props.revealCart ? props.revealCart() : setCartOpen(true)));
+  }, [props.shortcutsEnabled, props.revealCart, cartOpen, setCartOpen]);
   return (
-    <UnitShortcutContext.Provider value={props.shortcutsEnabled === false ? "Disabled" : unitKey}>
+    <UnitShortcutContext.Provider value={props.shortcutsEnabled === false ? "Disabled" : "F6"}>
       <div
         ref={root}
         className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}

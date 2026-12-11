@@ -2,18 +2,15 @@
  "custom_fields": [
   {
    "dt": "POS Profile",
-   "fieldname": "vunapos_selling_unit_shortcut",
-   "fieldtype": "Select",
-   "label": "Change Selling Unit Shortcut",
-   "name": "POS Profile-vunapos_selling_unit_shortcut",
+   "fieldname": "vunapos_ask_walkin_kra_pin",
+   "fieldtype": "Check",
+   "label": "Ask for KRA PIN Before Walk-in Checkout",
+   "name": "POS Profile-vunapos_ask_walkin_kra_pin",
    "module": "VunaPOS",
    "insert_after": "vunapos_new_item_position",
-   "default": "F6",
-   "options": "F6\nF5\nDisabled",
-   "creation": "2026-12-11 12:41:41.677658",
-   "modified": "2026-12-11 12:41:41.677658",
-   "owner": "Administrator",
-   "modified_by": "Administrator"
+   "default": "1",
+   "creation": "2026-12-11 13:51:20.102136",
+   "modified": "2026-12-11 14:20:10.885018"
   },
   {
    "_assign": null,

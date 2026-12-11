@@ -461,11 +461,19 @@ def open_session(
 	customer: str | None = None,
 	guest_count: int = 0,
 	price_list: str | None = None,
+	receipt_kra_pin: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.open_session(
-				pos_profile, idempotency_key, tables, service_type, customer, guest_count, price_list
+				pos_profile,
+				idempotency_key,
+				tables,
+				service_type,
+				customer,
+				guest_count,
+				price_list,
+				receipt_kra_pin,
 			)
 		)
 	except Exception as exc:
@@ -543,11 +551,12 @@ def update_session(
 	customer: str | None = None,
 	waiter: str | None = None,
 	expected_modified: str | None = None,
+	receipt_kra_pin: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.update_session(
-				session, tables, guest_count, customer, waiter, expected_modified
+				session, tables, guest_count, customer, waiter, expected_modified, receipt_kra_pin
 			)
 		)
 	except Exception as exc:

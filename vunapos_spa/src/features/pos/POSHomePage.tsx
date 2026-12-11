@@ -24,6 +24,7 @@ import {
 import { autoPrintCheckoutReceipt } from "../../services/checkoutPrinting";
 import { printHtml } from "../../lib/printHtml";
 import {
+  resolveBarcode,
   getItemDetails,
   getCustomerAddresses,
   searchCheckoutLinkOptions,
@@ -39,6 +40,7 @@ import { CustomersPage } from "../customers/CustomersPage";
 import { CustomerDetailsPage } from "../customers/CustomerDetailsPage";
 import { PaymentsPage } from "../payments/PaymentsPage";
 import { CheckoutDialog } from "./components/CheckoutDialog";
+import { kraPin } from "./kraPin";
 import { CloseShiftPage } from "./components/CloseShiftPage";
 import { InvoicesPage } from "./components/InvoicesPage";
 import { InvoiceDetailsPage } from "./components/InvoiceDetailsPage";
@@ -260,9 +262,17 @@ export function POSHomePage({
   const templateVariantsCall = useFrappePostCall(vunaMethods.getTemplateVariants);
   const productBundleCall = useFrappePostCall(vunaMethods.getProductBundle);
   const itemDetailsCall = useFrappePostCall(vunaMethods.getItemDetails);
+  const lookupScan = useFrappePostCall(vunaMethods.resolveBarcode);
   const customerAddressesCall = useFrappePostCall(vunaMethods.getCustomerAddresses);
   const checkoutLinkOptionsCall = useFrappePostCall(vunaMethods.searchCheckoutLinkOptions);
   const activeCustomerName = activeCustomer?.customer;
+  const [pinChoice, setPinChoice] = useState<string | null>(null);
+  const pinEnabled = Boolean(bootstrap.data?.ask_walkin_kra_pin && activeCustomer?.is_walkin);
+  // The walk-in Customer is commonly shared by consecutive sales.
+  useEffect(() => useCartStore.subscribe((now, before) => {
+    if (now.posProfile !== before.posProfile ||
+        (before.invoice?.items.length && !now.invoice?.items.length)) setPinChoice(null);
+  }), []);
   const [addressContext, setAddressContext] = useState<{
     customer: string | undefined;
     posProfile: string | undefined;
@@ -340,6 +350,7 @@ export function POSHomePage({
     customer: Parameters<typeof setSelectedCustomer>[0],
     reportError = true,
   ) => {
+    setPinChoice(null);
     setSelectedCustomer(customer);
     setShippingAddressName("");
     if (!isReachable || navigator.onLine === false) return;
@@ -700,6 +711,30 @@ export function POSHomePage({
       return;
     }
     try {
+      const token = pinEnabled && kraPin(value);
+      if (token) {
+        const scanContext = useCartStore.getState();
+        const exactCode = items.items.find(item => item.item_code === value);
+        let matchesItem = Boolean(exactCode);
+        try {
+          if (!exactCode) await resolveBarcode(lookupScan.call, { barcode: value, pos_profile: bootstrap.data?.pos_profile,
+            customer: activeCustomerName, price_list: useCartStore.getState().selectedPriceList });
+          matchesItem = true;
+        } catch (err) {
+          if (!(err instanceof VunaApiError && err.code === "BarcodeNotFound")) throw err;
+        }
+        const current = useCartStore.getState();
+        if (current.invoice !== scanContext.invoice || current.posProfile !== scanContext.posProfile ||
+            getActiveCustomer(current)?.customer !== activeCustomerName) return;
+        if (!matchesItem || window.confirm("This scan also matches an item. Use it as the receipt KRA PIN? Cancel to scan the item.")) {
+          if (pinChoice && pinChoice !== token && !window.confirm("Replace the KRA PIN on this sale?")) return;
+          setPinChoice(token);
+          setItemSearchQuery("");
+          showToast({ type: "info", message: `Receipt KRA PIN ending in ${token.slice(-3)} captured.` });
+          return;
+        }
+        if (exactCode) { await handleAddItem(exactCode); setItemSearchQuery(""); return; }
+      }
       const before = new Map(useCartStore.getState().invoice?.items.map(row => [getCartLineId(row), row.qty]));
       const item = await cartActions.scanBarcode(value);
       setItemSearchQuery("");
@@ -770,10 +805,12 @@ export function POSHomePage({
   const handleOpenDraft = async (invoiceDoctype: string, invoiceName: string, checkout = false) => {
     try {
       const draft = await cartActions.editDraftInvoice(invoiceDoctype, invoiceName);
+      setPinChoice(kraPin(draft.tax_id));
       if (draft.customer) {
         setSelectedCustomer({
           customer: draft.customer,
           customer_name: draft.customer_name || draft.customer,
+          is_walkin: draft.customer_is_walkin,
           tax_id: draft.tax_id,
         });
       }
@@ -793,6 +830,7 @@ export function POSHomePage({
       setClearCartConfirmation({ closeCheckout });
       return false;
     }
+    setPinChoice(null);
     void cartActions.clearCart();
     return true;
   };
@@ -803,6 +841,7 @@ export function POSHomePage({
     setClearNeedsPin(false);
     try {
       await cartActions.clearCart(managerPinToken);
+      setPinChoice(null);
       if (closeCheckout) setIsCheckoutOpen(false);
     } catch (err) {
       showToast({ type: "error", message: err instanceof Error ? err.message : "Unable to clear cart." });
@@ -820,9 +859,14 @@ export function POSHomePage({
       });
       return;
     }
+    if (pinEnabled && pinChoice && !kraPin(pinChoice)) {
+      showToast({ type: "error", message: "Correct or clear the receipt KRA PIN before holding." });
+      return false;
+    }
     try {
       const heldInvoice = await cartActions.holdCart(
         effectiveOrderType === "Sales Order" ? "Sales Order" : "Sales Invoice",
+        pinEnabled ? pinChoice ?? undefined : undefined,
       );
       if (heldInvoice) {
         showToast({ type: "held", invoice: heldInvoice });
@@ -878,12 +922,14 @@ export function POSHomePage({
         restoredInvoice.customer
           ? {
               customer: restoredInvoice.customer,
+              is_walkin: restoredInvoice.customer_is_walkin,
               customer_name:
                 restoredInvoice.customer_name || restoredInvoice.customer,
             }
           : null,
         false,
       );
+      setPinChoice(kraPin(restoredInvoice.tax_id));
       setActivePage("Home");
       if (checkout) {
         setCustomerAddresses([]);
@@ -1143,7 +1189,6 @@ export function POSHomePage({
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
           checkoutShortcut
-          unitShortcut={bootstrap.data?.selling_unit_shortcut}
           onScan={handleScanBarcode} onOpenCamera={() => setIsBarcodeScannerOpen(true)}
           view={catalogueView} onViewChange={setCatalogueView} isLoading={items.isLoading}
           items={items.items} currency={bootstrap.data?.currency} hideImages={bootstrap.data?.hide_images}
@@ -1316,6 +1361,7 @@ export function POSHomePage({
         currency={bootstrap.data?.currency}
         currencyPrecision={bootstrap.data?.currency_precision}
         customer={activeCustomer}
+        walkInPin={pinEnabled ? { value: pinChoice, choose: setPinChoice } : undefined}
         customerAddresses={
           customerAddressesCustomer === activeCustomer?.customer
             ? customerAddresses

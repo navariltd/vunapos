@@ -351,9 +351,54 @@ def _ensure_qr_user(profile):
 		profile.append("applicable_for_users", {"user": user})
 
 
+def _validate_no_open_restaurant_work(profile_name):
+	from vunapos.services.restaurant_order_service import _open_order_filters
+	from vunapos.services.restaurant_session_service import ACTIVE_STATUSES
+
+	session = frappe.db.exists(
+		"Restaurant Session", {"pos_profile": profile_name, "status": ["in", ACTIVE_STATUSES]}
+	) or frappe.db.exists("Restaurant Session", {"billing_profile": profile_name, "status": "Settling"})
+	if session:
+		frappe.throw(
+			_("Cannot switch to Retail while restaurant visit {0} is active. Finish the visit first.").format(
+				session
+			)
+		)
+	# Older restaurant orders can exist without a visit to guard them.
+	order = frappe.db.exists(
+		"Sales Order",
+		_open_order_filters(
+			vunapos_pos_profile=profile_name,
+			vunapos_restaurant=["is", "set"],
+			vunapos_restaurant_session=["is", "not set"],
+		),
+	)
+	if order:
+		frappe.throw(
+			_("Cannot switch to Retail while restaurant order {0} is open. Bill or close it first.").format(
+				order
+			)
+		)
+
+
 def validate_profile_restaurant(profile, method=None):
 	"""POS Profile validate hook: a Restaurant-mode profile needs a restaurant of its company."""
-	if profile.get("vunapos_pos_mode") != "Restaurant":
+	mode = profile.get("vunapos_pos_mode") or "Retail"
+	previous = profile.get_doc_before_save()
+	if previous and (previous.get("vunapos_pos_mode") or "Retail") != mode:
+		if previous.get("vunapos_pos_mode") == "Restaurant":
+			_validate_no_open_restaurant_work(profile.name)
+		# A mode change affects every cashier on the profile, not just the editor.
+		opening = frappe.db.exists(
+			"POS Opening Entry", {"pos_profile": profile.name, "docstatus": 1, "status": "Open"}
+		)
+		if opening:
+			frappe.throw(
+				_(
+					"Close shift {0} before changing POS Mode. All shifts on this profile must be closed."
+				).format(opening)
+			)
+	if mode != "Restaurant":
 		if cint(profile.get("vunapos_kiosk_mode")):
 			frappe.throw(_("Kiosk Mode is available for Restaurant POS Profiles only."), title=_("Kiosk"))
 		if cint(profile.get("vunapos_qr_ordering")):
