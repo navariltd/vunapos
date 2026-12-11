@@ -162,7 +162,6 @@ export type CustomerDetailsDTO = {
 		received_amount: number; unallocated_amount: number; reference_no?: string | null; remarks?: string | null;
 	}>;
 	contact?: Record<string, string | null> | null;
-	address?: Record<string, string | null> | null;
 	as_of: string;
 };
 
