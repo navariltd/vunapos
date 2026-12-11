@@ -28,7 +28,7 @@ function CardAvailability({ item }: { item: ItemDTO }) {
     : item.is_qsr ? unknown ? "Recipe availability not confirmed" : item.recipe_available ? "Ingredients available for one serving" : "Not enough ingredients for one serving"
     : out ? "Out of stock" : undefined;
   return (
-    <div className="absolute left-2 top-2 z-10 inline-flex items-center gap-1.5 rounded-md bg-surface px-2 py-1 text-xs font-semibold text-on-surface shadow-sm" title={title}>
+    <div className="absolute left-2 top-2 z-10 inline-flex items-center gap-1.5 rounded-md bg-surface px-2 py-1 text-sm font-semibold leading-5 tabular-nums text-on-surface shadow-sm ring-1 ring-inset ring-outline-variant" title={title}>
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${unavailable ? "bg-red-600" : unknown ? "bg-neutral-400" : "bg-green-600"}`} />
       {label}
       {!item.is_qsr && tracked && <StockBalanceInfo item={item} placement="below" />}
