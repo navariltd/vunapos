@@ -298,6 +298,7 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;
 	availability_reason?: string | null;
