@@ -43,7 +43,7 @@ export const ItemCard = memo(function ItemCard({ hidePricing, currency, disabled
 
   return (
     <div
-      className={`relative flex min-h-40 flex-col overflow-visible rounded-md border bg-surface-container-low transition-colors hover:bg-surface-container sm:min-h-44 ${
+      className={`relative flex min-h-40 flex-col overflow-visible rounded-md border bg-surface-container-low transition-colors hover:bg-surface-container focus-within:ring-2 focus-within:ring-primary sm:min-h-44 ${
         pending ? "border-primary bg-primary/5" : "border-outline-variant"
       }`}
     >
@@ -105,6 +105,7 @@ export const ItemCard = memo(function ItemCard({ hidePricing, currency, disabled
               ) : null}
             </div>
             <Button
+              data-sale-result
               size="sm"
               className={`size-9 shrink-0 p-0 ${
                 pending ? "bg-primary-container text-on-primary-container" : ""

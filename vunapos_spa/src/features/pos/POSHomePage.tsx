@@ -65,7 +65,7 @@ import { useGatewayPayments } from "./hooks/useGatewayPayments";
 import { useConfigurationRealtime } from "./hooks/useConfigurationRealtime";
 import { useCheckoutQueueRealtime } from "./hooks/useCheckoutQueueRealtime";
 import { useCustomerLoyalty } from "./hooks/useCustomerLoyalty";
-import { getActiveCustomer, useCartStore } from "./stores/cartStore";
+import { getActiveCustomer, getCartLineId, useCartStore } from "./stores/cartStore";
 import { useUiFeedbackStore } from "./stores/uiFeedbackStore";
 import { hydrate } from "../../lib/cacheEngine";
 import type { OrderType } from "../../components/layout/Header";
@@ -137,6 +137,8 @@ export function POSHomePage({
   });
   const [itemSearchQuery, setItemSearchQuery] = useState("");
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const openingCheckout = useRef(false);
+  const [lastAddedLine, setLastAddedLine] = useState<string>();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
   const [variantPickerItem, setVariantPickerItem] = useState<ItemDTO | null>(null);
@@ -546,7 +548,11 @@ export function POSHomePage({
       clearToast();
       setPendingItemCode(item.item_code);
       try {
+        const before = new Map(useCartStore.getState().invoice?.items.map(row => [getCartLineId(row), row.qty]));
         const uomNotice = await cartActions.addCartItem(item);
+        const added = useCartStore.getState().invoice?.items.find(row =>
+          row.item_code === item.item_code && row.qty > (before.get(getCartLineId(row)) ?? 0));
+        if (added) setLastAddedLine(getCartLineId(added));
         if (uomNotice) {
           showToast({ type: "info", message: uomNotice });
         }
@@ -693,6 +699,7 @@ export function POSHomePage({
       return;
     }
     try {
+      const before = new Map(useCartStore.getState().invoice?.items.map(row => [getCartLineId(row), row.qty]));
       const item = await cartActions.scanBarcode(value);
       setItemSearchQuery("");
       const cartRow = useCartStore
@@ -700,10 +707,9 @@ export function POSHomePage({
         .invoice?.items.find(
           (row) =>
             row.item_code === item.item_code &&
-            (row.uom || row.stock_uom) === (item.uom || item.stock_uom) &&
-            Number(row.conversion_factor || 1) ===
-              Number(item.conversion_factor || 1),
+            row.qty > (before.get(getCartLineId(row)) ?? 0),
         );
+      if (cartRow) setLastAddedLine(getCartLineId(cartRow));
       showToast({
         type: "info",
         message: `${item.item_name || item.item_code} added to cart${cartRow ? ` · Qty ${cartRow.qty}` : ""}.`,
@@ -718,6 +724,7 @@ export function POSHomePage({
   };
 
   const handleOpenCheckout = async () => {
+    if (openingCheckout.current) return;
     setPageError(null);
     if (!isReachable || navigator.onLine === false) {
       showToast({
@@ -735,6 +742,7 @@ export function POSHomePage({
       return;
     }
     try {
+      openingCheckout.current = true;
       const validated = await cartActions.validateCart(effectiveOrderType);
       if (!validated) {
         showToast({
@@ -753,6 +761,8 @@ export function POSHomePage({
             ? error.message
             : "Unable to validate this cart with the server.",
       });
+    } finally {
+      openingCheckout.current = false;
     }
   };
 
@@ -1124,11 +1134,14 @@ export function POSHomePage({
         <UserProfilePage bootstrap={bootstrap.data} />
       ) : (
         <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
+          shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
+          revealCart={() => setIsCartOpen(true)}
           onScan={handleScanBarcode} onOpenCamera={() => setIsBarcodeScannerOpen(true)}
           view={catalogueView} onViewChange={setCatalogueView} isLoading={items.isLoading}
           items={items.items} currency={bootstrap.data?.currency} hideImages={bootstrap.data?.hide_images}
           ignoreStock={effectiveOrderType === "Sales Order"} pendingItemCode={pendingItemCode} onAddItem={handleAddItem}>
           <CartPanel
+            lastAddedLine={lastAddedLine}
             allowCustomerCreation={allowCustomerCreation}
             allowPriceListSwitching={bootstrap.data?.allow_price_list_switching}
             allowedPriceLists={bootstrap.data?.allowed_price_lists}
@@ -1200,7 +1213,7 @@ export function POSHomePage({
       ) : null}
 
       {isCartOpen ? (
-        <div className="fixed inset-0 z-50 xl:hidden">
+        <div role="dialog" aria-modal="true" aria-label="Cart" className="fixed inset-0 z-50 xl:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/30"
@@ -1223,6 +1236,7 @@ export function POSHomePage({
               </button>
             </div>
             <CartPanel
+              lastAddedLine={lastAddedLine}
               allowCustomerCreation={allowCustomerCreation}
               allowPriceListSwitching={
                 bootstrap.data?.allow_price_list_switching

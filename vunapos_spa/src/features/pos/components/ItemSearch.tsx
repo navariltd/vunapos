@@ -4,6 +4,7 @@ import { useHardwareScanner } from "../hooks/useHardwareScanner";
 export type CatalogueView = "grid" | "list";
 
 type ItemSearchProps = {
+  shortcuts?: boolean;
   value: string;
   onChange: (value: string) => void;
   onScan?: (barcode: string) => void | Promise<void>;
@@ -15,6 +16,7 @@ type ItemSearchProps = {
 };
 
 export function ItemSearch({
+  shortcuts,
   isLoading,
   scannerEnabled = true,
   onChange,
@@ -33,19 +35,21 @@ export function ItemSearch({
       <div className="flex items-center gap-3">
         <input
           id="item-search"
+          aria-keyshortcuts={shortcuts ? "F2" : undefined}
+          title={shortcuts ? "F2: Search · ↑/↓: Choose item · Enter: Add · F4: Last quantity" : undefined}
           aria-label={
             scannerEnabled ? "Search or scan barcode" : "Search items"
           }
           className="h-touch flex-1 rounded-md border border-outline-variant bg-surface-container-low px-3 text-sm text-on-surface outline-none focus:border-primary"
           placeholder={
             scannerEnabled
-              ? "Search by item name, code, or barcode"
+              ? "Search by item name, code, or barcode" + (shortcuts ? " (F2)" : "")
               : "Search by item name or code"
           }
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (scannerEnabled && event.key === "Enter" && value.trim()) {
+            if (scannerEnabled && event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing && value.trim()) {
               event.preventDefault();
               scan(value);
             }
