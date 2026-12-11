@@ -1529,20 +1529,22 @@ function CheckoutDialogContent({
         <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
           <Button
             variant="ghost"
-            className={`${hideCartActions ? "" : "!hidden"} min-w-0 px-2 text-xs xl:!inline-flex xl:px-3 xl:text-sm`}
+            className="min-w-0 gap-2 px-2 text-xs xl:px-3 xl:text-sm"
             onClick={onClose}
+            aria-keyshortcuts="Escape" title="Back (Esc)"
             disabled={isSubmitting}
           >
-            Back
+            Back <kbd aria-hidden="true" className="text-xs opacity-75">Esc</kbd>
           </Button>
           {!hideCartActions ? <Button
             variant="danger"
-            className="!hidden min-w-0 gap-1 px-2 text-xs xl:!inline-flex xl:gap-2 xl:px-3 xl:text-sm"
+            className="min-w-0 gap-1 px-2 text-xs xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onClear}
             data-checkout-clear aria-keyshortcuts="Shift+Delete" title="Clear cart (Shift+Delete)"
             disabled={isSubmitting}
           >
             <Trash2 className="size-4" /> Clear
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+Del</kbd>
           </Button> : null}
           {!hideCartActions ? <Button
             variant="ghost"
@@ -1552,6 +1554,7 @@ function CheckoutDialogContent({
             disabled={isSubmitting}
           >
             <Pause className="size-4" /> Hold
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+F8</kbd>
           </Button> : null}
           <Button
             disabled={!isPayable || isSubmitting || deliveryApplying}
