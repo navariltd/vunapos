@@ -57,7 +57,7 @@ export function StockOperationsPage({
   workflow,
   backToPOS = () => navigateToPosPage("Home"),
   user = "",
-  atTop = false,
+  atTop = true,
 }: {
   profile: string;
   warehouse: string;

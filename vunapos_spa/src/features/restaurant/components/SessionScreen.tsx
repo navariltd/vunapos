@@ -447,7 +447,7 @@ export function SessionScreen({
           newId
         );
         if (
-          bootstrap.data?.new_item_position === "Top" &&
+          bootstrap.data?.new_item_position !== "Bottom" &&
           next.unsent.length > current.unsent.length
         )
           return {
@@ -1061,7 +1061,7 @@ export function SessionScreen({
         }));
       }}
       onAddItemUom={(id, uom) => checkedEdit(current =>
-        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position === "Top")
+        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position !== "Bottom")
       )}
       onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
       onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}

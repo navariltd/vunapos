@@ -155,15 +155,14 @@ describe("addCartItem", () => {
 		expect(invoice?.items[0].qty).toBe(2);
 	});
 
-	it("places newly added rows at the top when configured", async () => {
-		useCartStore.getState().setNewItemPosition("Top");
+	it.each([undefined, "Top", "Bottom"] as const)("respects new item position %s, defaulting to Top", async (position) => {
+		useCartStore.getState().setNewItemPosition(position);
 		await useCartStore.getState().addCartItem(makeItem(), makeApi());
 		await useCartStore.getState().addCartItem(makeItem({ item_code: "ITEM-2" }), makeApi());
 
-		expect(useCartStore.getState().invoice?.items.map((item) => item.item_code)).toEqual([
-			"ITEM-2",
-			"ITEM-1",
-		]);
+		expect(useCartStore.getState().invoice?.items.map((item) => item.item_code)).toEqual(
+			position === "Bottom" ? ["ITEM-1", "ITEM-2"] : ["ITEM-2", "ITEM-1"],
+		);
 	});
 
 	it("rejects when requested qty exceeds available stock for a stock-controlled item", async () => {

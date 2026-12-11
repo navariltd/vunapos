@@ -1055,10 +1055,10 @@ export const useCartStore = create<CartStore>((set, get) => {
 		selectedCustomerOverride: undefined,
 		selectedPriceList: undefined,
 		transactionOrderType: "Sales Invoice",
-		newItemPosition: "Bottom",
+		newItemPosition: "Top",
 
 		setPosProfile: (posProfile) => set({ posProfile }),
-		setNewItemPosition: (position) => set({ newItemPosition: position === "Top" ? "Top" : "Bottom" }),
+		setNewItemPosition: (position) => set({ newItemPosition: position === "Bottom" ? "Bottom" : "Top" }),
 		setDefaultCustomer: (defaultCustomer) => set({ defaultCustomer }),
 		setSelectedCustomer: (selectedCustomerOverride) => set({ selectedCustomerOverride }),
 		setTransactionOrderType: (transactionOrderType) => set({ transactionOrderType }),
