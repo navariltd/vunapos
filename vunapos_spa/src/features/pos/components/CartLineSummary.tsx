@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ChevronDown, Minus, Plus, Trash2 } from "lucide-react";
 import type { InvoiceItemDTO } from "../types";
 import { formatCurrency } from "../utils";
@@ -9,6 +9,8 @@ type Props = {
   expanded?: boolean;
   disabled?: boolean;
   quantityLocked?: boolean;
+  lastAdded?: boolean;
+  unitPicker?: ReactNode;
   currency?: string;
   onToggle?: (id: string) => void;
   onRemove: (id: string) => void;
@@ -22,11 +24,15 @@ export function CartLineSummary({
   disabled,
   currency,
   quantityLocked,
+  lastAdded,
+  unitPicker,
   onToggle,
   onRemove,
   onUpdateQty,
 }: Props) {
-  const Title = onToggle ? "button" : "div";
+  const toggle = item.is_free_item ? undefined : onToggle;
+  const Title = toggle ? "button" : "div";
+  const cancelBlur = useRef(false);
   const itemDisabled = Boolean(disabled || item.is_free_item);
   const [quantityDraft, setQuantityDraft] = useState<{
     rowName: string;
@@ -72,13 +78,11 @@ export function CartLineSummary({
     <div className={expanded ? "bg-surface-container p-3" : "p-3"}>
       <div className="flex items-start justify-between gap-3">
         <Title
-          type={onToggle ? "button" : undefined}
-          className="flex min-w-0 flex-1 items-start justify-between gap-3 text-left"
-          onClick={() => {
-            if (!item.is_free_item) onToggle?.(lineId);
-          }}
-          aria-expanded={onToggle ? expanded : undefined}
-          aria-controls={onToggle ? `cart-item-details-${lineId}` : undefined}
+          type={toggle ? "button" : undefined}
+          className={`flex min-w-0 flex-1 items-start justify-between gap-3 text-left ${toggle ? "cursor-pointer rounded-sm focus-visible:outline-primary" : ""}`}
+          onClick={toggle ? () => toggle(lineId) : undefined}
+          aria-expanded={toggle ? expanded : undefined}
+          aria-controls={toggle ? `cart-item-details-${lineId}` : undefined}
         >
           <span className="min-w-0">
             <span className="flex items-center gap-2">
@@ -106,13 +110,9 @@ export function CartLineSummary({
             </span>
             <span className="block truncate text-xs text-on-surface-variant">
               {item.item_code}
-              <span className="text-on-surface">
-                {" "}
-                · {item.uom || item.stock_uom}
-              </span>
             </span>
           </span>
-          {onToggle && (
+          {toggle && (
             <ChevronDown
               className={`mt-1 size-4 shrink-0 text-on-surface-variant transition-transform ${
                 expanded ? "rotate-180" : ""
@@ -130,8 +130,9 @@ export function CartLineSummary({
           <Trash2 className="size-4" />
         </button>
       </div>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <div className="flex items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-min flex-1 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
           <button
             type="button"
             disabled={itemDisabled || quantityLocked || item.qty <= 1}
@@ -145,6 +146,9 @@ export function CartLineSummary({
             <Minus className="size-4" />
           </button>
           <input
+            data-sale-qty
+            aria-keyshortcuts={lastAdded && !quantityLocked && !itemDisabled ? "F4" : undefined}
+            title={lastAdded && !quantityLocked && !itemDisabled ? "F4: Edit quantity · Enter: Apply · Esc: Cancel" : undefined}
             aria-label={`${item.item_name} quantity`}
             className="h-10 w-20 border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
             disabled={itemDisabled || quantityLocked}
@@ -154,10 +158,18 @@ export function CartLineSummary({
             type="number"
             value={quantity}
             onChange={(event) => setQuantity(event.target.value)}
-            onBlur={commitQuantity}
+            onBlur={() => {
+              if (!cancelBlur.current) void commitQuantity();
+              cancelBlur.current = false;
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") setQuantity(String(item.qty));
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancelBlur.current = true;
+                setQuantity(String(item.qty));
+                event.currentTarget.blur();
+              }
             }}
           />
           <button
@@ -173,7 +185,14 @@ export function CartLineSummary({
             <Plus className="size-4" />
           </button>
         </div>
-        <div className="text-right">
+        {unitPicker || (
+          <span className="inline-flex h-11 min-w-24 max-w-40 items-center px-3 text-base font-medium text-on-surface-variant">
+            <span className="sr-only">Selling unit: </span>
+            <span className="truncate">{item.uom || item.stock_uom || item.uoms?.[0]?.uom || "—"}</span>
+          </span>
+        )}
+        </div>
+        <div className="ml-auto shrink-0 text-right">
           <p className="text-xs text-on-surface-variant">
             {item.qty} × {formatCurrency(item.rate, currency)}
           </p>

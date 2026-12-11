@@ -35,7 +35,7 @@ export function SellingWorkspace(props: Props) {
   return (
     <>
       <div
-        className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_clamp(32rem,32vw,38rem)]" : ""}`}
+        className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
       >
         <section className="flex min-w-0 min-h-0 flex-col p-4">
           <ItemSearch
@@ -66,6 +66,7 @@ export function SellingWorkspace(props: Props) {
           </div>
         </section>
         {props.children}
+              besideCart={Boolean(props.children)}
       </div>
       {props.mobileCart ? (
         <>

@@ -5,6 +5,7 @@ import { ItemListRow } from "./ItemListRow";
 import type { CatalogueView } from "./ItemSearch";
 
 type ItemGridProps = {
+  besideCart?: boolean;
   hidePricing?: boolean;
   currency?: string;
   hideImages?: boolean;
@@ -17,6 +18,7 @@ type ItemGridProps = {
 };
 
 export function ItemGrid({
+  besideCart = false,
   hidePricing,
   currency,
   hideImages,
@@ -61,7 +63,7 @@ export function ItemGrid({
       ))}
     </div>
   ) : (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-4">
+    <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${besideCart ? "" : "2xl:grid-cols-4"}`}>
       {items?.map((item) => (
         <ItemCard
           hidePricing={hidePricing}
