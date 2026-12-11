@@ -59,6 +59,42 @@ class TestRestaurantSessions(IntegrationTestCase):
 		first = self._open(key)
 		self.assertEqual(self._open(key)["name"], first["name"])
 
+	def test_profile_cannot_leave_restaurant_mode_until_visit_is_finished(self):
+		profile = frappe.copy_doc(frappe.get_doc("POS Profile", self.profile))
+		profile.set("__newname", f"_Test Mode Switch {uuid4().hex[:8]}")
+		profile.insert()
+		self.profile = profile.name
+		opening = ensure_open_pos_opening_entry(self.profile)
+		session = self._open()
+		profile = frappe.get_doc("POS Profile", self.profile)
+		profile.vunapos_pos_mode = "Retail"
+		with self.assertRaisesRegex(frappe.ValidationError, session["name"]):
+			profile.save()
+		self.assertEqual(frappe.db.get_value("POS Profile", self.profile, "vunapos_pos_mode"), "Restaurant")
+		cancelled = restaurant.cancel_empty_session(session["name"])
+		self.assertTrue(cancelled["ok"], cancelled)
+		profile.reload()
+		profile.vunapos_pos_mode = "Retail"
+		with self.assertRaisesRegex(frappe.ValidationError, opening):
+			profile.save()
+		frappe.db.set_value("POS Opening Entry", opening, "status", "Closed")
+		profile.reload()
+		profile.vunapos_pos_mode = "Retail"
+		profile.save()
+		self.assertEqual(frappe.db.get_value("POS Profile", self.profile, "vunapos_pos_mode"), "Retail")
+
+		retail_shift = ensure_open_pos_opening_entry(self.profile)
+		profile.reload()
+		profile.save()  # An open shift must not block ordinary profile edits.
+		profile.vunapos_pos_mode = "Restaurant"
+		with self.assertRaisesRegex(frappe.ValidationError, retail_shift):
+			profile.save()
+		frappe.db.set_value("POS Opening Entry", retail_shift, "status", "Closed")
+		profile.reload()
+		profile.vunapos_pos_mode = "Restaurant"
+		profile.save()
+		self.assertEqual(frappe.db.get_value("POS Profile", self.profile, "vunapos_pos_mode"), "Restaurant")
+
 	def test_generic_fixture_disables_stale_qsr_routes_without_deleting_their_history(self):
 		profile = frappe.get_doc("POS Profile", self.profile)
 		station = frappe.get_doc(
