@@ -800,6 +800,8 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 	verification.vunapos_restaurant_session = session.name
 	_stamp_salesperson(verification, profile, options.get("salesperson"), options.get("salesperson_token"))
 	_require_kiosk_payment_confirmed(session)
+	if options.get("tax_id") is None and session.get("receipt_kra_pin"):
+		options["tax_id"] = session.receipt_kra_pin
 	orders = _orders(session, lock=True)
 	if session.get("gateway_attempts"):
 		from vunapos.services.restaurant_payment_service import links, reviewed_points

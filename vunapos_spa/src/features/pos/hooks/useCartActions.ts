@@ -79,7 +79,7 @@ export function useCartActions() {
 			) => submitCartAction(
 				payments, printFormat, idempotencyKey, api, isOnline, isCreditSale, dueDate, loyaltyPoints, taxId, shippingAddressName, checkoutFields, orderType, salesperson, salespersonToken,
 			),
-			holdCart: (orderType?: "Sales Invoice" | "Sales Order") => holdCartAction(api, orderType),
+			holdCart: (orderType?: "Sales Invoice" | "Sales Order", taxId?: string) => holdCartAction(api, orderType, taxId),
 			restoreHeldInvoice: (heldInvoice: HeldInvoiceDTO) => restoreHeldInvoiceAction(heldInvoice, api),
 			editDraftInvoice: (doctype: string, name: string) => editDraftInvoiceAction(doctype, name, api),
 		}),

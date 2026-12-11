@@ -28,6 +28,7 @@ import {
 } from "../../../services/vunaApi";
 import { useBootstrapData } from "../../pos/hooks/useBootstrapData";
 import { formatCurrency, isCatalogueItemOutOfStock, normalizeDefaultCustomer } from "../../pos/utils";
+import { kraPin } from "../../pos/kraPin";
 import type { ItemDTO, CustomerDTO, InvoiceDTO } from "../../pos/types";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { useFloorPlan } from "../hooks/useFloorPlan";
@@ -492,7 +493,7 @@ export function SessionScreen({
     void addItem(singleMatch);
   });
 
-  const scan = (value: string) => {
+  const scan = async (value: string) => {
     if (needsTable) {
       setTablePicker(true);
       return;
@@ -500,6 +501,23 @@ export function SessionScreen({
     const item = menu.menu?.items.find(
       (row) => row.item_code === value || row.barcode === value
     );
+    const defaultCustomer = normalizeDefaultCustomer(bootstrap.data);
+    const walkin = session ? session.customer_is_walkin : activeDraft?.customer_is_walkin ??
+      (header?.customer === defaultCustomer?.customer && defaultCustomer?.is_walkin);
+    const token = bootstrap.data?.ask_walkin_kra_pin && walkin && kraPin(value);
+    if (token && !readOnly && (!item || window.confirm("Use this scan as the receipt KRA PIN? Cancel to add the item."))) {
+      const previous = session?.receipt_kra_pin || activeDraft?.receipt_kra_pin;
+      if (previous && previous !== token && !window.confirm("Replace the KRA PIN on this visit?")) return;
+      try {
+        if (session && previous !== token) {
+          await updateVisit({ session: session.name, receipt_kra_pin: token });
+          await result.refresh();
+        } else if (!session) updateDraft(current => ({ ...current, receipt_kra_pin: token }));
+        setQuery("");
+        showToast({ type: "info", message: `Receipt KRA PIN ending in ${token.slice(-3)} captured.` });
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save receipt PIN."); }
+      return;
+    }
     if (item) {
       setQuery("");
       if (!readOnly) void addItem(item);
@@ -548,6 +566,7 @@ export function SessionScreen({
           tables: activeDraft.table ? [activeDraft.table] : [],
           customer: header?.customer || null,
           guest_count: header?.pax || 0,
+          receipt_kra_pin: activeDraft.receipt_kra_pin,
         },
         items: step.params.items,
         order_note: step.params.order_note,
@@ -708,7 +727,7 @@ export function SessionScreen({
       }
     } else
       updateDraft((current) =>
-        setHeader(current, {
+        setHeader({ ...current, receipt_kra_pin: undefined, customer_is_walkin: Boolean(selected?.is_walkin) }, {
           customer: selected?.customer || null,
           customer_name: selected?.customer_name || null,
         })

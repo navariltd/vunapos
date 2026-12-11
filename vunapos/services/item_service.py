@@ -621,6 +621,10 @@ def _apply_scanned_uom(payload, item_code, uom, profile, price_list):
 		payload["item_tax"] = _with_item_tax_prices(tax_summary, unit_rate)
 
 
+class BarcodeNotFound(frappe.ValidationError):
+	pass
+
+
 def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list=None):
 	"""Resolve an item, batch, or active serial identifier from a scanner value."""
 	value = (barcode or "").strip()
@@ -661,7 +665,7 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 	}
 	if len(item_codes) != 1:
 		if not item_codes:
-			frappe.throw(_("No sellable item was found for barcode {0}.").format(value))
+			frappe.throw(_("No sellable item was found for barcode {0}.").format(value), BarcodeNotFound)
 		frappe.throw(_("Barcode {0} is assigned to more than one item.").format(value))
 
 	item_code = next(iter(item_codes))

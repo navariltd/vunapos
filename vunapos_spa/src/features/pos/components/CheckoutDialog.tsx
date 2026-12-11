@@ -47,7 +47,11 @@ import type {
 } from "../types";
 import { formatCurrency, getInvoiceTotal } from "../utils";
 
+import { WalkInPinPrompt } from "./WalkInPinPrompt";
+import { kraPin } from "../kraPin";
+
 type CheckoutDialogProps = {
+  walkInPin?: { value: string | null; choose: (pin: string) => void };
   presentation?: { invoice: InvoiceDTO | null; isSubmitting: boolean };
   hideCartActions?: boolean;
   initialGatewayLinks?: GatewayPaymentLinkDTO[];
@@ -145,7 +149,15 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
   return link?.status === "Draft" || link?.status === "Pending";
 }
 
-export function CheckoutDialog({
+export function CheckoutDialog(props: CheckoutDialogProps) {
+  const gate = props.customer?.is_walkin ? props.walkInPin : undefined;
+  if (props.isOpen && gate && gate.value === null)
+    return <WalkInPinPrompt onChoose={gate.choose} onBack={props.onClose} />;
+  return <PaymentDialog {...props} />;
+}
+
+function PaymentDialog({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
@@ -194,6 +206,7 @@ export function CheckoutDialog({
 
   return (
     <CheckoutDialogContent
+      walkInPin={walkInPin}
       presentation={presentation}
       hideCartActions={hideCartActions}
       initialGatewayLinks={initialGatewayLinks}
@@ -240,6 +253,7 @@ export function CheckoutDialog({
 }
 
 function CheckoutDialogContent({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
@@ -435,7 +449,11 @@ function CheckoutDialogContent({
     deliveryAmount,
     onApplyDeliveryCharge,
   ]);
-  const [checkoutTaxId, setCheckoutTaxId] = useState("");
+  const [legacyTaxId, setLegacyTaxId] = useState("");
+  const pinMode = Boolean(customer?.is_walkin && walkInPin);
+  const checkoutTaxId = pinMode ? walkInPin!.value || "" : legacyTaxId;
+  const setCheckoutTaxId = pinMode ? walkInPin!.choose : setLegacyTaxId;
+  const invalidPin = pinMode && Boolean(checkoutTaxId && !kraPin(checkoutTaxId));
   const [gatewayLinks, setGatewayLinks] = useState<
     Record<string, GatewayPaymentLinkDTO | undefined>
   >(() => Object.fromEntries((initialGatewayLinks || []).map((link) => [link.mode_of_payment, link])));
@@ -568,7 +586,7 @@ function CheckoutDialogContent({
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
-  const isPayable =
+  const isPayable = !invalidPin && (
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
@@ -583,7 +601,7 @@ function CheckoutDialogContent({
                 allocation,
                 payableMinor,
                 Boolean(allowPartialPayment),
-              ))));
+              )))));
   const loyaltyInputPoints = /^\d+$/.test(loyaltyInput)
     ? Number(loyaltyInput)
     : null;
@@ -916,7 +934,7 @@ function CheckoutDialogContent({
         isSalesOrder || isCreditSale ? dueDate : undefined,
         isSalesOrder ? undefined : appliedLoyaltyPoints || undefined,
         isWalkinCustomer
-          ? checkoutTaxId.trim() || undefined
+          ? checkoutTaxId.trim() || (pinMode ? "" : undefined)
           : undefined,
         shippingAddressName || undefined,
         additionalFields,
@@ -1049,7 +1067,9 @@ function CheckoutDialogContent({
                       <input
                         type="text"
                         value={checkoutTaxId}
-                        onChange={(event) => setCheckoutTaxId(event.target.value)}
+                        aria-label={pinMode ? "KRA PIN" : "Customer Tax ID"}
+                        aria-invalid={invalidPin}
+                        onChange={(event) => setCheckoutTaxId(pinMode ? event.target.value.trim().toUpperCase() : event.target.value)}
                         maxLength={140}
                         placeholder={
                           customer?.tax_id || "PIN / Tax ID for this receipt"
@@ -1057,7 +1077,7 @@ function CheckoutDialogContent({
                         className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
                       />
                       <span className="mt-1 block text-xs font-normal text-on-surface-variant">
-                        Printed on this invoice only.
+                        {invalidPin ? "Use a letter, nine digits and a final letter." : "Printed on this invoice only."}
                       </span>
                     </div>
                   ) : null}

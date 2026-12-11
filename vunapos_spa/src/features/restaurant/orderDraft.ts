@@ -27,6 +27,8 @@ export type OrderHeader = {
 };
 
 export type OrderDraft = {
+	receipt_kra_pin?: string;
+	customer_is_walkin?: boolean;
 	price_list?: string;
 	kitchen_routing?: Record<string, string>;
 	restaurant_session?: string;

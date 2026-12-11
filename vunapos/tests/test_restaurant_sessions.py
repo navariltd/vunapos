@@ -54,6 +54,21 @@ class TestRestaurantSessions(IntegrationTestCase):
 		self.assertTrue(response["ok"], response)
 		return response["data"]
 
+	def test_walkin_pin_follows_the_visit_not_the_customer(self):
+		profile = frappe.get_doc("POS Profile", self.profile)
+		frappe.db.set_value("POS Profile", self.profile, "vunapos_ask_walkin_kra_pin", 1)
+		frappe.db.set_value("Customer", profile.customer, "is_walkin", 1)
+		original = frappe.db.get_value("Customer", profile.customer, "tax_id")
+		session = self._open()
+		updated = restaurant.update_session(
+			session["name"], receipt_kra_pin="p051234567a", expected_modified=session["modified"]
+		)
+		self.assertTrue(updated["ok"], updated)
+		visit = restaurant.get_session(session["name"])["data"]
+		self.assertTrue(visit["customer_is_walkin"])
+		self.assertEqual(visit["receipt_kra_pin"], "P051234567A")
+		self.assertEqual(frappe.db.get_value("Customer", profile.customer, "tax_id"), original)
+
 	def test_retry_returns_same_session(self):
 		key = str(uuid4())
 		first = self._open(key)

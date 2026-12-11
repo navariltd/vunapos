@@ -231,6 +231,7 @@ export type RestaurantSessionSummaryDTO = {
 };
 
 export type RestaurantSessionDTO = Omit<RestaurantSessionSummaryDTO, "tables"> & {
+	customer_is_walkin?: boolean; receipt_kra_pin?: string | null;
   billing_doctype?: string | null; billing_invoice?: string | null; billing_profile?: string | null;
 	kitchen_tickets?: KitchenTicketSummaryDTO[];
 	pos_profile: string; restaurant: string; branch: string; company: string;
