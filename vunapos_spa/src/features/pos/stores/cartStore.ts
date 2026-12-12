@@ -796,7 +796,7 @@ type CartActions = {
 	listHeld: (api: CartApi) => Promise<HeldInvoiceDTO[]>;
 	/** Unconditional - the confirm-before-clearing dialog is a UI concern that lives
 	 * at the call site (POSHomePage), not here (no Node equivalent to window.confirm). */
-	clearCart: (api: CartApi) => Promise<void>;
+	clearCart: (api: CartApi, managerPinToken?: string) => Promise<void>;
 	validateCart: (
 		api: CartApi,
 		invoiceDoctype?: "Sales Invoice" | "Sales Order",
@@ -822,7 +822,7 @@ type CartActions = {
 		salesperson?: string,
 		salespersonToken?: string,
 	) => Promise<SubmitCartResult | null>;
-	holdCart: (api: CartApi, orderType?: "Sales Invoice" | "Sales Order") => Promise<InvoiceDTO | null>;
+	holdCart: (api: CartApi, orderType?: "Sales Invoice" | "Sales Order", taxId?: string) => Promise<InvoiceDTO | null>;
 	restoreHeldInvoice: (heldInvoice: HeldInvoiceDTO, api: CartApi) => Promise<InvoiceDTO>;
 	editDraftInvoice: (invoiceDoctype: string, invoiceName: string, api: CartApi) => Promise<InvoiceDTO>;
 };
@@ -1055,10 +1055,10 @@ export const useCartStore = create<CartStore>((set, get) => {
 		selectedCustomerOverride: undefined,
 		selectedPriceList: undefined,
 		transactionOrderType: "Sales Invoice",
-		newItemPosition: "Bottom",
+		newItemPosition: "Top",
 
 		setPosProfile: (posProfile) => set({ posProfile }),
-		setNewItemPosition: (position) => set({ newItemPosition: position === "Top" ? "Top" : "Bottom" }),
+		setNewItemPosition: (position) => set({ newItemPosition: position === "Bottom" ? "Bottom" : "Top" }),
 		setDefaultCustomer: (defaultCustomer) => set({ defaultCustomer }),
 		setSelectedCustomer: (selectedCustomerOverride) => set({ selectedCustomerOverride }),
 		setTransactionOrderType: (transactionOrderType) => set({ transactionOrderType }),
@@ -1473,7 +1473,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			}
 		},
 
-		clearCart: async (api) => {
+		clearCart: async (api, managerPinToken) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				set({ invoice: null, selectedPriceList: undefined });
@@ -1485,6 +1485,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 				if (invoice.source_invoice_doctype && invoice.source_invoice_name) {
 					await runMutation(() =>
 						clearInvoice(api.clearInvoice, {
+							manager_pin_token: managerPinToken,
 							invoice_doctype: invoice.source_invoice_doctype || "",
 							invoice_name: invoice.source_invoice_name || "",
 						}),
@@ -1498,6 +1499,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 
 			const updatedInvoice = await runMutation(() =>
 				clearInvoice(api.clearInvoice, {
+					manager_pin_token: managerPinToken,
 					invoice_doctype: invoice.doctype,
 					invoice_name: invoice.name,
 				}),
@@ -1930,7 +1932,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			}
 		},
 
-		holdCart: async (api, orderType = "Sales Invoice") => {
+		holdCart: async (api, orderType = "Sales Invoice", taxId) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				return null;
@@ -1951,6 +1953,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 					if (invoice.source_invoice_doctype && invoice.source_invoice_name) {
 						return syncLocalCartToSource(invoice, api).then((updatedInvoice) =>
 							holdInvoice(api.holdInvoice, {
+								tax_id: taxId,
 								invoice_doctype: updatedInvoice?.doctype || invoice.source_invoice_doctype || "",
 								invoice_name: updatedInvoice?.name || invoice.source_invoice_name || "",
 							}),
@@ -1966,6 +1969,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 						invoice_doctype: orderType === "Sales Order" ? "Sales Order" : invoice.source_invoice_doctype || invoice.doctype,
 					}).then((draftInvoice) =>
 						holdInvoice(api.holdInvoice, {
+							tax_id: taxId,
 							invoice_doctype: draftInvoice.doctype,
 							invoice_name: draftInvoice.name,
 						}),
@@ -1973,6 +1977,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 				}
 
 				return holdInvoice(api.holdInvoice, {
+					tax_id: taxId,
 					invoice_doctype: invoice.doctype,
 					invoice_name: invoice.name,
 				});

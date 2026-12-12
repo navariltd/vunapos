@@ -5,6 +5,7 @@ import { Button } from "./Button";
 
 type ConfirmDialogProps = {
   cancelLabel?: string;
+  focusCancel?: boolean;
   children?: ReactNode;
   confirmLabel?: string;
   confirmDisabled?: boolean;
@@ -25,6 +26,7 @@ type ConfirmDialogProps = {
 
 export function ConfirmDialog({
   cancelLabel = "Cancel",
+  focusCancel = false,
   children,
   confirmLabel = "Confirm",
   confirmDisabled = false,
@@ -98,7 +100,7 @@ export function ConfirmDialog({
         ) : null}
         <div className="mt-auto flex justify-end gap-2 pt-5">
           {hideCancel ? null : (
-            <Button variant="ghost" disabled={loading} onClick={onCancel}>
+            <Button variant="ghost" autoFocus={focusCancel} disabled={loading} onClick={onCancel}>
               {cancelLabel}
             </Button>
           )}

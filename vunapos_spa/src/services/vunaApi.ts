@@ -646,7 +646,7 @@ export function createInvoiceFromCart(
 
 export function holdInvoice(
 	call: FrappeCall,
-	params: { invoice_doctype: string; invoice_name: string },
+	params: { invoice_doctype: string; invoice_name: string; tax_id?: string },
 ) {
 	return callAndUnwrap<InvoiceDTO>(call, params);
 }
@@ -667,7 +667,7 @@ export function restoreInvoice(
 
 export function clearInvoice(
 	call: FrappeCall,
-	params: { invoice_doctype: string; invoice_name: string },
+	params: { invoice_doctype: string; invoice_name: string; manager_pin_token?: string },
 ) {
 	return callAndUnwrap<InvoiceDTO>(call, params);
 }
@@ -725,7 +725,7 @@ export function getTableStatus(call: FrappeCall, posProfile: string) {
 
 export function openRestaurantSession(call: FrappeCall, params: {
 	pos_profile: string; idempotency_key: string; tables: string[]; service_type: string;
-	customer: string | null; guest_count: number; price_list?: string;
+	customer: string | null; guest_count: number; price_list?: string; receipt_kra_pin?: string;
 }) {
 	return callAndUnwrap<RestaurantSessionDTO>(call, { ...params, tables: JSON.stringify(params.tables) });
 }
@@ -760,7 +760,7 @@ export function listRestaurantSessions(call: FrappeCall, pos_profile: string) {
 }
 
 export function updateRestaurantSession(call: FrappeCall, params: {
-	session: string; tables?: string[]; guest_count?: number; customer?: string; waiter?: string; expected_modified?: string;
+	session: string; tables?: string[]; guest_count?: number; customer?: string; waiter?: string; expected_modified?: string; receipt_kra_pin?: string;
 }) {
 	return callAndUnwrap<RestaurantSessionDTO>(call, {
 		...params, ...(params.tables ? { tables: JSON.stringify(params.tables) } : {}),

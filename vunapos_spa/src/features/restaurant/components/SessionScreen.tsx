@@ -28,6 +28,7 @@ import {
 } from "../../../services/vunaApi";
 import { useBootstrapData } from "../../pos/hooks/useBootstrapData";
 import { formatCurrency, isCatalogueItemOutOfStock, normalizeDefaultCustomer } from "../../pos/utils";
+import { kraPin } from "../../pos/kraPin";
 import type { ItemDTO, CustomerDTO, InvoiceDTO } from "../../pos/types";
 import { useUiFeedbackStore } from "../../pos/stores/uiFeedbackStore";
 import { useFloorPlan } from "../hooks/useFloorPlan";
@@ -177,6 +178,7 @@ export function SessionScreen({
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
+  const [lastAddedLine, setLastAddedLine] = useState<string>();
   const inFlight = useRef(false);
   const cartQueue = useRef(new ValidatedDraftQueue<OrderDraft>());
   const cartEditEpoch = useRef(0);
@@ -435,6 +437,7 @@ export function SessionScreen({
     ]);
     setPending(item.item_code);
     try {
+      let added: string | undefined;
       await checkedEdit((current) => {
         const next = addMenuItem(
           current,
@@ -446,8 +449,10 @@ export function SessionScreen({
           },
           newId
         );
+        added = next.unsent.find(row => row.item_code === item.item_code &&
+          row.qty > (current.unsent.find(old => old.line_id === row.line_id)?.qty ?? 0))?.line_id;
         if (
-          bootstrap.data?.new_item_position === "Top" &&
+          bootstrap.data?.new_item_position !== "Bottom" &&
           next.unsent.length > current.unsent.length
         )
           return {
@@ -459,6 +464,7 @@ export function SessionScreen({
           };
         return next;
       });
+      if (added) setLastAddedLine(added);
     } catch {
       /* checkedEdit displays the server's actionable error. */
     }
@@ -487,7 +493,7 @@ export function SessionScreen({
     void addItem(singleMatch);
   });
 
-  const scan = (value: string) => {
+  const scan = async (value: string) => {
     if (needsTable) {
       setTablePicker(true);
       return;
@@ -495,6 +501,23 @@ export function SessionScreen({
     const item = menu.menu?.items.find(
       (row) => row.item_code === value || row.barcode === value
     );
+    const defaultCustomer = normalizeDefaultCustomer(bootstrap.data);
+    const walkin = session ? session.customer_is_walkin : activeDraft?.customer_is_walkin ??
+      (header?.customer === defaultCustomer?.customer && defaultCustomer?.is_walkin);
+    const token = bootstrap.data?.ask_walkin_kra_pin && walkin && kraPin(value);
+    if (token && !readOnly && (!item || window.confirm("Use this scan as the receipt KRA PIN? Cancel to add the item."))) {
+      const previous = session?.receipt_kra_pin || activeDraft?.receipt_kra_pin;
+      if (previous && previous !== token && !window.confirm("Replace the KRA PIN on this visit?")) return;
+      try {
+        if (session && previous !== token) {
+          await updateVisit({ session: session.name, receipt_kra_pin: token });
+          await result.refresh();
+        } else if (!session) updateDraft(current => ({ ...current, receipt_kra_pin: token }));
+        setQuery("");
+        showToast({ type: "info", message: `Receipt KRA PIN ending in ${token.slice(-3)} captured.` });
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save receipt PIN."); }
+      return;
+    }
     if (item) {
       setQuery("");
       if (!readOnly) void addItem(item);
@@ -543,6 +566,7 @@ export function SessionScreen({
           tables: activeDraft.table ? [activeDraft.table] : [],
           customer: header?.customer || null,
           guest_count: header?.pax || 0,
+          receipt_kra_pin: activeDraft.receipt_kra_pin,
         },
         items: step.params.items,
         order_note: step.params.order_note,
@@ -703,7 +727,7 @@ export function SessionScreen({
       }
     } else
       updateDraft((current) =>
-        setHeader(current, {
+        setHeader({ ...current, receipt_kra_pin: undefined, customer_is_walkin: Boolean(selected?.is_walkin) }, {
           customer: selected?.customer || null,
           customer_name: selected?.customer_name || null,
         })
@@ -965,6 +989,7 @@ export function SessionScreen({
   });
   const renderCart = (className: string) => (
     <CartPanel
+      lastAddedLine={lastAddedLine}
       className={className}
       presentation={{
         invoice,
@@ -1061,7 +1086,7 @@ export function SessionScreen({
         }));
       }}
       onAddItemUom={(id, uom) => checkedEdit(current =>
-        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position === "Top")
+        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position !== "Bottom")
       )}
       onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
       onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}
@@ -1216,6 +1241,7 @@ export function SessionScreen({
         </section>
       ) : (
         <SellingWorkspace
+          shortcutsEnabled={!readOnly && !cartOpen && !cameraOpen && !customizing && !template && !tablePicker && !roundsOpen && !clearConfirm && !routingIssue && !ticketName}
           items={needsTable ? [] : visibleItems}
           isLoading={menu.isLoading}
           currency={currency}
@@ -1571,6 +1597,7 @@ export function SessionScreen({
       <ConfirmDialog
         isOpen={clearConfirm}
         title="Clear cart?"
+        focusCancel
         description="Only unplaced items will be removed. Placed orders remain saved."
         confirmLabel="Clear cart"
         danger

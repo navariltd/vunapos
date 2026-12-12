@@ -13,7 +13,7 @@ vi.mock("../stores/cartStore", () => ({ useCartStore: () => false }));
 let cleanup: () => Promise<void>;
 afterEach(async () => { await cleanup?.(); });
 
-async function setup() {
+async function setup(openGateway = true) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const node = document.createElement("div");
   document.body.append(node);
@@ -33,7 +33,7 @@ async function setup() {
     onConfirm={confirm} onClear={vi.fn()} onClose={vi.fn()}
     onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
   const button = (label: string) => [...node.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
-  await act(async () => button("Mobile").click());
+  if (openGateway) await act(async () => node.querySelector<HTMLButtonElement>('button[data-checkout-payment="F2"]')!.click());
   const input = node.querySelector<HTMLInputElement>('[aria-label="Mobile gateway amount"]')!;
   const type = async (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -41,6 +41,30 @@ async function setup() {
   });
   return { node, button, input, type, confirm, initiate, attach, pending };
 }
+
+it("jumps directly to payment rows, preserving a split without prompting or submitting", async () => {
+  const { node, confirm, initiate } = await setup(false);
+  const press = async (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  await press("F1");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Cash amount");
+  await press("Enter");
+  expect(confirm).not.toHaveBeenCalled();
+  await press("F8");
+  expect(document.activeElement?.hasAttribute("data-checkout-complete")).toBe(true);
+  await press("F1");
+  const cash = document.activeElement as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cash, "40");
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("F2");
+  expect(Number(node.querySelector<HTMLInputElement>('[aria-label="Mobile gateway amount"]')!.value)).toBe(60);
+  expect(Number(cash.value)).toBe(40);
+  expect(initiate).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
 
 it("submits the verified full gateway payment once, never while pending", async () => {
   const { button, input, confirm, pending } = await setup();

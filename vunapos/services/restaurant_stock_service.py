@@ -15,6 +15,105 @@ from frappe.utils import cint, flt
 from vunapos.services.kitchen_service import fail, route_lines
 
 
+def annotate_menu_recipe_stock(profile, items, floor):
+	"""Advisory stock for one selling unit of the base dish; never expose ingredient balances."""
+	from vunapos.services.kitchen_service import allowed_stations, station_matches
+
+	dishes = {
+		i["item_code"]: i
+		for i in items
+		if i.get("is_qsr")
+		and i.get("is_stock_item")
+		and not i.get("has_variants")
+		and not i.get("ordering_paused")
+	}
+	if not dishes or not frappe.has_permission("Kitchen Station", "read"):
+		return
+	restaurant, branch = profile.vunapos_restaurant, profile.vunapos_branch
+	permitted = {s.name for s in allowed_stations(restaurant, branch, floor)}
+	matches = station_matches(restaurant, dishes, branch, floor)
+	warehouses = (
+		dict(
+			frappe.get_all(
+				"Kitchen Station",
+				filters={"name": ["in", list(permitted)]},
+				fields=["name", "raw_material_warehouse"],
+				as_list=True,
+			)
+		)
+		if permitted
+		else {}
+	)
+	routed = {}
+	for code, stations in matches.items():
+		candidates = stations & permitted
+		if len(candidates) == 1 and (warehouse := warehouses.get(next(iter(candidates)))):
+			routed[code] = warehouse
+	if not routed:
+		return
+	recipes = frappe.get_all(
+		"BOM",
+		filters={
+			"item": ["in", list(routed)],
+			"company": profile.company,
+			"is_default": 1,
+			"is_active": 1,
+			"docstatus": 1,
+			"track_semi_finished_goods": 0,
+		},
+		fields=["name", "item", "quantity"],
+	)
+	if not recipes:
+		return
+	# The same exploded stock rows used by plan_stock, fetched once for the menu.
+	row, material = frappe.qb.DocType("BOM Explosion Item"), frappe.qb.DocType("Item")
+	ingredients = (
+		frappe.qb.from_(row)
+		.join(material)
+		.on(material.name == row.item_code)
+		.select(
+			row.parent,
+			row.item_code,
+			row.stock_qty,
+			row.sourced_by_supplier,
+			row.include_item_in_manufacturing,
+		)
+		.where(
+			row.parent.isin([r.name for r in recipes]) & (row.docstatus < 2) & (material.is_stock_item == 1)
+		)
+	).run(as_dict=True)
+	demand = defaultdict(lambda: defaultdict(float))
+	unsupported = set()
+	for part in ingredients:
+		if part.stock_qty <= 0:
+			continue
+		if part.sourced_by_supplier or not part.include_item_in_manufacturing:
+			unsupported.add(part.parent)
+		demand[part.parent][part.item_code] += flt(part.stock_qty)
+	if not demand:
+		return
+	balances = {
+		(b.item_code, b.warehouse): flt(b.actual_qty) - flt(b.reserved_stock)
+		for b in frappe.get_all(
+			"Bin",
+			filters={
+				"item_code": ["in", list({p.item_code for p in ingredients})],
+				"warehouse": ["in", list(set(routed.values()))],
+			},
+			fields=["item_code", "warehouse", "actual_qty", "reserved_stock"],
+		)
+	}
+	for recipe in recipes:
+		if recipe.name in unsupported or not demand[recipe.name] or not recipe.quantity:
+			continue
+		item = dishes[recipe.item]
+		factor = flt(item.get("conversion_factor") or 1)
+		item["recipe_available"] = all(
+			balances.get((code, routed[recipe.item]), 0) + 0.000001 >= qty * factor / recipe.quantity
+			for code, qty in demand[recipe.name].items()
+		)
+
+
 def validate_quantity_unit(qty, uom, item_code, dish=None, bom=None):
 	if not isfinite(qty) or qty <= 0:
 		fail("INVALID_QTY", _("Quantities for {0} must be finite and greater than zero.").format(item_code))

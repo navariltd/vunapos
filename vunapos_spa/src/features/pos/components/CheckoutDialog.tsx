@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
+import { checkoutShortcut } from "../checkoutShortcuts";
 import { useGatewayPaymentRealtime } from "../hooks/useGatewayPaymentRealtime";
 import { missingBankReference } from "../paymentReferences";
 import { recoveredAmounts } from "../gatewayRecovery";
@@ -46,7 +47,11 @@ import type {
 } from "../types";
 import { formatCurrency, getInvoiceTotal } from "../utils";
 
+import { WalkInPinPrompt } from "./WalkInPinPrompt";
+import { kraPin } from "../kraPin";
+
 type CheckoutDialogProps = {
+  walkInPin?: { value: string | null; choose: (pin: string) => void };
   presentation?: { invoice: InvoiceDTO | null; isSubmitting: boolean };
   hideCartActions?: boolean;
   initialGatewayLinks?: GatewayPaymentLinkDTO[];
@@ -144,7 +149,15 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
   return link?.status === "Draft" || link?.status === "Pending";
 }
 
-export function CheckoutDialog({
+export function CheckoutDialog(props: CheckoutDialogProps) {
+  const gate = props.customer?.is_walkin ? props.walkInPin : undefined;
+  if (props.isOpen && gate && gate.value === null)
+    return <WalkInPinPrompt onChoose={gate.choose} onBack={props.onClose} />;
+  return <PaymentDialog {...props} />;
+}
+
+function PaymentDialog({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
@@ -193,6 +206,7 @@ export function CheckoutDialog({
 
   return (
     <CheckoutDialogContent
+      walkInPin={walkInPin}
       presentation={presentation}
       hideCartActions={hideCartActions}
       initialGatewayLinks={initialGatewayLinks}
@@ -239,6 +253,7 @@ export function CheckoutDialog({
 }
 
 function CheckoutDialogContent({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
@@ -285,6 +300,12 @@ function CheckoutDialogContent({
   const invoice = presentation ? presentation.invoice : storedInvoice;
   const [confirming, setConfirming] = useState(false);
   const confirmInFlight = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialogRef.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
   const isSubmitting = confirming || (presentation ? presentation.isSubmitting : storedSubmitting);
   const showToast = useUiFeedbackStore((s) => s.showToast);
   const isSalesOrder = orderType === "Sales Order";
@@ -428,7 +449,11 @@ function CheckoutDialogContent({
     deliveryAmount,
     onApplyDeliveryCharge,
   ]);
-  const [checkoutTaxId, setCheckoutTaxId] = useState("");
+  const [legacyTaxId, setLegacyTaxId] = useState("");
+  const pinMode = Boolean(customer?.is_walkin && walkInPin);
+  const checkoutTaxId = pinMode ? walkInPin!.value || "" : legacyTaxId;
+  const setCheckoutTaxId = pinMode ? walkInPin!.choose : setLegacyTaxId;
+  const invalidPin = pinMode && Boolean(checkoutTaxId && !kraPin(checkoutTaxId));
   const [gatewayLinks, setGatewayLinks] = useState<
     Record<string, GatewayPaymentLinkDTO | undefined>
   >(() => Object.fromEntries((initialGatewayLinks || []).map((link) => [link.mode_of_payment, link])));
@@ -561,7 +586,7 @@ function CheckoutDialogContent({
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
-  const isPayable =
+  const isPayable = !invalidPin && (
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
@@ -576,7 +601,7 @@ function CheckoutDialogContent({
                 allocation,
                 payableMinor,
                 Boolean(allowPartialPayment),
-              ))));
+              )))));
   const loyaltyInputPoints = /^\d+$/.test(loyaltyInput)
     ? Number(loyaltyInput)
     : null;
@@ -909,7 +934,7 @@ function CheckoutDialogContent({
         isSalesOrder || isCreditSale ? dueDate : undefined,
         isSalesOrder ? undefined : appliedLoyaltyPoints || undefined,
         isWalkinCustomer
-          ? checkoutTaxId.trim() || undefined
+          ? checkoutTaxId.trim() || (pinMode ? "" : undefined)
           : undefined,
         shippingAddressName || undefined,
         additionalFields,
@@ -943,7 +968,9 @@ function CheckoutDialogContent({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 sm:p-4">
-      <div inert={Boolean(activeGatewayMode)} className="flex h-[calc(100dvh-1rem)] max-h-[52rem] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-lg sm:h-[calc(100dvh-2rem)]">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Checkout" tabIndex={-1}
+        onKeyDown={!isSubmitting && !activeGatewayMode ? checkoutShortcut : undefined}
+        inert={Boolean(activeGatewayMode)} className="flex h-[calc(100dvh-1rem)] max-h-[52rem] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-lg outline-none sm:h-[calc(100dvh-2rem)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-outline-variant px-4 py-4 sm:px-6">
           <div>
             <h2 className="text-lg font-semibold text-on-surface">Checkout</h2>
@@ -956,6 +983,7 @@ function CheckoutDialogContent({
             type="button"
             className="rounded-md p-2 hover:bg-surface-container"
             onClick={onClose}
+            data-checkout-close aria-label="Close checkout" title="Close checkout (Esc)"
             disabled={isSubmitting}
           >
             <X className="size-5" />
@@ -1039,7 +1067,9 @@ function CheckoutDialogContent({
                       <input
                         type="text"
                         value={checkoutTaxId}
-                        onChange={(event) => setCheckoutTaxId(event.target.value)}
+                        aria-label={pinMode ? "KRA PIN" : "Customer Tax ID"}
+                        aria-invalid={invalidPin}
+                        onChange={(event) => setCheckoutTaxId(pinMode ? event.target.value.trim().toUpperCase() : event.target.value)}
                         maxLength={140}
                         placeholder={
                           customer?.tax_id || "PIN / Tax ID for this receipt"
@@ -1047,7 +1077,7 @@ function CheckoutDialogContent({
                         className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
                       />
                       <span className="mt-1 block text-xs font-normal text-on-surface-variant">
-                        Printed on this invoice only.
+                        {invalidPin ? "Use a letter, nine digits and a final letter." : "Printed on this invoice only."}
                       </span>
                     </div>
                   ) : null}
@@ -1314,7 +1344,8 @@ function CheckoutDialogContent({
                       {showReferenceColumn ? <span>Reference No</span> : null}
                       <span>Payment mode</span>
                     </div>
-                    {availableModes.map((mode) => {
+                    {availableModes.map((mode, index) => {
+                      const shortcut = index < 7 ? `F${index + 1}` : undefined;
                       const isGatewayControlled = Boolean(mode.payment_gateway);
                       const amount = amounts[mode.mode_of_payment] ?? "";
                       const gatewayLink = gatewayLinks[mode.mode_of_payment];
@@ -1332,6 +1363,8 @@ function CheckoutDialogContent({
                             </span>
                             <input
                               aria-label={`${mode.mode_of_payment} amount`}
+                              data-checkout-payment={!isGatewayControlled ? shortcut : undefined}
+                              aria-keyshortcuts={!isGatewayControlled ? shortcut : undefined}
                               className={`h-touch w-full rounded-md border border-outline-variant bg-surface pl-12 pr-3 text-left text-sm ${isGatewayControlled ? "cursor-pointer" : ""}`}
                               inputMode="decimal"
                               placeholder={minorUnitsToInput(0, precision)}
@@ -1403,6 +1436,8 @@ function CheckoutDialogContent({
                           <button
                             type="button"
                             aria-pressed={isAllocated}
+                            data-checkout-payment={isGatewayControlled ? shortcut : undefined}
+                            aria-keyshortcuts={isGatewayControlled ? shortcut : undefined}
                             className={`order-3 inline-flex min-h-touch w-full min-w-0 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold shadow-sm transition-colors ${isAllocated ? "border-secondary bg-secondary text-on-secondary" : "border-transparent bg-surface-container-highest text-on-surface hover:bg-surface-container-high"}`}
                             onClick={() => {
                               if (isGatewayControlled) {
@@ -1429,6 +1464,7 @@ function CheckoutDialogContent({
                               {mode.mode_of_payment}
                               {mode.default ? <small className="block text-xs font-normal">Default</small> : null}
                             </span>
+                            {shortcut && <kbd aria-hidden="true" className="shrink-0 rounded border border-current/25 px-1 text-xs font-normal">{shortcut}</kbd>}
                           </button>
                           {isGatewayControlled ? (
                             <div className={`order-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-on-surface-variant [overflow-wrap:anywhere] ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
@@ -1513,31 +1549,37 @@ function CheckoutDialogContent({
         <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
           <Button
             variant="ghost"
-            className={`${hideCartActions ? "" : "!hidden"} min-w-0 px-2 text-xs xl:!inline-flex xl:px-3 xl:text-sm`}
+            className="min-w-0 gap-2 px-2 text-xs xl:px-3 xl:text-sm"
             onClick={onClose}
+            aria-keyshortcuts="Escape" title="Back (Esc)"
             disabled={isSubmitting}
           >
-            Back
+            Back <kbd aria-hidden="true" className="text-xs opacity-75">Esc</kbd>
           </Button>
           {!hideCartActions ? <Button
             variant="danger"
-            className="!hidden min-w-0 gap-1 px-2 text-xs xl:!inline-flex xl:gap-2 xl:px-3 xl:text-sm"
+            className="min-w-0 gap-1 px-2 text-xs xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onClear}
+            data-checkout-clear aria-keyshortcuts="Shift+Delete" title="Clear cart (Shift+Delete)"
             disabled={isSubmitting}
           >
             <Trash2 className="size-4" /> Clear
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+Del</kbd>
           </Button> : null}
           {!hideCartActions ? <Button
             variant="ghost"
             className="min-w-0 gap-1 px-2 text-xs bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onHold}
+            data-checkout-hold aria-keyshortcuts="Shift+F8" title="Hold sale (Shift+F8)"
             disabled={isSubmitting}
           >
             <Pause className="size-4" /> Hold
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+F8</kbd>
           </Button> : null}
           <Button
             disabled={!isPayable || isSubmitting || deliveryApplying}
             onClick={confirmCheckout}
+            data-checkout-complete aria-keyshortcuts="F8" title="F8 to focus, Enter to confirm"
           >
             <span className="sm:hidden">
               {isSubmitting ? "Processing…" : isSalesOrder ? "Order" : "Complete"}
@@ -1550,6 +1592,7 @@ function CheckoutDialogContent({
                   : isCreditSale
                     ? "Complete credit sale"
                     : "Complete sale"}
+              <kbd className="ml-2 hidden text-xs opacity-75 xl:inline">F8 → Enter</kbd>
             </span>
           </Button>
         </div>

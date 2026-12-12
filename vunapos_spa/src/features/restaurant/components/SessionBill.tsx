@@ -70,6 +70,8 @@ export function SessionBill({
   const markChanged = useOrderDraftStore((s) => s.markOrdersChanged);
   const [bill, setBill] = useState<SessionBillDTO | null>(null);
   const [paying, setPaying] = useState(false);
+  const [decision, setDecision] = useState<{ key: string; pin: string }>();
+  const pinKey = JSON.stringify([session.name, session.customer, session.receipt_kra_pin]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<CustomerAddressDTO[]>([]);
@@ -592,7 +594,12 @@ export function SessionBill({
         modesOfPayment={getPaymentModes(bootstrap)}
         currency={currency || undefined}
         currencyPrecision={bootstrap?.currency_precision}
+        walkInPin={bootstrap?.ask_walkin_kra_pin ? {
+          value: decision?.key === pinKey ? decision.pin : session.receipt_kra_pin || null,
+          choose: pin => setDecision({ key: pinKey, pin }),
+        } : undefined}
         customer={{
+          is_walkin: session.customer_is_walkin,
           customer: session.customer,
           customer_name: session.customer_name,
         }}

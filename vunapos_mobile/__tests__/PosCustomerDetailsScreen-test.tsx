@@ -62,14 +62,15 @@ describe("PosCustomerDetailsScreen", () => {
     });
     mockUsePosCustomerDetails.mockReturnValue({
       data: {
-        address: {
+        addresses: [{
+          name: "Shipping",
           address_line1: "42 Vuna Street",
           address_line2: "Suite 5",
           city: "Nairobi",
           country: "Kenya",
           pincode: "00100",
           state: "Nairobi County",
-        },
+        }],
         as_of: "2026-09-07 10:00:00",
         balance: 1250,
         contact: { phone: "+254 700 000 000" },
@@ -212,7 +213,7 @@ describe("PosCustomerDetailsScreen", () => {
   it("uses the SPA-equivalent missing contact, address, and loyalty fallbacks", async () => {
     mockUsePosCustomerDetails.mockReturnValue({
       data: {
-        address: null,
+        addresses: [],
         as_of: "2026-09-07 10:00:00",
         balance: 0,
         contact: null,
@@ -244,7 +245,7 @@ describe("PosCustomerDetailsScreen", () => {
     expect(screen.getByText("No phone number")).toBeTruthy();
     expect(screen.getByText("No email address")).toBeTruthy();
     expect(
-      screen.getByText("No permitted primary address available."),
+      screen.getByText("No addresses available."),
     ).toBeTruthy();
   });
 

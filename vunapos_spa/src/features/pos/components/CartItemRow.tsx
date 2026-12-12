@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { UnitShortcutContext } from "../unitShortcutContext";
 import {
   AlertCircle,
   ChevronDown,
@@ -30,6 +31,7 @@ type CartItemRowProps = {
   currency?: string;
   disabled?: boolean;
   expanded: boolean;
+  lastAdded?: boolean;
   item: InvoiceItemDTO;
   onRemove: (rowName: string) => void;
   onLoadBatches: (
@@ -80,6 +82,7 @@ export function CartItemRow({
   currency,
   disabled,
   expanded,
+  lastAdded,
   item,
   onRemove,
   onLoadBatches,
@@ -95,6 +98,8 @@ export function CartItemRow({
   warehouse,
 }: CartItemRowProps) {
   const lineId = getCartLineId(item);
+  const [changingUom, setChangingUom] = useState(false);
+  const [uomError, setUomError] = useState<string | null>(null);
   const [addUomOpen, setAddUomOpen] = useState(false);
   const [addUomError, setAddUomError] = useState<string | null>(null);
   const [batchData, setBatchData] = useState<ItemBatchesDTO | null>(null);
@@ -111,6 +116,8 @@ export function CartItemRow({
   );
   const itemWarehouse = item.warehouse || warehouse || "";
   const itemDisabled = Boolean(disabled || item.is_free_item);
+  const unitKey = useContext(UnitShortcutContext);
+  const unitHint = lastAdded && !itemDisabled && !changingUom && unitKey !== "Disabled" ? unitKey : undefined;
 
   useEffect(() => {
     if (
@@ -153,8 +160,40 @@ export function CartItemRow({
         expanded ? "border-primary shadow-sm" : "border-outline-variant"
       }`}
     >
-      <CartLineSummary item={item} lineId={lineId} expanded={expanded} disabled={disabled} currency={currency}
-        onToggle={onToggle} onRemove={onRemove} onUpdateQty={onUpdateQty} />
+      <CartLineSummary item={item} lineId={lineId} expanded={expanded} disabled={disabled} currency={currency} lastAdded={lastAdded}
+        onToggle={onToggle} onRemove={onRemove} onUpdateQty={onUpdateQty}
+        unitPicker={!item.is_free_item && item.uoms && item.uoms.length > 1 && (
+          <span className="inline-flex items-center gap-1">
+          <select
+            data-sale-unit
+            aria-keyshortcuts={unitHint}
+            aria-label={`Selling unit for ${item.item_name}`}
+            className="h-11 min-w-24 max-w-40 cursor-pointer rounded-md border border-outline-variant bg-surface px-3 text-base font-medium focus-visible:outline-primary disabled:cursor-default"
+            disabled={itemDisabled || changingUom}
+            value={item.uom || item.stock_uom}
+            onChange={async (event) => {
+              const selected = item.uoms?.find(row => row.uom === event.target.value);
+              if (!selected || selected.uom === (item.uom || item.stock_uom)) return;
+              setUomError(null);
+              setChangingUom(true);
+              try {
+                await onUpdateUom(lineId, selected.uom, selected.conversion_factor);
+              } catch (error) {
+                setUomError(error instanceof Error ? error.message : "Unable to change selling unit.");
+              } finally {
+                setChangingUom(false);
+              }
+            }}
+          >
+            {item.uoms.map(({ uom, conversion_factor }) => (
+              <option key={uom} value={uom} title={`1 ${uom} = ${conversion_factor} ${item.stock_uom || "stock units"}`}>{uom}</option>
+            ))}
+          </select>
+          {unitHint && <kbd aria-hidden="true" className="hidden text-xs text-on-surface-variant xl:inline">{unitHint}</kbd>}
+          </span>
+        )}
+      />
+      {uomError && <p role="alert" className="px-3 pb-3 text-xs text-error">{uomError}</p>}
 
       {expanded && !item.is_free_item ? (
         <div
@@ -188,45 +227,8 @@ export function CartItemRow({
             </div>
           ) : null}
 
-          <div className="rounded-md border border-outline-variant bg-surface p-3">
+          {additionalUoms.length > 0 && onAddItemUom && <div className="rounded-md border border-outline-variant bg-surface p-3">
             <div className="flex items-center gap-2">
-              <label className="flex min-w-0 flex-1 items-center gap-3">
-                <span className="shrink-0 text-xs font-medium text-on-surface-variant">
-                  Selling UOM
-                </span>
-                <select
-                  aria-label="Selling UOM"
-                  className="h-[34px] min-w-[88px] flex-1 rounded-md border border-outline-variant bg-surface px-2 text-[13px]"
-                  disabled={disabled || (item.uoms?.length || 0) < 2}
-                  value={item.uom || item.stock_uom || ""}
-                  onChange={(event) => {
-                    const selected = item.uoms?.find(
-                      (row) => row.uom === event.target.value
-                    );
-                    if (selected)
-                      void onUpdateUom(
-                        lineId,
-                        selected.uom,
-                        selected.conversion_factor
-                      );
-                  }}
-                >
-                  {(item.uoms?.length
-                    ? item.uoms
-                    : [
-                        {
-                          uom: item.uom || item.stock_uom || "",
-                          conversion_factor: 1,
-                        },
-                      ]
-                  ).map((row) => (
-                    <option key={row.uom} value={row.uom}>
-                      {row.uom} ({row.conversion_factor} {item.stock_uom})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {additionalUoms.length && onAddItemUom ? (
                 <button
                   type="button"
                   className={`flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${
@@ -245,10 +247,7 @@ export function CartItemRow({
                   <Plus className="size-3.5" />
                   Add UOM
                 </button>
-              ) : null}
             </div>
-            {additionalUoms.length && onAddItemUom ? (
-              <>
                 {addUomOpen ? (
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant pt-3">
                     {additionalUoms.map((row) => (
@@ -287,9 +286,7 @@ export function CartItemRow({
                     <span>{addUomError}</span>
                   </p>
                 ) : null}
-              </>
-            ) : null}
-          </div>
+          </div>}
 
           <PricingEditor
             key={`${item.uom}-${item.rate}-${item.discount_percentage || 0}-${

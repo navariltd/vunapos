@@ -1,9 +1,12 @@
 import { Camera, Grid2X2, List } from "lucide-react";
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
+import { SellingShortcutHelp } from "./SellingShortcutHelp";
 
 export type CatalogueView = "grid" | "list";
 
 type ItemSearchProps = {
+  shortcuts?: boolean;
+  checkoutShortcut?: boolean;
   value: string;
   onChange: (value: string) => void;
   onScan?: (barcode: string) => void | Promise<void>;
@@ -15,6 +18,8 @@ type ItemSearchProps = {
 };
 
 export function ItemSearch({
+  shortcuts,
+  checkoutShortcut = false,
   isLoading,
   scannerEnabled = true,
   onChange,
@@ -31,12 +36,15 @@ export function ItemSearch({
   return (
     <div className="sticky top-0 z-20 border-b border-outline-variant bg-surface pb-4">
       <div className="flex items-center gap-3">
+        <div className="relative min-w-0 flex-1">
         <input
           id="item-search"
+          aria-keyshortcuts={shortcuts ? "F2" : undefined}
+          title={shortcuts ? "F2: Search · ↑/↓: Choose item · Enter: Add · F4: Last quantity" : undefined}
           aria-label={
             scannerEnabled ? "Search or scan barcode" : "Search items"
           }
-          className="h-touch flex-1 rounded-md border border-outline-variant bg-surface-container-low px-3 text-sm text-on-surface outline-none focus:border-primary"
+          className={`h-touch w-full rounded-md border border-outline-variant bg-surface-container-low px-3 text-sm text-on-surface outline-none focus:border-primary ${shortcuts ? "sm:pr-12" : ""}`}
           placeholder={
             scannerEnabled
               ? "Search by item name, code, or barcode"
@@ -45,12 +53,14 @@ export function ItemSearch({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (scannerEnabled && event.key === "Enter" && value.trim()) {
+            if (scannerEnabled && event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing && value.trim()) {
               event.preventDefault();
               scan(value);
             }
           }}
         />
+        {shortcuts && <kbd aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-outline-variant px-1 text-xs text-on-surface-variant sm:inline">F2</kbd>}
+        </div>
         {onViewChange ? (
           <button
             type="button"
@@ -81,6 +91,7 @@ export function ItemSearch({
             <span className="hidden sm:inline">Scan</span>
           </button>
         )}
+        {shortcuts && <SellingShortcutHelp checkout={checkoutShortcut} />}
         {isLoading ? (
           <span className="text-sm text-on-surface-variant">Searching...</span>
         ) : null}

@@ -378,10 +378,11 @@ def create_and_submit_sales_order(
 
 
 @frappe.whitelist()
-def hold_invoice(invoice_doctype, invoice_name):
+def hold_invoice(invoice_doctype: str, invoice_name: str, tax_id: str | None = None):
 	try:
 		return success(
 			hold_invoice_service(
+				tax_id=tax_id,
 				invoice_doctype=invoice_doctype,
 				invoice_name=invoice_name,
 			)
@@ -436,10 +437,11 @@ def restore_invoice(invoice_doctype, invoice_name):
 
 
 @frappe.whitelist()
-def clear_invoice(invoice_doctype, invoice_name):
+def clear_invoice(invoice_doctype: str, invoice_name: str, manager_pin_token: str | None = None):
 	try:
 		return success(
 			clear_invoice_service(
+				manager_pin_token=manager_pin_token,
 				invoice_doctype=invoice_doctype,
 				invoice_name=invoice_name,
 			)

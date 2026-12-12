@@ -5,8 +5,15 @@ import { BottomNav, Sidebar } from "../Sidebar";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("restaurant navigation layout", () => {
+  it.each([null, "true", "false"])("uses the compact default and respects the stored preference (%s)", (stored) => {
+    vi.stubGlobal("window", { localStorage: { getItem: () => stored } });
+    for (const mode of ["Retail", "Restaurant"] as const) {
+      const html = renderToStaticMarkup(<Sidebar mode={mode} />);
+      expect(html).toContain(stored === "false" ? 'title="Collapse sidebar"' : 'title="Expand sidebar"');
+    }
+  });
   it("renders Close Shift after Customers and before Collapse, matching retail", () => {
-    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
+    vi.stubGlobal("window", { localStorage: { getItem: () => "false" } });
     for (const mode of ["Retail", "Restaurant"] as const) {
       const html = renderToStaticMarkup(<Sidebar mode={mode} features={{ canTakePayment: true }} />);
       expect(html.indexOf(">Customers<")).toBeLessThan(html.indexOf(">Close Shift<"));
@@ -14,7 +21,7 @@ describe("restaurant navigation layout", () => {
     }
   });
   it("renders Floor after Collapse and before the user profile", () => {
-    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
+    vi.stubGlobal("window", { localStorage: { getItem: () => "false" } });
     const html = renderToStaticMarkup(
       <Sidebar
         mode="Restaurant"

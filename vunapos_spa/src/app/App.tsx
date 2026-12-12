@@ -228,7 +228,7 @@ function AuthenticatedApp() {
                 canCreateEntry={stock.can_create_entry}
                 canViewRequests={stock.can_view_requests}
                 user={bootstrap.data.current_user || ""}
-                atTop={bootstrap.data.new_item_position === "Top"}
+                atTop={bootstrap.data.new_item_position !== "Bottom"}
               />
             ) : (
               <p className="p-4">
@@ -236,7 +236,6 @@ function AuthenticatedApp() {
                 permissions for this POS Profile.
               </p>
             )
-
           ) : (
             <POSHomePage
               bootstrap={bootstrap}

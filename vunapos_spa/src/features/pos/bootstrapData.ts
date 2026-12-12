@@ -26,6 +26,7 @@ export function toBootstrapData(
     allow_credit_sales: profile.allow_credit_sales,
     auto_allocate_payment_balance: profile.auto_allocate_payment_balance,
     new_item_position: profile.new_item_position,
+    ask_walkin_kra_pin: profile.ask_walkin_kra_pin,
     default_sale_type: profile.default_sale_type,
     allow_rate_change: profile.allow_rate_change,
     allow_discount_change: profile.allow_discount_change,

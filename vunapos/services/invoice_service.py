@@ -440,14 +440,26 @@ def _customer_accepts_checkout_tax_id(customer):
 
 
 def _apply_checkout_tax_id(doc, tax_id=None, *, persist=False):
+	clear = tax_id == ""
 	tax_id = _normalize_checkout_tax_id(tax_id)
-	if not tax_id:
+	if not tax_id and not clear:
 		return doc
 	if not _customer_accepts_checkout_tax_id(doc.get("customer")):
+		if clear:
+			return doc
 		_throw(
 			"CUSTOMER_TAX_ID_NOT_ALLOWED",
 			_("Checkout Tax ID can only be entered for customers marked as walk-in"),
 		)
+	profile = doc.get("pos_profile") or doc.get("vunapos_pos_profile")
+	if tax_id and profile and frappe.get_cached_value("POS Profile", profile, "vunapos_ask_walkin_kra_pin"):
+		import re
+
+		tax_id = tax_id.upper()
+		if not re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", tax_id):
+			_throw(
+				"INVALID_RECEIPT_PIN", _("Enter a letter, nine digits and a final letter for the KRA PIN.")
+			)
 	_set_if_has_field(doc, "tax_id", tax_id)
 	if persist and _has_field(doc.doctype, "tax_id") and doc.get("name"):
 		doc.db_set("tax_id", tax_id, update_modified=False)
@@ -1401,13 +1413,18 @@ def get_invoice(invoice_doctype, invoice_name):
 	return invoice_to_dict(frappe.get_doc(invoice_doctype, invoice_name))
 
 
-def hold_invoice(invoice_doctype, invoice_name):
+def hold_invoice(invoice_doctype, invoice_name, tax_id=None):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=True)
+	if tax_id is not None:
+		_apply_checkout_tax_id(doc, tax_id)
+
 	opening_entry = require_open_pos_session(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
 	_stamp_validated_session(doc, opening_entry)
 	_set_if_has_field(doc, VUNAPOS_FIELD, 1)
 	_set_if_has_field(doc, HELD_FIELD, 1)
 	doc.save(ignore_permissions=True)
+	# ERPNext can re-fetch the shared Customer tax ID while saving the draft.
+	_apply_checkout_tax_id(doc, tax_id, persist=True)
 	return invoice_to_dict(doc)
 
 
@@ -1425,8 +1442,12 @@ def restore_invoice(invoice_doctype, invoice_name):
 	return result
 
 
-def clear_invoice(invoice_doctype, invoice_name):
+def clear_invoice(invoice_doctype, invoice_name, manager_pin_token=None):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name)
+	if doc.get("items"):
+		profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+		if profile.get("vunapos_require_manager_pin_item_removal"):
+			consume_pin_token(manager_pin_token, profile, "manager")
 	doc.set("items", [])
 	if _has_field(doc.doctype, "taxes"):
 		doc.set("taxes", [])
@@ -1539,7 +1560,7 @@ def add_item(invoice_doctype, invoice_name, item_code, qty=1):
 	_sync_profile_pricing_fields(doc, profile, doc.get("selling_price_list"))
 	validate_cart_items([{"item_code": item_code, "qty": qty}], profile)
 	_append_cart_items(doc, profile, [{"item_code": item_code, "qty": qty}])
-	if profile.get("vunapos_new_item_position") == "Top" and len(doc.get("items")) > 1:
+	if profile.get("vunapos_new_item_position") != "Bottom" and len(doc.get("items")) > 1:
 		doc.items = [doc.items[-1], *doc.items[:-1]]
 		for index, row in enumerate(doc.items, start=1):
 			row.idx = index

@@ -417,6 +417,7 @@ def get_customer_addresses(pos_profile=None, customer=None, limit=100):
 
 	address_meta = frappe.get_meta("Address")
 	available_fields = {field.fieldname for field in address_meta.fields if field.fieldname}
+	readable_fields = set(address_meta.get_permitted_fieldnames(permission_type="read"))
 	requested_fields = [
 		"name",
 		"modified",
@@ -435,7 +436,7 @@ def get_customer_addresses(pos_profile=None, customer=None, limit=100):
 		"disabled",
 	]
 	fields = [
-		field for field in requested_fields if field in {"name", "modified"} or field in available_fields
+		field for field in requested_fields if field in {"name", "modified"} or field in readable_fields
 	]
 	rows = frappe.get_list(
 		"Address",
@@ -443,12 +444,18 @@ def get_customer_addresses(pos_profile=None, customer=None, limit=100):
 		if "disabled" in available_fields
 		else {"name": ["in", links]},
 		fields=fields,
-		order_by="address_title asc, name asc",
+		order_by="address_title asc, name asc" if "address_title" in fields else "name asc",
 		limit_page_length=limit,
 	)
-	primary_name = customer_doc.get("customer_primary_address")
+	primary_name = (
+		customer_doc.get("customer_primary_address")
+		if "customer_primary_address" in customer_doc.meta.get_permitted_fieldnames(permission_type="read")
+		else None
+	)
 	result = []
 	for row in rows:
+		if not frappe.has_permission("Address", "read", doc=row.name):
+			continue
 		values = dict(row)
 		lines = [
 			values.get("address_line1"),
@@ -836,11 +843,6 @@ def get_customer_details(pos_profile=None, customer=None, invoice_limit=20, paym
 		customer_doc.get("customer_primary_contact"),
 		["name", "first_name", "last_name", "email_id", "mobile_no", "phone"],
 	)
-	address = _permitted_linked_doc(
-		"Address",
-		customer_doc.get("customer_primary_address"),
-		["name", "address_title", "address_line1", "address_line2", "city", "state", "country", "pincode"],
-	)
 	return {
 		"customer": {
 			"customer": customer_doc.name,
@@ -859,7 +861,6 @@ def get_customer_details(pos_profile=None, customer=None, invoice_limit=20, paym
 		"invoices": invoices,
 		"payments": payments,
 		"contact": contact,
-		"address": address,
 		**_address_book(profile, customer_doc),
 		"as_of": str(now_datetime()),
 	}

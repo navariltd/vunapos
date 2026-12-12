@@ -17,6 +17,25 @@ type ItemCardProps = {
   onAdd: (item: ItemDTO) => void;
 };
 
+function CardAvailability({ item }: { item: ItemDTO }) {
+  const tracked = !item.has_variants && (item.is_product_bundle || (item.is_stock_item ?? true)) && item.actual_qty != null;
+  if (!item.is_qsr && !item.ordering_paused && !tracked) return null;
+  const out = !item.is_qsr && tracked && Number(item.actual_qty) <= 0;
+  const unavailable = item.ordering_paused || out || (item.is_qsr && item.recipe_available === false);
+  const unknown = item.is_qsr && item.recipe_available == null;
+  const label = unavailable ? "Out" : item.is_qsr ? "QSR" : formatAvailableStock(item);
+  const title = item.ordering_paused ? item.availability_reason || "Ordering paused"
+    : item.is_qsr ? unknown ? "Recipe availability not confirmed" : item.recipe_available ? "Ingredients available for one serving" : "Not enough ingredients for one serving"
+    : out ? "Out of stock" : undefined;
+  return (
+    <div className="absolute left-2 top-2 z-10 inline-flex items-center gap-1.5 rounded-md bg-surface px-2 py-1 text-sm font-semibold leading-5 tabular-nums text-on-surface shadow-sm ring-1 ring-inset ring-outline-variant" title={title}>
+      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${unavailable ? "bg-red-600" : unknown ? "bg-neutral-400" : "bg-green-600"}`} />
+      {label}
+      {!item.is_qsr && tracked && <StockBalanceInfo item={item} placement="below" />}
+    </div>
+  );
+}
+
 export const ItemCard = memo(function ItemCard({ hidePricing, currency, disabled, ignoreStock, item, onAdd, pending }: ItemCardProps) {
   const outOfStock = isCatalogueItemOutOfStock(item);
   const isDisabled =
@@ -24,12 +43,13 @@ export const ItemCard = memo(function ItemCard({ hidePricing, currency, disabled
 
   return (
     <div
-      className={`relative flex min-h-40 flex-col overflow-visible rounded-md border bg-surface-container-low transition-colors hover:bg-surface-container sm:min-h-44 ${
+      className={`relative flex min-h-40 flex-col overflow-visible rounded-md border bg-surface-container-low transition-colors hover:bg-surface-container focus-within:ring-2 focus-within:ring-primary sm:min-h-44 ${
         pending ? "border-primary bg-primary/5" : "border-outline-variant"
       }`}
     >
+      <CardAvailability item={item} />
       {item.is_product_bundle ? (
-        <span className="pointer-events-none absolute left-[-29px] top-3 z-10 w-24 -rotate-45 bg-secondary-container py-1 text-center text-[9px] font-semibold uppercase tracking-wide text-on-secondary-container shadow-sm">
+        <span className="pointer-events-none absolute right-2 top-2 z-10 rounded-md bg-secondary-container px-2 py-1 text-xs font-semibold text-on-secondary-container">
           Bundle
         </span>
       ) : null}
@@ -83,29 +103,9 @@ export const ItemCard = memo(function ItemCard({ hidePricing, currency, disabled
                   {item.availability_reason || "Temporarily unavailable"}
                 </p>
               ) : null}
-              {item.is_qsr ? (
-                <span
-                  title="Made to order. Ingredient availability is checked when adding and sending."
-                  className="inline-flex rounded bg-primary-container px-2 py-0.5 text-xs font-semibold text-on-primary-container"
-                >
-                  QSR
-                </span>
-              ) : item.actual_qty !== undefined ? (
-                <div
-                  className={
-                    outOfStock
-                      ? "flex items-center gap-1 text-xs font-medium text-error"
-                      : "flex items-center gap-1 text-xs text-on-surface-variant"
-                  }
-                >
-                  <span>
-                    {outOfStock ? "Out of stock" : formatAvailableStock(item)}
-                  </span>
-                  <StockBalanceInfo item={item} />
-                </div>
-              ) : null}
             </div>
             <Button
+              data-sale-result
               size="sm"
               className={`size-9 shrink-0 p-0 ${
                 pending ? "bg-primary-container text-on-primary-container" : ""

@@ -80,6 +80,27 @@ describe("contextual QSR catalogue", () => {
     expect(html).toContain("Out of stock");
     expect(html).toContain('disabled=""');
   });
+  it("labels available cartons and zero-stock negative-stock sales without changing orderability", () => {
+    const item = { ...dish, is_qsr: false, stock_uom: "Each", sales_uom: "Cartons", conversion_factor: 12 };
+    const card = (qty: number) => renderToStaticMarkup(
+      <ItemCard item={{ ...item, actual_qty: qty, allow_negative_stock: true }} onAdd={() => {}} />
+    );
+    expect(card(276)).toContain("23 Cartons");
+    expect(card(0)).toContain(">Out<");
+    expect(card(0)).not.toContain('disabled=""');
+    const qsr = renderToStaticMarkup(<ItemCard item={dish} onAdd={() => {}} />);
+    expect(qsr).toContain("Recipe availability not confirmed");
+    expect(qsr).not.toContain("0 Cup");
+  });
+  it("shows QSR in green only for a confirmed base recipe; shortages and pauses say Out", () => {
+    const card = (available: boolean, paused = false) => renderToStaticMarkup(
+      <ItemCard item={{ ...dish, recipe_available: available, ordering_paused: paused }} onAdd={() => {}} />
+    );
+    expect(card(true)).toContain(">QSR<");
+    expect(card(true)).toContain("bg-green-600");
+    expect(card(false)).toContain(">Out<");
+    expect(card(true, true)).toContain(">Out<");
+  });
   it("allows mapped variants without bypassing direct-sale variant stock", () => {
     const html = renderToStaticMarkup(
       <VariantPickerDialog

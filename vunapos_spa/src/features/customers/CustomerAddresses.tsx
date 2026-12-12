@@ -47,8 +47,7 @@ export function CustomerAddresses({
           className="flex items-center justify-between gap-3 border-b border-outline-variant py-2 text-sm last:border-0"
         >
           <div>
-            <strong>{row.address_type || row.address_title}</strong>
-            {row.is_default ? " · Primary" : ""}
+            <strong>{row.address_type || row.address_title || row.name}</strong>
             <p>{row.formatted_address}</p>
           </div>
           {row.can_edit && (
@@ -65,17 +64,7 @@ export function CustomerAddresses({
       ))}
       {!rows.length && (
         <p className="mt-3 text-sm text-on-surface-variant">
-          {details.address
-            ? [
-                details.address.address_line1,
-                details.address.address_line2,
-                details.address.city,
-                details.address.state,
-                details.address.country,
-              ]
-                .filter(Boolean)
-                .join(", ")
-            : "No addresses available."}
+          No addresses available.
         </p>
       )}
       {editing && form && (

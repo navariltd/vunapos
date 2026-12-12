@@ -195,7 +195,9 @@ def session_to_dict(doc):
 		"pos_profile": doc.pos_profile,
 		"service_type": doc.service_type,
 		"customer": doc.customer,
-		"customer_name": frappe.db.get_value("Customer", doc.customer, "customer_name"),
+		"customer_name": frappe.get_cached_value("Customer", doc.customer, "customer_name"),
+		"customer_is_walkin": bool(frappe.get_cached_value("Customer", doc.customer, "is_walkin")),
+		"receipt_kra_pin": doc.get("receipt_kra_pin"),
 		"waiter": doc.waiter,
 		"available_waiters": available_waiters,
 		"waiter_name": waiter_name(doc.waiter),
@@ -343,8 +345,29 @@ def list_sessions(pos_profile):
 	return rows
 
 
+def _receipt_pin(profile, customer, value):
+	import re
+
+	token = str(value or "").strip().upper()
+	if not token:
+		return None
+	if not (
+		profile.get("vunapos_ask_walkin_kra_pin")
+		and frappe.get_cached_value("Customer", customer, "is_walkin")
+		and re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", token)
+	):
+		_fail("INVALID_RECEIPT_PIN", _("Choose a walk-in customer and enter a valid receipt KRA PIN."))
+	return token
+
+
 def update_session(
-	session, tables=None, guest_count=None, customer=None, waiter=None, expected_modified=None
+	session,
+	tables=None,
+	guest_count=None,
+	customer=None,
+	waiter=None,
+	expected_modified=None,
+	receipt_kra_pin=None,
 ):
 	doc = _load(session, for_update=True)
 	doc.check_permission("write")
@@ -369,11 +392,16 @@ def update_session(
 		] or get_default_price_list(doc.customer, profile)
 		override = doc.selling_price_list if doc.selling_price_list != old_default else None
 		doc.customer = customer
+		doc.receipt_kra_pin = None
 		priced, _profile = _build_sales_order_doc(
 			doc.pos_profile, customer=customer, service_type=doc.service_type, price_list=override
 		)
 		doc.selling_price_list = priced.selling_price_list
 		doc.currency = priced.currency
+	if receipt_kra_pin is not None:
+		doc.receipt_kra_pin = _receipt_pin(
+			resolve_pos_profile(doc.pos_profile), doc.customer, receipt_kra_pin
+		)
 	if guest_count is not None:
 		doc.guest_count = cint(guest_count)
 	if waiter is not None and waiter != doc.waiter:
@@ -424,10 +452,18 @@ def open_session(
 	customer=None,
 	guest_count=0,
 	price_list=None,
+	receipt_kra_pin=None,
 ):
 	return session_to_dict(
 		open_session_doc(
-			pos_profile, idempotency_key, tables, service_type, customer, guest_count, price_list=price_list
+			pos_profile,
+			idempotency_key,
+			tables,
+			service_type,
+			customer,
+			guest_count,
+			price_list=price_list,
+			receipt_kra_pin=receipt_kra_pin,
 		)
 	)
 
@@ -442,6 +478,7 @@ def open_session_doc(
 	values=None,
 	*,
 	price_list=None,
+	receipt_kra_pin=None,
 ):
 	"""Open a visit, or return the one opened with this key. `values` sets extra fields, e.g. kiosk ones."""
 	idempotency_key = requests.request_key(idempotency_key)
@@ -458,6 +495,8 @@ def open_session_doc(
 		"customer": customer or "",
 		"guest_count": cint(guest_count),
 	}
+	if receipt_kra_pin:
+		payload["receipt_kra_pin"] = _receipt_pin(profile, customer or profile.customer, receipt_kra_pin)
 	if price_list:
 		payload["price_list"] = price_list
 	previous = requests.replay("Open Session", idempotency_key, profile.name, payload)
@@ -515,6 +554,7 @@ def open_session_doc(
 				for table in tables
 			],
 			"order_source": SOURCE_WAITER,
+			"receipt_kra_pin": payload.get("receipt_kra_pin"),
 			**(values or {}),
 		}
 	)

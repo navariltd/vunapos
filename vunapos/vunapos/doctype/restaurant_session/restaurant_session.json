@@ -34,6 +34,7 @@
   "tables_section",
   "tables",
   "billing_section",
+  "receipt_kra_pin",
   "billing_doctype",
   "billing_invoice",
   "billing_profile",
@@ -55,6 +56,13 @@
   "qr_guest_ref"
  ],
  "fields": [
+  {
+   "fieldname": "receipt_kra_pin",
+   "fieldtype": "Data",
+   "label": "Receipt KRA PIN",
+   "read_only": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "walkout_section",
    "fieldtype": "Section Break",
@@ -422,7 +430,7 @@
    "if_owner": 1
   }
  ],
- "modified": "2026-11-20 09:42:36.388062",
+ "modified": "2026-12-11 13:51:20.102136",
  "creation": "2026-11-04 21:01:06.000000",
  "owner": "Administrator",
  "modified_by": "Administrator"
