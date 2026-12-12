@@ -13,6 +13,8 @@ export type StockItem = {
   stock_uom: string;
   sales_uom?: string;
   actual_qty: number;
+  valuation_rate?: number | null;
+  currency?: string;
   uoms: Array<{ uom: string; conversion_factor: number }>;
 };
 export type RequestLine = { item: StockItem; uom: string; qty: number };

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Header } from "../../../components/layout/Header";
 import { BottomNav } from "../../../components/layout/Sidebar";
 import { RequestPage, StockResultNotice } from "../RequestPage";
-import { RequestCheckout } from "../RequestCheckout";
+import { requestUnitRate } from "../requestDraft";
 import { ItemGrid } from "../../pos/components/ItemGrid";
 import { StockOperationsPage } from "../StockOperationsPage";
 import {
@@ -725,78 +725,22 @@ describe("stock navigation and result", () => {
     expect(html).toContain("24 Pcs");
     expect(html).toContain(stockPath("requests", "MR-1"));
   });
-  it("keeps request metadata out of the cart and presents Hold and Checkout", () => {
-    const html = renderToStaticMarkup(
-      <RequestPage profile="P" warehouse="W" user="U" atTop />
-    );
-    expect(html).toContain("Hold</button>");
-    expect(html).toContain("Checkout</button>");
-    expect(html).toContain("Clear Cart</button>");
-    expect(html).toContain('grid grid-cols-2 gap-2" aria-label="Cart actions"');
-    expect(html).toContain('class="col-span-2"><button');
-    expect(html.indexOf("Hold</button>")).toBeLessThan(
-      html.indexOf("Clear Cart</button>")
-    );
-    expect(html.indexOf("Clear Cart</button>")).toBeLessThan(
-      html.indexOf("Checkout</button>")
-    );
-    expect(html).toContain("Cart is empty");
-    expect(html).not.toContain("Requested items");
-    expect(html).not.toContain("Select items to request replenishment");
-    expect(html).not.toContain("Request stock</h1>");
-    expect(html).not.toContain("Material Transfer");
-    expect(html).not.toContain('type="date"');
-    expect(html).not.toContain("textarea");
-    expect(html).toContain('aria-label="Destination warehouse"');
-    expect(html).toContain('readOnly=""');
-    expect(html).toContain('value="W"');
-    expect(html).toContain('aria-label="Search or scan barcode"');
+  it("shows warehouse and required date above the request items table", () => {
+    const html = renderToStaticMarkup(<RequestPage profile="P" warehouse="W" user="U" atTop fromStock />);
+    expect(html).toContain("New material request");
+    expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("<table"));
+    expect(html).toContain('type="date"');
+    expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("<table"));
+    for(const label of ["Item name","Qty","UOM","Est. rate","Est. amount","Hold","Submit request"]) expect(html).toContain(label);
+    expect(html).not.toContain("Checkout");
     expect(html).toContain('aria-label="Scan with camera"');
   });
-  it("shows required-by, notes, destination and item quantities only in checkout", () => {
-    const draft = {
-      ...newRequestDraft(),
-      lines: [{ item, qty: 3, uom: "Carton" }],
-    };
-    const html = renderToStaticMarkup(
-      <RequestCheckout
-        draft={draft}
-        warehouse="Store A"
-        busy={false}
-        disabled={false}
-        error=""
-        onChange={vi.fn()}
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
-      />
-    );
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain("Request summary");
-    expect(html).toContain("Store A");
-    expect(html).toContain("3 Carton");
-    expect(html).toContain("Required by");
-    expect(html).toContain("Notes");
-    expect(html).toContain("Submit request");
-    expect(html).not.toContain("No payment is required");
-    expect(html).not.toContain("If approval is needed");
+  it("estimates in the requested UOM and leaves missing valuations unknown",()=>{
+    const row={item:{...item,valuation_rate:10,uoms:[{uom:"Carton",conversion_factor:24}]},qty:3,uom:"Carton"};
+    expect(requestUnitRate(row)).toBe(240);
+    expect(requestUnitRate({...row,item:{...row.item,valuation_rate:null}})).toBeNull();
   });
-  it("saves workflow requests before offering a separate next action", () => {
-    const html = renderToStaticMarkup(
-      <RequestCheckout
-        draft={newRequestDraft()}
-        warehouse="W"
-        workflow="Stock approval"
-        busy={false}
-        disabled={false}
-        error=""
-        onChange={vi.fn()}
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
-      />
-    );
-    expect(html).toContain("Stock approval");
-    expect(html).toContain("Save request</button>");
-    expect(html).not.toContain("Submit request</button>");
+  it("offers a separate workflow action after saving", () => {
     const result = renderToStaticMarkup(
       <StockResultNotice
         result={{
@@ -825,20 +769,18 @@ describe("stock navigation and result", () => {
     expect(html).not.toContain('disabled=""');
     expect(html).not.toContain("0.00");
   });
-  it("offers Request separately from sales-order switching", () => {
+  it("keeps a locked selling mode limited to the configured sale type", () => {
     const html = renderToStaticMarkup(
       <Header
-        orderType="Material Request"
-        defaultOrderType="Sales Order"
+        orderType="Sales Order"
         allowOrderTypeChange={false}
-        allowMaterialRequests
         onOrderTypeChange={vi.fn()}
       />
     );
-    expect(html).toContain('value="Material Request"');
+    expect(html).not.toContain('value="Material Request"');
     expect(html).toContain('value="Sales Order"');
     expect(html).not.toContain('value="Sales Invoice"');
-    expect(html).not.toContain('disabled=""');
+    expect(html).toContain('disabled=""');
   });
   it("does not expose Request without permission", () => {
     const html = renderToStaticMarkup(
