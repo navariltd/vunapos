@@ -13,6 +13,16 @@ from vunapos.tests.helpers import (
 
 
 class TestVunaPOSItem(IntegrationTestCase):
+	def test_checkout_ledger_balances_match_native_single_item_reads(self):
+		from vunapos.services.invoice_service import _checkout_stock_balances, _get_actual_qty
+
+		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())
+		codes = [ensure_test_stock_item(), ensure_test_sales_uom_item()]
+		self.assertEqual(
+			_checkout_stock_balances(codes, profile.warehouse),
+			{code: _get_actual_qty(code, profile.warehouse) for code in codes},
+		)
+
 	def test_checkout_stock_snapshot_matches_item_details(self):
 		from vunapos.services.item_service import get_item_details_for_pos
 

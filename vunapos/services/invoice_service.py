@@ -4,6 +4,7 @@ import math
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+import erpnext
 import frappe
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
@@ -691,12 +692,13 @@ def _validate_stock_qtys(item_qtys, profile):
 	if not item_qtys:
 		frappe.throw(_("Cannot submit an empty cart"))
 
-	for item_code, qty in item_qtys.items():
-		item = frappe.get_cached_doc("Item", item_code)
-		if not item.is_stock_item or item.allow_negative_stock:
-			continue
-
-		actual_qty = _get_actual_qty(item_code, profile.warehouse)
+	items = [frappe.get_cached_doc("Item", code) for code in item_qtys]
+	stock_items = [item for item in items if item.is_stock_item and not item.allow_negative_stock]
+	available = _checkout_stock_balances([item.name for item in stock_items], profile.warehouse)
+	for item in stock_items:
+		item_code = item.name
+		qty = item_qtys[item_code]
+		actual_qty = available[item_code]
 		if actual_qty < qty:
 			if item.get("has_batch_no"):
 				_throw(
@@ -709,6 +711,44 @@ def _validate_stock_qtys(item_qtys, profile):
 			frappe.throw(
 				_("Insufficient stock for {0}. Available quantity is {1}.").format(item_code, actual_qty)
 			)
+
+
+def _checkout_stock_balances(codes, warehouse):
+	"""Latest non-cancelled ledger balance as of now, less native reservations (not Bin stock)."""
+	if not codes or not warehouse:
+		return dict.fromkeys(codes, 0)
+	if (
+		len(codes) == 1
+		or not hasattr(erpnext, "require_user_permission")
+		or not frappe.get_meta("Stock Ledger Entry").has_field("posting_datetime")
+		or not frappe.get_meta("Stock Reservation Entry").has_field("consumed_qty")
+		or not frappe.get_meta("Stock Reservation Entry").has_field("transferred_qty")
+	):
+		return {code: _get_actual_qty(code, warehouse) for code in codes}
+
+	# Match ERPNext get_stock_balance's access checks before reading the ledger.
+	frappe.has_permission("Item", "read", throw=True)
+	erpnext.require_user_permission("Warehouse", warehouse)
+	for code in codes:
+		erpnext.require_user_permission("Item", code)
+	# One indexed latest-row lookup per SKU within one query. Future postings must not count.
+	balances = frappe.db.sql(
+		"""select i.name, (select s.qty_after_transaction from `tabStock Ledger Entry` s
+			where s.item_code=i.name and s.warehouse=%s and s.is_cancelled=0 and s.posting_datetime<=%s
+			order by s.posting_datetime desc, s.creation desc limit 1)
+			from `tabItem` i where i.name in %s""",
+		(warehouse, now_datetime(), tuple(codes)),
+	)
+	# The single-item ERPNext helper does not exclude Closed/Delivered by status.
+	reserved = dict(
+		frappe.db.sql(
+			"""select item_code, sum(reserved_qty-delivered_qty-transferred_qty-consumed_qty)
+			from `tabStock Reservation Entry` where warehouse=%s and item_code in %s
+			and docstatus=1 and delivered_qty<reserved_qty group by item_code""",
+			(warehouse, tuple(codes)),
+		)
+	)
+	return {code: max(flt(qty) - flt(reserved.get(code)), 0) for code, qty in balances}
 
 
 def _get_actual_qty(item_code, warehouse):
