@@ -10,7 +10,7 @@ import { navigateToNewRequest, navigateToStock, newRequestPath, stockRoute, type
 import { StockTransactionDetails } from "./StockTransactionDetails";
 import { StockReceiptDetails } from "./StockReceiptDetails";
 import { RequestPage } from "./RequestPage";
-import { RepackForm } from "./RepackForm";
+import { StockEntryForm } from "./StockEntryForm";
 import { StockStatus } from "./stockUi";
 import { stockDate, stockFieldClass } from "./stockFormatting";
 import {
@@ -174,7 +174,7 @@ export function StockOperationsPage({
   };
   const visible = rows.slice(0, 20);
   if (newEntry && canCreateEntry)
-    return <RepackForm key={profile} profile={profile} close={() => setNewEntry(false)} />;
+    return <StockEntryForm key={profile} profile={profile} close={() => setNewEntry(false)} />;
   if (creating)
     return canStartRequest ? (
       <RequestPage profile={profile} warehouse={warehouse} workflow={workflow} user={user} atTop={atTop} fromStock />

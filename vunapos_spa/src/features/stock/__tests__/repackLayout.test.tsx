@@ -1,6 +1,8 @@
-import { renderToStaticMarkup } from "react-dom/server";
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { RepackForm } from "../RepackForm";
+import { StockEntryForm } from "../StockEntryForm";
 
 const field = (name: string, label: string, required = false) => ({
   name,
@@ -25,6 +27,11 @@ vi.mock("frappe-react-sdk", () => ({
               ok: true,
               data: {
                 types: ["Repack"],
+                choices: [
+                  { name: "Repack", purpose: "Repack", layout: "conversion" },
+                ],
+                currency: "KES",
+                warehouses: ["Depot"],
                 warehouse: "Depot",
                 header: [
                   {
@@ -46,19 +53,54 @@ vi.mock("frappe-react-sdk", () => ({
             },
           },
         }
-      : {},
+      : {
+          data: {
+            message: {
+              ok: true,
+              data: [
+                {
+                  name: "F61",
+                  item_name: "Dairy Joy 200ml",
+                  item_group: "Fresh Milk",
+                  stock_uom: "Pcs",
+                  rate: 25,
+                },
+              ],
+            },
+          },
+        },
 }));
 
-it("places the child grid in its metadata tab and shows column headings once for both rows", () => {
-  const html = renderToStaticMarkup(
-    <RepackForm profile="P" close={() => {}} />
-  );
-  expect(html).toContain("Materials");
-  expect(html).toContain("Other information");
-  expect(html).not.toContain("Breakdown reason");
-  expect(
-    html.match(/<thead>[\s\S]*?<\/thead>|<thead [\s\S]*?<\/thead>/)?.[0]
-  ).toMatch(/Item code.*Qty/);
-  expect(html.match(/scope="row"/g)).toHaveLength(2);
-  expect(html).toContain("Save draft");
+it("waits for an explicit type selection and shows Desk-style item suggestions", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(() =>
+      root.render(<StockEntryForm profile="P" close={() => {}} />),
+    );
+    const picker = host.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="listbox"]',
+    )!;
+    expect(picker.textContent).toContain("Select stock entry type");
+    expect(host.querySelector("table")).toBeNull();
+    expect(host.textContent).not.toContain("Save draft");
+    await act(() => picker.click());
+    await act(() =>
+      host.querySelector<HTMLButtonElement>('[role="option"]')!.click(),
+    );
+    expect(host.querySelectorAll("table")).toHaveLength(2);
+    expect(host.textContent).toContain("Items consumed");
+    expect(host.textContent).toContain("Items produced");
+    await act(() =>
+      host.querySelector<HTMLInputElement>('input[role="combobox"]')!.focus(),
+    );
+    const option = host.querySelector('[role="option"]')!;
+    expect(option.children[0].textContent).toBe("F61");
+    expect(option.children[1].textContent).toBe("Dairy Joy 200ml · Fresh Milk");
+  } finally {
+    await act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
