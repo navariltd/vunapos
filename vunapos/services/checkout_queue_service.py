@@ -97,6 +97,15 @@ def transition_invoice_queue(
 
 	state = queue_state.read(doc)
 	current, target = validate_queue_transition(state.status, target_status)
+	if target == QUEUE_STATUS_CANCELLED:
+		from vunapos.services.checkout_receipt_service import checkout_name
+		from vunapos.services.gateway_payment_service import checkout_gateway_claims
+
+		if checkout_gateway_claims(checkout_name(doc)):
+			_queue_error(
+				"GATEWAY_PAYMENT_ALREADY_RECEIVED",
+				_("Cannot discard a checkout with confirmed funds. Review the payment first."),
+			)
 	if doc.docstatus == 1 and target != QUEUE_STATUS_SUBMITTED:
 		_queue_error(
 			"QUEUE_STATE_INVALID",
@@ -156,6 +165,8 @@ def get_queue_limits(profile) -> dict:
 def find_invoice_by_idempotency_key(
 	idempotency_key: str | None,
 	invoice_doctypes: Iterable[str],
+	*,
+	submitted_only: bool = False,
 ):
 	key = str(idempotency_key or "").strip()
 	if not key:
@@ -167,7 +178,7 @@ def find_invoice_by_idempotency_key(
 		meta = frappe.get_meta(doctype)
 		if not meta.has_field("vunapos_idempotency_key"):
 			continue
-		filters = {"vunapos_idempotency_key": key, "docstatus": ["<", 2]}
+		filters = {"vunapos_idempotency_key": key, "docstatus": 1 if submitted_only else ["<", 2]}
 		if meta.has_field("vunapos_invoice"):
 			filters["vunapos_invoice"] = 1
 		name = frappe.db.get_value(doctype, filters, "name")
@@ -260,6 +271,18 @@ def enqueue_invoice_submission(doc) -> None:
 		)
 
 	transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
+	links = [link.name for link in doc.flags.get("vunapos_gateway_payment_links") or []]
+	links.extend(
+		row["gateway_payment_link"]
+		for row in doc.flags.get("vunapos_checkout_tenders") or []
+		if row.get("gateway_payment_link")
+	)
+	if links:
+		from vunapos.services.checkout_receipt_service import checkout_name
+		from vunapos.services.gateway_payment_service import claim_gateway_links
+
+		doc.check_permission("submit")
+		claim_gateway_links(links, checkout_name(doc))
 	_enqueue_submission_job(doc)
 	_publish_queue_update(doc)
 
@@ -420,6 +443,10 @@ def audit_checkout_queue_integrity() -> dict:
 def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	"""Submit one already validated and reserved draft invoice."""
 	from vunapos.services.checkout_receipt_service import checkout_name
+	from vunapos.services.gateway_payment_service import (
+		checkout_gateway_claims,
+		consume_gateway_payment_links,
+	)
 
 	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
 	if doc.docstatus == 1:
@@ -473,9 +500,16 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 			):
 				frappe.throw(_("Retry checkout as the original cashier in the original shift."))
 			post_invoice_and_checkout_entries(
-				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True)
+				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True), from_queue=True
 			)
 		else:
+			name = checkout_name(doc)
+			claims = checkout_gateway_claims(name)
+			if claims:
+				amounts = {row.mode_of_payment: row.amount for row in doc.payments}
+				if any(amounts.get(link.mode_of_payment) != link.amount for link in claims):
+					frappe.throw(_("Confirmed gateway amounts do not match the queued invoice."))
+				consume_gateway_payment_links(claims, doc, claimed_checkout=name)
 			doc.flags.vunapos_queue_worker = True
 			doc.submit()
 		_publish_queue_update(doc)
@@ -488,12 +522,17 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 		failed = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
 		state = queue_state.read(failed)
 		if failed.docstatus == 0 and state.status == QUEUE_STATUS_PROCESSING and state.attempts == attempt:
-			transition_invoice_queue(failed, QUEUE_STATUS_FAILED, error_message=str(exc))
+			message = str(exc)
+			if checkout_gateway_claims(checkout_name(failed)):
+				message = _(
+					"Payment already confirmed. Retry posting this checkout; do not charge again. {0}"
+				).format(message)
+			transition_invoice_queue(failed, QUEUE_STATUS_FAILED, error_message=message)
 			if cint(queue_state.read(failed).attempts) >= limits["max_attempts"]:
 				transition_invoice_queue(
 					failed,
 					QUEUE_STATUS_REQUIRES_REVIEW,
-					error_message=str(exc),
+					error_message=message,
 				)
 			_save_queue_draft(failed)
 			_publish_queue_update(failed)

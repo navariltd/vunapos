@@ -231,9 +231,19 @@ def _validate_source(link, source_doc, precision: int):
 			_("Gateway source {0} is not supported").format(link.source_doctype),
 		)
 	_ensure_c2b_source_available(source_doc, current_link=link.name)
+	if frappe.db.exists(
+		"VunaPOS Gateway Payment Link",
+		{
+			"source_doctype": link.source_doctype,
+			"source_name": link.source_name,
+			"name": ["!=", link.name],
+			"consumed": 1,
+		},
+	):
+		_gateway_error("GATEWAY_PAYMENT_ALREADY_CONSUMED", _("This payment source is already claimed."))
 	if (
 		source_doc.doctype == "KE Payment Request"
-		and not link.consumed
+		and (not link.consumed or link.consumed_by_doctype == "VunaPOS Checkout")
 		and (
 			source_doc.get("payment_entry")
 			or source_doc.get("is_reconciled")
@@ -358,6 +368,7 @@ def validate_gateway_payment_link(
 	currency: str | None = None,
 	precision: int = 2,
 	restaurant_session: str | None = None,
+	claimed_checkout=None,
 ):
 	if not link_name:
 		_gateway_error(
@@ -377,7 +388,7 @@ def validate_gateway_payment_link(
 		frappe.throw(_("Not permitted to read VunaPOS Gateway Payment Link"), frappe.PermissionError)
 	link = _sync_link_from_source(link)
 
-	if link.consumed:
+	if not _available_to_checkout(link, claimed_checkout):
 		_gateway_error(
 			"GATEWAY_PAYMENT_ALREADY_CONSUMED",
 			_("Gateway payment {0} has already been consumed").format(link.name),
@@ -431,16 +442,61 @@ def validate_gateway_payment_link(
 	return link
 
 
-def consume_gateway_payment_links(links, target_doc):
+def _available_to_checkout(link, checkout):
+	if not checkout:
+		return not link.consumed
+	return (
+		link.consumed and link.consumed_by_doctype == "VunaPOS Checkout" and link.consumed_by_name == checkout
+	)
+
+
+def claim_gateway_links(names, checkout):
+	"""Reserve verified funds without recording an accounting allocation to a draft."""
+	from vunapos.services.restaurant_payment_service import lock_link
+
+	if not checkout:
+		frappe.throw(_("Cannot claim gateway funds without a saved checkout."))
+	for name in sorted(names):
+		link = lock_link(name)
+		if link.consumed:
+			_gateway_error("GATEWAY_PAYMENT_ALREADY_CONSUMED", _("Gateway payment is already claimed."))
+		link.db_set(
+			{
+				"consumed": 1,
+				"consumed_by_doctype": "VunaPOS Checkout",
+				"consumed_by_name": checkout,
+				"consumed_on": now_datetime(),
+				"consumed_by": frappe.session.user,
+			}
+		)
+
+
+def checkout_gateway_claims(checkout):
+	if not checkout:
+		return []
+	return frappe.get_all(
+		"VunaPOS Gateway Payment Link",
+		filters={"consumed": 1, "consumed_by_doctype": "VunaPOS Checkout", "consumed_by_name": checkout},
+		fields=["name", "mode_of_payment", "amount"],
+		order_by="name",
+	)
+
+
+def consume_gateway_payment_links(links, target_doc, *, claimed_checkout=None):
 	for link in links or []:
 		from vunapos.services.restaurant_payment_service import lock_link
 
 		link = lock_link(link.name)
-		if link.consumed:
+		if not _available_to_checkout(link, claimed_checkout):
 			_gateway_error(
 				"GATEWAY_PAYMENT_ALREADY_CONSUMED",
 				_("Gateway payment {0} has already been consumed").format(link.name),
 			)
+		if claimed_checkout and target_doc.doctype == "Sales Invoice":
+			source = _payment_source(link)
+			if not source:
+				_gateway_error("GATEWAY_PAYMENT_NOT_FOUND", _("Gateway payment source was not found"))
+			_validate_source(link, source, target_doc.precision("grand_total"))
 		if link.get("source_doctype") == "KE C2B Payment Register":
 			_consume_c2b_source(link, target_doc)
 		else:

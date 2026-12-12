@@ -300,14 +300,14 @@ def _load_checkout_invoice(invoice_doctype, invoice_name, allow_sales_order=Fals
 	else:
 		_validate_invoice_doctype(invoice_doctype)
 	require_read(invoice_doctype, invoice_name)
-	doc = frappe.get_doc(invoice_doctype, invoice_name)
+	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
 	if doc.docstatus == 0:
 		require_write(invoice_doctype, invoice_name)
 	return doc
 
 
 def _find_submitted_invoice_by_idempotency_key(idempotency_key):
-	doc = find_invoice_by_idempotency_key(idempotency_key, SUPPORTED_INVOICE_DOCTYPES)
+	doc = find_invoice_by_idempotency_key(idempotency_key, SUPPORTED_INVOICE_DOCTYPES, submitted_only=True)
 	if not doc or doc.docstatus != 1:
 		return None
 	require_read(doc.doctype, doc.name)
@@ -315,7 +315,7 @@ def _find_submitted_invoice_by_idempotency_key(idempotency_key):
 
 
 def _find_submitted_order_by_idempotency_key(idempotency_key):
-	doc = find_invoice_by_idempotency_key(idempotency_key, SUPPORTED_ORDER_DOCTYPES)
+	doc = find_invoice_by_idempotency_key(idempotency_key, SUPPORTED_ORDER_DOCTYPES, submitted_only=True)
 	if not doc or doc.docstatus != 1:
 		return None
 	require_read(doc.doctype, doc.name)
@@ -1396,6 +1396,10 @@ def _validate_existing_pricing_permissions(doc, profile):
 def create_draft_invoice(
 	pos_profile=None, customer=None, price_list=None, invoice_doctype=None, service_type=None
 ):
+	return invoice_to_dict(_insert_draft(pos_profile, customer, price_list, invoice_doctype, service_type))
+
+
+def _insert_draft(pos_profile, customer, price_list, invoice_doctype, service_type):
 	invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
 	if invoice_doctype == "Sales Order":
 		require_create(invoice_doctype)
@@ -1411,7 +1415,8 @@ def create_draft_invoice(
 			service_type=service_type,
 		)
 	doc.insert(ignore_mandatory=True)
-	return invoice_to_dict(doc)
+	doc.flags.ignore_mandatory = False
+	return doc
 
 
 def preview_invoice(
@@ -1752,8 +1757,7 @@ def _collect_checkout_entries(doc, profile, **kwargs):
 		_prepare_invoice_for_checkout(doc, separate_entries=True, **kwargs)
 		rows = doc.flags.vunapos_checkout_tenders
 		checkout = create_checkout(doc, rows)
-		# Gateway confirmations must still be consumed in the same transaction that validates them.
-		if get_queue_limits(profile)["enabled"] and not any(row["gateway_payment_link"] for row in rows):
+		if get_queue_limits(profile)["enabled"]:
 			doc.check_permission("submit")
 			if rows:
 				require_create("Payment Entry")
@@ -1771,7 +1775,7 @@ def _collect_checkout_entries(doc, profile, **kwargs):
 		raise
 
 
-def post_invoice_and_checkout_entries(doc, profile, checkout):
+def post_invoice_and_checkout_entries(doc, profile, checkout, *, from_queue=False):
 	from vunapos.services.checkout_receipt_service import checkout_receipts
 	from vunapos.services.payment_service import receive_customer_payment
 
@@ -1807,6 +1811,7 @@ def post_invoice_and_checkout_entries(doc, profile, checkout):
 			idempotency_key=key,
 			checkout=True,
 			restaurant_session=doc.get("vunapos_restaurant_session"),
+			claimed_checkout=checkout.name if from_queue and row.gateway_payment_link else None,
 		)
 		row.db_set("payment_entry", payment["name"])
 	doc.reload()
@@ -1922,6 +1927,41 @@ def checkout_invoice(
 		return invoice_to_dict(existing)
 
 	doc = _load_checkout_invoice(invoice_doctype, invoice_name, allow_sales_order=True)
+	savepoint = "vunapos_checkout_draft"
+	frappe.db.savepoint(savepoint)
+	try:
+		return _checkout_loaded_invoice(
+			doc,
+			payments=payments,
+			idempotency_key=idempotency_key,
+			is_credit_sale=is_credit_sale,
+			due_date=due_date,
+			loyalty_points=loyalty_points,
+			tax_id=tax_id,
+			shipping_address_name=shipping_address_name,
+			salesperson=salesperson,
+			salesperson_token=salesperson_token,
+			checkout_fields=checkout_fields,
+		)
+	except Exception:
+		rollback_savepoint(savepoint)
+		raise
+
+
+def _checkout_loaded_invoice(
+	doc,
+	*,
+	payments,
+	idempotency_key,
+	is_credit_sale,
+	due_date,
+	loyalty_points,
+	tax_id,
+	shipping_address_name,
+	salesperson,
+	salesperson_token,
+	checkout_fields,
+):
 	if doc.docstatus == 1:
 		return invoice_to_dict(doc)
 	if doc.docstatus != 0:
@@ -1932,6 +1972,12 @@ def checkout_invoice(
 		_throw("EMPTY_INVOICE", _("Add at least one item before checkout"))
 
 	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+	if doc.doctype == "Sales Invoice":
+		state = queue_state.read(doc).status
+		if state in (QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING):
+			return invoice_to_dict(doc)
+		if state:
+			_throw("QUEUE_RETRY_REQUIRED", _("Review this invoice in the checkout queue before retrying."))
 	if (
 		doc.doctype == "Sales Invoice"
 		and _entry_checkout_enabled(profile)
@@ -1965,6 +2011,18 @@ def checkout_invoice(
 		checkout_fields=checkout_fields,
 	)
 	if workflow_enabled_for(profile, doc.doctype):
+		return invoice_to_dict(doc)
+	if (
+		doc.doctype == "Sales Invoice"
+		and doc.flags.vunapos_gateway_payment_links
+		and get_queue_limits(profile)["enabled"]
+	):
+		doc.check_permission("submit")
+		if queue_state.read(doc).reservation_fingerprint:
+			validate_invoice_stock_reservations(doc)
+		else:
+			create_invoice_stock_reservations(doc)
+		enqueue_invoice_submission(doc)
 		return invoice_to_dict(doc)
 	doc.submit()
 	consume_gateway_payment_links(getattr(doc.flags, "vunapos_gateway_payment_links", []), doc)
@@ -2079,32 +2137,57 @@ def create_invoice_from_cart(
 	savepoint = "vunapos_hold_invoice"
 	frappe.db.savepoint(savepoint)
 	try:
-		profile = resolve_pos_profile(pos_profile)
-		cart_items = _cart_item_rows(items)
-		validate_cart_items(cart_items, profile)
-
-		draft = create_draft_invoice(
-			pos_profile=profile.name,
-			customer=customer,
-			price_list=price_list,
-			invoice_doctype=invoice_doctype,
-			service_type=service_type,
+		return invoice_to_dict(
+			_save_cart_draft(
+				pos_profile,
+				customer,
+				items,
+				price_list,
+				loyalty_points,
+				idempotency_key,
+				invoice_doctype,
+				service_type,
+				sales_order,
+			)
 		)
-		doc = frappe.get_doc(draft["doctype"], draft["name"])
-		if idempotency_key:
-			_set_if_has_field(doc, IDEMPOTENCY_FIELD, str(idempotency_key).strip())
-
-		_append_cart_items(doc, profile, cart_items)
-		if sales_order:
-			_link_sales_order_rows(doc, cart_items, sales_order)
-		_recalculate(doc, profile, price_list)
-		_apply_loyalty_redemption(doc, loyalty_points)
-
-		_save_invoice(doc)
-		return invoice_to_dict(doc)
 	except Exception:
 		rollback_savepoint(savepoint)
 		raise
+
+
+def _save_cart_draft(
+	pos_profile,
+	customer,
+	items,
+	price_list,
+	loyalty_points,
+	idempotency_key,
+	invoice_doctype=None,
+	service_type=None,
+	sales_order=None,
+):
+	profile = resolve_pos_profile(pos_profile)
+	cart_items = _cart_item_rows(items)
+	validate_cart_items(cart_items, profile)
+
+	doc = _insert_draft(
+		pos_profile=profile.name,
+		customer=customer,
+		price_list=price_list,
+		invoice_doctype=invoice_doctype,
+		service_type=service_type,
+	)
+	if idempotency_key:
+		_set_if_has_field(doc, IDEMPOTENCY_FIELD, str(idempotency_key).strip())
+
+	_append_cart_items(doc, profile, cart_items)
+	if sales_order:
+		_link_sales_order_rows(doc, cart_items, sales_order)
+	_recalculate(doc, profile, price_list)
+	_apply_loyalty_redemption(doc, loyalty_points)
+
+	_save_invoice(doc)
+	return doc
 
 
 def _link_sales_order_rows(doc, cart_items, sales_order):
@@ -2198,7 +2281,6 @@ def create_and_submit_invoice(
 	frappe.db.savepoint(savepoint)
 	try:
 		profile = resolve_pos_profile(pos_profile)
-		has_gateway_payment = _has_gateway_payment_rows(payments, profile)
 		entry_checkout = _entry_checkout_enabled(profile) and get_invoice_mode() == "Sales Invoice"
 		if entry_checkout and not str(idempotency_key or "").strip():
 			_throw(
@@ -2207,7 +2289,7 @@ def create_and_submit_invoice(
 		if (
 			get_queue_limits(profile)["enabled"]
 			and not entry_checkout
-			and not has_gateway_payment
+			and get_invoice_mode() == "Sales Invoice"
 			and not workflow_enabled_for(profile, "Sales Invoice")
 			and not str(idempotency_key or "").strip()
 		):
@@ -2217,7 +2299,7 @@ def create_and_submit_invoice(
 			)
 		is_credit_sale = _validate_credit_sale_request(profile, is_credit_sale, customer or profile.customer)
 		_validate_credit_due_date(is_credit_sale, due_date, nowdate())
-		draft = create_invoice_from_cart(
+		doc = _save_cart_draft(
 			pos_profile=profile.name,
 			customer=customer,
 			items=items,
@@ -2227,11 +2309,13 @@ def create_and_submit_invoice(
 			service_type=service_type,
 			sales_order=sales_order,
 		)
-		doc = frappe.get_doc(draft["doctype"], draft["name"])
+		# A batch bundle save may have set ignore_permissions on the draft.
+		# Do not carry draft-only flags across the submit boundary.
+		doc.flags = frappe._dict()
 		if (
 			get_queue_limits(profile)["enabled"]
 			and not entry_checkout
-			and not has_gateway_payment
+			and doc.doctype == "Sales Invoice"
 			and not workflow_enabled_for(profile, "Sales Invoice")
 		):
 			_prepare_invoice_for_checkout(
@@ -2252,9 +2336,13 @@ def create_and_submit_invoice(
 			_apply_checkout_tax_id(doc, tax_id, persist=True)
 			_apply_shipping_address(doc, shipping_address_name, persist=True)
 			return invoice_to_dict(doc)
-		return checkout_invoice(
-			doc.doctype,
-			doc.name,
+		already_submitted = _find_submitted_invoice_by_idempotency_key(idempotency_key)
+		if already_submitted:
+			return invoice_to_dict(already_submitted)
+		require_read(doc.doctype, doc)
+		require_write(doc.doctype, doc)
+		return _checkout_loaded_invoice(
+			doc,
 			payments=payments,
 			idempotency_key=idempotency_key,
 			is_credit_sale=is_credit_sale,
