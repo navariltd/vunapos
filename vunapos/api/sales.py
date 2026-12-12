@@ -170,6 +170,16 @@ def retry_queued_invoice(pos_profile: str, invoice_name: str):
 
 
 @frappe.whitelist()
+def get_receipt_status(pos_profile: str, invoice_name: str, invoice_doctype: str):
+	from vunapos.services.invoice_history_service import receipt_status
+
+	try:
+		return success(receipt_status(pos_profile, invoice_name, invoice_doctype))
+	except Exception as exc:
+		return _failure_from_exception(exc)
+
+
+@frappe.whitelist()
 def get_invoice_details(
 	pos_profile: str | None = None,
 	invoice_name: str | None = None,

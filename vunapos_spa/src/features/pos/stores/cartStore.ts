@@ -765,7 +765,7 @@ export function getActiveCustomer(
 	return state.selectedCustomerOverride === undefined ? state.defaultCustomer : state.selectedCustomerOverride;
 }
 
-export type SubmitCartResult = { invoice: InvoiceDTO; printPayload: PrintPayload | null };
+export type SubmitCartResult = { invoice: InvoiceDTO; printPayload: PrintPayload | null; renderBrowserReceipt?: boolean };
 
 type CartActions = {
 	setPosProfile: (posProfile: string | undefined) => void;

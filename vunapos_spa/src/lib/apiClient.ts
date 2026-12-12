@@ -116,7 +116,7 @@ export async function fetchBootstrapConfig(
 
 export async function retailPrintStatus(profile: string, doctype: string, name: string) {
   return unwrapVunaResponse<{docstatus: number; queue_status?: string}>(await getJson(
-    "vunapos.api.sales.get_invoice_details", {pos_profile: profile, invoice_doctype: doctype, invoice_name: name}
+    "vunapos.api.sales.get_receipt_status", {pos_profile: profile, invoice_doctype: doctype, invoice_name: name}
   ));
 }
 
