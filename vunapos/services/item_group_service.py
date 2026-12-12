@@ -29,7 +29,7 @@ def validate_retail_items(profile, codes, *, allow_delivery=False):
 	groups = retail_item_groups(profile)
 	if groups is None:
 		return
-	codes = set(filter(None, codes))
+	codes = {code for code in codes if code}
 	if allow_delivery and profile.get("vunapos_allow_delivery_charges"):
 		codes.discard(profile.get("vunapos_delivery_charge_item"))
 	if not codes:
