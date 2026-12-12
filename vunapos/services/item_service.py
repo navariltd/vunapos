@@ -980,6 +980,76 @@ def search_items(
 	return result
 
 
+def _stock_request(item_codes, pos_profile):
+	if not isinstance(item_codes, list) or not 1 <= len(item_codes) <= 200:
+		frappe.throw(_("Choose between 1 and 200 items."))
+	if any(not isinstance(code, str) or not code.strip() for code in item_codes):
+		frappe.throw(_("Invalid item code."))
+	codes = list(dict.fromkeys(item_codes))
+	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, codes, allow_delivery=True)
+	for code in codes:
+		require_read("Item", code)
+	return codes, profile
+
+
+def _stock_quantities(codes, profile):
+	quantities = _get_actual_qty_map(codes, profile.warehouse) or dict.fromkeys(codes)
+	for code, bundle in _get_product_bundle_map(codes, profile.warehouse).items():
+		if bundle["available_qty"] is not None:
+			quantities[code] = bundle["available_qty"]
+	return quantities
+
+
+def get_stock_quantities(item_codes, pos_profile):
+	"""Live, stock-UOM quantities only. The till cannot choose another warehouse."""
+	return _stock_quantities(*_stock_request(item_codes, pos_profile))
+
+
+def checkout_item_facts(item_codes, pos_profile, customer=None, price_list=None):
+	"""Fresh stock and UOM prices for the pre-submit check, not a catalogue search."""
+	codes, profile = _stock_request(item_codes, pos_profile)
+	if customer:
+		require_read("Customer", customer)
+	# Never mutate the cached POS Profile to apply a transaction's customer.
+	context = frappe._dict(profile.as_dict())
+	context.customer = customer or profile.customer
+	price_list = resolve_price_list(profile, customer=context.customer, requested_price_list=price_list)
+	quantities = _stock_quantities(codes, profile)
+	rates = _get_uom_rate_map(codes, price_list, context.customer)
+	result = []
+	for code in codes:
+		item = frappe.get_cached_doc("Item", code)
+		if item.get("is_fixed_asset"):
+			frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(code))
+		item_rates = rates.get(code, {})
+		rate = item_rates.get(item.sales_uom or item.stock_uom)
+		if rate is None:
+			rate = _get_rate(code, context, price_list)
+		uoms = [
+			{"uom": row.uom, "conversion_factor": row.conversion_factor, "rate": item_rates.get(row.uom)}
+			for row in item.get("uoms", [])
+		]
+		row = item_to_dict(item, rate=rate, uoms=uoms, actual_qty=quantities[code])
+		result.append(
+			{
+				key: row[key]
+				for key in (
+					"item_code",
+					"item_name",
+					"actual_qty",
+					"is_stock_item",
+					"allow_negative_stock",
+					"stock_uom",
+					"uoms",
+					"rate",
+					"price_list_rate",
+				)
+			}
+		)
+	return result
+
+
 def get_item_details_for_pos(item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
 	validate_retail_items(profile, [item_code], allow_delivery=True)

@@ -914,8 +914,6 @@ def checkout(session, pos_profile, fingerprint, payments=None, *, _walkout_reaso
 		and not workflow
 		and not kiosk
 		and _walkout_reason is None
-		and not gateway_links
-		and not any(row.get("gateway_payment_link") for row in tenders)
 		and get_queue_limits(profile)["enabled"]
 	)
 	if queue:

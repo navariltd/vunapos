@@ -21,8 +21,7 @@ import {
   navigateToPosPage,
   useNavigationStore,
 } from "../../lib/stores/navigationStore";
-import { autoPrintCheckoutReceipt } from "../../services/checkoutPrinting";
-import { printHtml } from "../../lib/printHtml";
+import { autoPrintCheckoutReceipt, printCheckoutReceiptInBrowser } from "../../services/checkoutPrinting";
 import {
   resolveBarcode,
   getItemDetails,
@@ -67,7 +66,7 @@ import { useGatewayPayments } from "./hooks/useGatewayPayments";
 import { useConfigurationRealtime } from "./hooks/useConfigurationRealtime";
 import { useCheckoutQueueRealtime } from "./hooks/useCheckoutQueueRealtime";
 import { useCustomerLoyalty } from "./hooks/useCustomerLoyalty";
-import { getActiveCustomer, getCartLineId, useCartStore } from "./stores/cartStore";
+import { getActiveCustomer, getCartLineId, refreshSoldItemStock, useCartStore } from "./stores/cartStore";
 import { useUiFeedbackStore } from "./stores/uiFeedbackStore";
 import { hydrate } from "../../lib/cacheEngine";
 import type { OrderType } from "../../components/layout/Header";
@@ -139,7 +138,15 @@ export function POSHomePage({
   });
   const [itemSearchQuery, setItemSearchQuery] = useState("");
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const openingCheckout = useRef(false);
+  const openingCheckout = useRef<AbortController | null>(null);
+  const [validatingCheckout, setValidatingCheckout] = useState(false);
+  useEffect(() => () => openingCheckout.current?.abort(), []);
+  const closeCheckout = () => {
+    openingCheckout.current?.abort();
+    openingCheckout.current = null;
+    setIsCheckoutOpen(false);
+    setValidatingCheckout(false);
+  };
   const [lastAddedLine, setLastAddedLine] = useState<string>();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
@@ -425,39 +432,28 @@ export function POSHomePage({
     }
   });
 
+  const queueBalances = useFrappePostCall(vunaMethods.getStockBalances);
+  const queueBatch = useRef<{codes: Set<string>; recover: boolean; timer?: ReturnType<typeof setTimeout>}>({ codes: new Set(), recover: false });
+  useEffect(() => () => {
+    clearTimeout(queueBatch.current.timer);
+    queueBatch.current = { codes: new Set(), recover: false };
+  }, [bootstrap.data?.pos_profile]);
   useCheckoutQueueRealtime((event) => {
     if (event.pos_profile !== bootstrap.data?.pos_profile) return;
-    if (event.status === "Queued") {
-      void hydrate(event.pos_profile).catch((refreshError) => {
-        console.error(
-          "Unable to refresh stock after queued checkout",
-          refreshError,
-        );
-      });
-      return;
+    if (event.status !== "Processing" && event.pos_profile) {
+      const batch = queueBatch.current;
+      for (const code of event.item_codes ?? []) batch.codes.add(code);
+      if (!event.item_codes?.length) batch.recover = true; // Older workers don't supply item codes.
+      if (!batch.timer) batch.timer = setTimeout(() => {
+        queueBatch.current = { codes: new Set(), recover: false };
+        if (batch.recover) {
+          void hydrate(event.pos_profile).catch(err => console.error("Queue stock recovery failed", err));
+        } else {
+          refreshSoldItemStock([...batch.codes], event.pos_profile, { getStockBalances: queueBalances.call });
+        }
+      }, 100);
     }
     if (event.status === "Submitted") {
-      void (async () => {
-        try {
-          await hydrate(event.pos_profile);
-          const cartState = useCartStore.getState();
-          if (cartState.selectedPriceList) {
-            await cartActions.refreshPriceListPricing(
-              cartState.selectedPriceList,
-            );
-          } else {
-            const customer = getActiveCustomer(cartState);
-            if (customer) await cartActions.refreshCustomerPricing(customer);
-            else if (cartState.invoice?.items.length)
-              await cartActions.refreshCartConfiguration();
-          }
-        } catch (refreshError) {
-          console.error(
-            "Unable to refresh stock after queued checkout",
-            refreshError,
-          );
-        }
-      })();
       customerLoyalty.refresh();
       showToast({
         type: "info",
@@ -476,12 +472,6 @@ export function POSHomePage({
       return;
     }
     if (event.status === "Cancelled") {
-      void hydrate(event.pos_profile).catch((refreshError) => {
-        console.error(
-          "Unable to refresh stock after queued checkout cancellation",
-          refreshError,
-        );
-      });
       showToast({
         type: "info",
         message: `Queued invoice ${event.invoice_name} was cancelled.`,
@@ -777,10 +767,15 @@ export function POSHomePage({
       });
       return;
     }
+    const request = new AbortController();
+    openingCheckout.current = request;
+    setValidatingCheckout(true);
+    setIsCheckoutOpen(true);
     try {
-      openingCheckout.current = true;
-      const validated = await cartActions.validateCart(effectiveOrderType);
+      const validated = await cartActions.validateCart(effectiveOrderType, request.signal);
+      if (request.signal.aborted) return;
       if (!validated) {
+        setIsCheckoutOpen(false);
         showToast({
           type: "error",
           message: "Add at least one item before checkout.",
@@ -788,8 +783,9 @@ export function POSHomePage({
         return;
       }
       setIsCartOpen(false);
-      setIsCheckoutOpen(true);
     } catch (error) {
+      if (request.signal.aborted) return;
+      setIsCheckoutOpen(false);
       showToast({
         type: "error",
         message:
@@ -798,7 +794,10 @@ export function POSHomePage({
             : "Unable to validate this cart with the server.",
       });
     } finally {
-      openingCheckout.current = false;
+      if (!request.signal.aborted && openingCheckout.current === request) {
+        openingCheckout.current = null;
+        setValidatingCheckout(false);
+      }
     }
   };
 
@@ -997,24 +996,18 @@ export function POSHomePage({
       if (bootstrap.data?.require_pin_before_every_sale) {
         onLockSalesperson?.();
       }
-      void handleSelectCustomer(undefined, false);
+      if (selectedPriceList || activeCustomerName !== defaultCustomer?.customer) {
+        // Restore default pricing only if this sale actually changed the context.
+        void handleSelectCustomer(undefined, false);
+      } else {
+        setPinChoice(null);
+        setSelectedCustomer(undefined);
+        setShippingAddressName("");
+      }
       if (result?.invoice) {
         const queued =
           result.invoice.queue_status === "Queued" ||
           result.invoice.queue_status === "Processing";
-        if (queued && bootstrap.data?.pos_profile) {
-          // Reservations are created before the queue response is returned. Refresh
-          // immediately so the catalogue shows sellable stock (physical minus
-          // active reservations) without waiting for final invoice submission.
-          try {
-            await hydrate(bootstrap.data.pos_profile);
-          } catch (refreshError) {
-            console.error(
-              "Unable to refresh stock after queued checkout",
-              refreshError,
-            );
-          }
-        }
         customerLoyalty.refresh();
         showToast({
           type: queued ? "queued" : "submitted",
@@ -1029,8 +1022,9 @@ export function POSHomePage({
           .catch((error: unknown) => {
             setPageError(`Auto-print could not confirm delivery for ${result.invoice.name}. ${error instanceof Error ? error.message : ""} Check the printer and use Print receipt in Sales History once submitted.`);
           });
-      } else if (result?.printPayload) {
-        printHtml(result.printPayload.html);
+      } else if (result) {
+        void printCheckoutReceiptInBrowser(result, bootstrap.data?.print_format)
+          .catch(() => setPageError(`Receipt for ${result.invoice.name} could not be printed. Reprint it from Sales History.`));
       }
     } catch (err) {
       customerLoyalty.refresh();
@@ -1373,6 +1367,7 @@ export function POSHomePage({
         defaultSaleType={bootstrap.data?.default_sale_type}
         error={pageError}
         isOpen={isCheckoutOpen}
+        validating={validatingCheckout}
         modesOfPayment={paymentModes}
         customerLoyalty={customerLoyalty.data}
           checkoutFields={bootstrap.data?.checkout_fields}
@@ -1382,7 +1377,7 @@ export function POSHomePage({
           if (handleClearCart(true)) setIsCheckoutOpen(false);
         }}
         onApplyDeliveryCharge={applyDeliveryCharge}
-        onClose={() => setIsCheckoutOpen(false)}
+        onClose={closeCheckout}
         onConfirm={handleCheckout}
         onHold={() => {
           void handleHoldCart().then((held) => {

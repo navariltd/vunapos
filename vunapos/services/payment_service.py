@@ -71,6 +71,7 @@ def receive_customer_payment(
 	*,
 	checkout=False,
 	restaurant_session=None,
+	claimed_checkout=None,
 ):
 	if not idempotency_key:
 		frappe.throw(_("An idempotency key is required"))
@@ -108,6 +109,8 @@ def receive_customer_payment(
 
 	amount = _amount(amount, _("Payment amount"))
 	payment_gateway = payment_mode_gateway(profile, mode_of_payment)
+	if claimed_checkout and gateway_payment_link and not payment_gateway:
+		frappe.throw(_("The gateway configured for this confirmed payment has changed."))
 	gateway_link = None
 	gateway_metadata = {}
 	if payment_gateway:
@@ -123,6 +126,7 @@ def receive_customer_payment(
 			currency=profile.currency,
 			precision=precision,
 			restaurant_session=restaurant_session if checkout else None,
+			claimed_checkout=claimed_checkout if gateway_payment_link else None,
 		)
 		amount = flt(gateway_link.amount, precision)
 		gateway_metadata = gateway_payment_metadata(gateway_link.name)
@@ -250,7 +254,7 @@ def receive_customer_payment(
 	doc.insert()
 	doc.submit()
 	if gateway_link:
-		consume_gateway_payment_links([gateway_link], doc)
+		consume_gateway_payment_links([gateway_link], doc, claimed_checkout=claimed_checkout)
 	return payment_entry_to_dict(doc)
 
 

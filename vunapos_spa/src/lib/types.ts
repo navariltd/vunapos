@@ -24,6 +24,7 @@ export type CachedItem = {
 	};
 	actual_qty?: number | null;
 	is_stock_item?: boolean | number;
+	bundle_items?: Array<{ item_code: string; qty: number; uom?: string | null }>;
 	allow_negative_stock?: boolean | number;
 	has_batch_no?: boolean | number;
 	has_serial_no?: boolean | number;

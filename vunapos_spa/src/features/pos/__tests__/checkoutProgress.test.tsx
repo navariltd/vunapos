@@ -54,6 +54,13 @@ function render(
 }
 
 describe("checkout progress and duplicate-click protection", () => {
+  it("mounts no payment or gateway controls before totals are confirmed", () => {
+    const html = render(vi.fn(), { validating: true, modesOfPayment: [{ mode_of_payment: "M-Pesa", payment_gateway: "Gateway" }] });
+    expect(html).toContain("Confirming totals");
+    expect(html).toContain("Back to cart");
+    expect(html).not.toContain("M-Pesa");
+    expect(mocks.confirm).toBeNull();
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     mocks.isMutating = false;

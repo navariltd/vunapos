@@ -1207,7 +1207,15 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 	def test_entry_checkout_consumes_gateway_link_on_receipt(self):
 		self._checkout_verified_gateway(True)
 
-	def _checkout_verified_gateway(self, via_entries):
+	@patch("frappe.enqueue")
+	def test_queued_gateway_posts_invoice_rows(self, enqueue):
+		self._checkout_verified_gateway(False, queued=True)
+
+	@patch("frappe.enqueue")
+	def test_queued_gateway_posts_payment_entry(self, enqueue):
+		self._checkout_verified_gateway(True, queued=True)
+
+	def _checkout_verified_gateway(self, via_entries, queued=False):
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()
 		gateway = self._ensure_payment_gateway()
@@ -1221,6 +1229,10 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			gateway, amount, frappe.db.get_value("POS Profile", profile, "currency")
 		)
 		link = self._make_gateway_payment_link(profile, mode, gateway, amount, source)
+		if queued:
+			frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+			frappe.db.set_value("POS Profile", profile, "vunapos_enable_background_submission", 1)
+			frappe.clear_document_cache("POS Profile", profile)
 		if via_entries:
 			frappe.db.set_value("POS Profile", profile, "vunapos_checkout_payment_entries", 1)
 			self.addCleanup(frappe.clear_document_cache, "POS Profile", profile)
@@ -1237,10 +1249,56 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		)
 
 		self.assertTrue(response["ok"], response)
+		expected_owner = invoice["name"]
+		if queued:
+			self.assertEqual(response["data"]["docstatus"], 0)
+			self.assertEqual(
+				frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_doctype"),
+				"VunaPOS Checkout",
+			)
+			other = create_invoice(pos_profile=profile)["data"]
+			add_item(other["doctype"], other["name"], item_code, 1)
+			reuse = checkout_invoice(
+				other["doctype"],
+				other["name"],
+				payments=[{"mode_of_payment": mode, "gateway_payment_link": link}],
+			)
+			self.assertFalse(reuse["ok"], reuse)
+			self.assertEqual(reuse["errors"][0]["code"], "GATEWAY_PAYMENT_ALREADY_CONSUMED")
+			rollback = frappe.db.rollback
+			with (
+				patch("frappe.db.commit", side_effect=lambda: frappe.db.savepoint("test_worker")),
+				patch(
+					"frappe.db.rollback",
+					side_effect=lambda: rollback(save_point="test_worker"),
+				),
+			):
+				with patch(
+					"vunapos.services.checkout_queue_service._validate_queue_stock",
+					side_effect=frappe.ValidationError("Test failure"),
+				):
+					result = process_queued_invoice("Sales Invoice", invoice["name"])
+				self.assertEqual(result["status"], "Failed")
+				self.assertEqual(
+					frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_doctype"),
+					"VunaPOS Checkout",
+				)
+				from vunapos.services.checkout_queue_service import retry_queued_invoice
+
+				retry_queued_invoice(profile, invoice["name"])
+				result = process_queued_invoice("Sales Invoice", invoice["name"])
+				self.assertEqual(result["status"], "Submitted", result)
+			if via_entries:
+				expected_owner = frappe.db.get_value(
+					"VunaPOS Checkout Tender", {"gateway_payment_link": link}, "payment_entry"
+				)
+				self.assertTrue(expected_owner)
+		elif via_entries:
+			expected_owner = response["data"]["payments"][0]["row_name"]
 		self.assertEqual(frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed"), 1)
 		self.assertEqual(
 			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_name"),
-			response["data"]["payments"][0]["row_name"] if via_entries else response["data"]["name"],
+			expected_owner,
 		)
 		self.assertEqual(
 			frappe.db.get_value("VunaPOS Gateway Payment Link", link, "consumed_by_doctype"),
@@ -1281,6 +1339,13 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertFalse(any(row["name"] == source.name for row in after_attach), after_attach)
 
 	def test_checkout_consumes_c2b_source_and_disables_ke_payment_entry_creation(self):
+		self._checkout_c2b_source()
+
+	@patch("frappe.enqueue")
+	def test_queued_c2b_source_is_only_reconciled_after_posting(self, enqueue):
+		self._checkout_c2b_source(queued=True)
+
+	def _checkout_c2b_source(self, queued=False):
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()
 		gateway = self._ensure_payment_gateway()
@@ -1300,6 +1365,10 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			currency=currency,
 			idempotency_key="consume-c2b-source",
 		)
+		if queued:
+			frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+			frappe.db.set_value("POS Profile", profile, "vunapos_enable_background_submission", 1)
+			frappe.clear_document_cache("POS Profile", profile)
 
 		response = checkout_invoice(
 			invoice["doctype"],
@@ -1309,6 +1378,12 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		)
 
 		self.assertTrue(response["ok"], response)
+		if queued:
+			self.assertEqual(response["data"]["docstatus"], 0)
+			self.assertFalse(source.reload().is_reconciled)
+			with patch("frappe.db.commit"):
+				result = process_queued_invoice(invoice["doctype"], invoice["name"])
+			self.assertEqual(result["status"], "Submitted", result)
 		source.reload()
 		self.assertEqual(source.docstatus, 1)
 		self.assertEqual(source.reference_doctype, response["data"]["doctype"])
@@ -1736,20 +1811,41 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertEqual(frappe.db.count("Sales Invoice", {"vunapos_idempotency_key": key}), 1)
 
 	def test_direct_cash_checkout_accepts_url_encoded_false_credit_flag(self):
+		from vunapos.dto.invoice import invoice_to_dict
+
 		profile = ensure_test_pos_profile()
 		item_code = ensure_test_item()
 		set_invoice_mode("Sales Invoice")
 
-		response = create_and_submit_invoice(
-			pos_profile=profile,
-			items=[{"item_code": item_code, "qty": 1}],
-			payments=[{"mode_of_payment": "Cash", "amount": 100}],
-			idempotency_key="url-encoded-false-credit-flag",
-			is_credit_sale="false",
-		)
+		with patch("vunapos.services.invoice_service.invoice_to_dict", wraps=invoice_to_dict) as serialize:
+			response = create_and_submit_invoice(
+				pos_profile=profile,
+				items=[{"item_code": item_code, "qty": 1}],
+				payments=[{"mode_of_payment": "Cash", "amount": 100}],
+				idempotency_key="url-encoded-false-credit-flag",
+				is_credit_sale="false",
+			)
 
 		self.assertTrue(response["ok"], response)
+		serialize.assert_called_once()
+		self.assertEqual(serialize.call_args.args[0].docstatus, 1)
 		self.assertFalse(response["data"]["is_credit_sale"])
+
+	def test_cart_draft_is_rolled_back_if_response_cannot_be_built(self):
+		from vunapos.services.invoice_service import create_invoice_from_cart as save_draft
+
+		set_invoice_mode("Sales Invoice")
+		key = frappe.generate_hash(length=16)
+		profile = ensure_test_pos_profile()
+		item = ensure_test_item()
+		with (
+			patch(
+				"vunapos.services.invoice_service.invoice_to_dict", side_effect=ValueError("response failed")
+			),
+			self.assertRaisesRegex(ValueError, "response failed"),
+		):
+			save_draft(pos_profile=profile, items=[{"item_code": item, "qty": 1}], idempotency_key=key)
+		self.assertFalse(frappe.db.exists("Sales Invoice", {"vunapos_idempotency_key": key}))
 
 	def test_direct_credit_checkout_accepts_url_encoded_true_credit_flag(self):
 		profile = ensure_test_pos_profile()

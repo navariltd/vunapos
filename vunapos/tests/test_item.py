@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from vunapos.api.item import get_template_variants, search_items
+from vunapos.api.item import get_checkout_items, get_stock_balances, get_template_variants, search_items
 from vunapos.tests.helpers import (
 	ensure_test_batch_item,
 	ensure_test_customer,
@@ -13,6 +13,35 @@ from vunapos.tests.helpers import (
 
 
 class TestVunaPOSItem(IntegrationTestCase):
+	def test_checkout_ledger_balances_match_native_single_item_reads(self):
+		from vunapos.services.invoice_service import _checkout_stock_balances, _get_actual_qty
+
+		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())
+		codes = [ensure_test_stock_item(), ensure_test_sales_uom_item()]
+		self.assertEqual(
+			_checkout_stock_balances(codes, profile.warehouse),
+			{code: _get_actual_qty(code, profile.warehouse) for code in codes},
+		)
+
+	def test_checkout_stock_snapshot_matches_item_details(self):
+		from vunapos.services.item_service import get_item_details_for_pos
+
+		profile = ensure_test_pos_profile()
+		codes = [ensure_test_item(), ensure_test_stock_item()]
+		result = get_stock_balances(profile, [*codes, codes[0]])
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(
+			result["data"], {code: get_item_details_for_pos(code, profile)["actual_qty"] for code in codes}
+		)
+		self.assertFalse(get_stock_balances(profile, codes * 101)["ok"])
+		codes.append(ensure_test_sales_uom_item())
+		facts = get_checkout_items(profile, [*codes, codes[0]])
+		self.assertTrue(facts["ok"], facts)
+		self.assertEqual([row["item_code"] for row in facts["data"]], codes)
+		for row in facts["data"]:
+			full = get_item_details_for_pos(row["item_code"], profile)
+			self.assertEqual(row, {key: full[key] for key in row})
+
 	def test_retail_profile_item_group_scope(self):
 		from vunapos.services.invoice_service import validate_cart_items
 		from vunapos.services.item_service import get_item_details_for_pos, resolve_scanned_barcode
@@ -39,6 +68,8 @@ class TestVunaPOSItem(IntegrationTestCase):
 		profile.set("item_groups", [{"item_group": parent.name}])
 		profile.insert()
 		self.assertEqual(get_pos_bootstrap(profile.name)["items"], [])
+		self.assertFalse(get_stock_balances(profile.name, [item.name])["ok"])
+		self.assertFalse(get_checkout_items(profile.name, [item.name])["ok"])
 		for query in (item.item_name, "VUNA-POS-BARCODE"):
 			response = search_items(query=query, pos_profile=profile.name)
 			self.assertTrue(response["ok"], response)

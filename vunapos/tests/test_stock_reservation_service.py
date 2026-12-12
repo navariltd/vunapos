@@ -6,7 +6,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, nowdate
 
-from vunapos.services.invoice_service import create_invoice_from_cart
+from vunapos.services.invoice_service import _checkout_stock_balances, create_invoice_from_cart
 from vunapos.services.stock_reservation_service import (
 	create_invoice_stock_reservations,
 	release_invoice_stock_reservations,
@@ -50,9 +50,14 @@ class TestVunaPOSStockReservationService(IntegrationTestCase):
 
 	def test_reserves_stock_against_exact_sales_invoice_item(self):
 		doc = self._draft(qty=2)
+		codes = [self.item_code, ensure_test_stock_item("_Test Other Checkout Item")]
+		initial = _checkout_stock_balances(codes, self.profile.warehouse)
 
 		reservations = create_invoice_stock_reservations(doc)
 
+		after = _checkout_stock_balances(codes, self.profile.warehouse)
+		self.assertEqual(after[self.item_code], initial[self.item_code] - 2)
+		self.assertEqual(after[codes[1]], initial[codes[1]])
 		self.assertEqual(len(reservations), 1)
 		sre = frappe.get_doc("Stock Reservation Entry", reservations[0])
 		self.assertEqual(sre.docstatus, 1)

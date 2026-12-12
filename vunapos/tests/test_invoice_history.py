@@ -13,6 +13,7 @@ from vunapos.services.invoice_history_service import (
 	_sales_order_status,
 	get_invoice_details,
 	get_invoice_history,
+	receipt_status,
 )
 from vunapos.services.invoice_return_service import (
 	create_invoice_return,
@@ -45,6 +46,10 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 
 	def test_lists_submitted_vunapos_invoice_in_current_shift(self):
 		invoice = create_invoice_with_item("Sales Invoice")
+		self.assertEqual(
+			receipt_status(self.profile, invoice["name"], "Sales Invoice"),
+			{"docstatus": 0, "queue_status": None},
+		)
 		amount = invoice["totals"]["rounded_total"] or invoice["totals"]["grand_total"]
 		mode = frappe.get_doc("POS Profile", self.profile).get("payments")[0].mode_of_payment
 		response = checkout_invoice(

@@ -42,6 +42,39 @@ async function setup(openGateway = true) {
   return { node, button, input, type, confirm, initiate, attach, pending };
 }
 
+it("only mounts the payment form after validation and accepts Back while waiting", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  // jsdom doesn't implement the browser's modal top layer.
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperties(proto, {
+    showModal: { configurable: true, value() { this.setAttribute("open", ""); } },
+    close: { configurable: true, value() { this.removeAttribute("open"); } },
+  });
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+    node.remove();
+  };
+  const onClose = vi.fn(), onConfirm = vi.fn(), initiate = vi.fn();
+  const render = (validating: boolean) => act(async () => root.render(<CheckoutDialog isOpen validating={validating}
+    presentation={{ invoice: { name: "Draft", doctype: "Sales Invoice", items: [], totals: { grand_total: 100 } } as unknown as InvoiceDTO, isSubmitting: false }}
+    modesOfPayment={[{ mode_of_payment: "Mobile", payment_gateway: "Gateway" }]} onInitiateGatewayPayment={initiate}
+    onConfirm={onConfirm} onClear={vi.fn()} onClose={onClose} onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
+  await render(true);
+  expect(node.querySelector("dialog[open]")).not.toBeNull();
+  expect(node.querySelector("[data-checkout-payment]")).toBeNull();
+  await act(async () => node.querySelector("button")!.click());
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(initiate).not.toHaveBeenCalled();
+  expect(onConfirm).not.toHaveBeenCalled();
+  await render(false);
+  expect(node.querySelector("[data-checkout-payment]")).not.toBeNull();
+});
+
 it("jumps directly to payment rows, preserving a split without prompting or submitting", async () => {
   const { node, confirm, initiate } = await setup(false);
   const press = async (key: string) => act(async () => {

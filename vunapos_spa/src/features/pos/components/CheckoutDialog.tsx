@@ -51,6 +51,7 @@ import { WalkInPinPrompt } from "./WalkInPinPrompt";
 import { kraPin } from "../kraPin";
 
 type CheckoutDialogProps = {
+  validating?: boolean;
   walkInPin?: { value: string | null; choose: (pin: string) => void };
   presentation?: { invoice: InvoiceDTO | null; isSubmitting: boolean };
   hideCartActions?: boolean;
@@ -150,10 +151,30 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
 }
 
 export function CheckoutDialog(props: CheckoutDialogProps) {
+  if (props.isOpen && props.validating) return <PendingCheckout onBack={props.onClose} />;
   const gate = props.customer?.is_walkin ? props.walkInPin : undefined;
   if (props.isOpen && gate && gate.value === null)
     return <WalkInPinPrompt onChoose={gate.choose} onBack={props.onClose} />;
   return <PaymentDialog {...props} />;
+}
+
+function PendingCheckout({ onBack }: { onBack: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label="Checkout" onCancel={event => { event.preventDefault(); onBack(); }}
+      className="m-auto w-[min(24rem,95vw)] rounded-lg border border-outline-variant bg-surface p-5 text-on-surface backdrop:bg-black/30">
+      <h2 className="text-lg font-semibold">Checkout</h2>
+      <p role="status" className="my-4 flex items-center gap-2 text-sm text-on-surface-variant">
+        <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> Confirming totals…
+      </p>
+      <Button variant="secondary" onClick={onBack}>Back to cart</Button>
+    </dialog>
+  );
 }
 
 function PaymentDialog({

@@ -54,8 +54,8 @@ export function useCartActions() {
 			removeCartItem: (rowName: string, managerPinToken?: string) => removeCartItemAction(rowName, api, managerPinToken),
 			listHeld: () => listHeldAction(api),
 			clearCart: (managerPinToken?: string) => clearCartAction(api, managerPinToken),
-				validateCart: (invoiceDoctype?: "Sales Invoice" | "Sales Order") =>
-					validateCartAction(api, invoiceDoctype),
+			validateCart: (invoiceDoctype?: "Sales Invoice" | "Sales Order", signal?: AbortSignal) =>
+				validateCartAction(api, invoiceDoctype, signal),
 			previewLoyaltyRedemption: (loyaltyPoints: number) => previewLoyaltyRedemptionAction(loyaltyPoints, api),
 			refreshCartConfiguration: () => refreshCartConfigurationAction(api),
 			refreshCustomerPricing: (customer: CustomerDTO | null | undefined) =>

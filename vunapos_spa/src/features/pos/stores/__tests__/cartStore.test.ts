@@ -46,6 +46,8 @@ function makeApi(overrides: Partial<CartApi> = {}): CartApi {
 	return {
 		addItem: reject,
 		getItemDetails: reject,
+		getCheckoutItems: reject,
+		getStockBalances: vi.fn().mockResolvedValue({}),
 		searchItems: reject,
 		resolveBarcode: reject,
 		getItemBatches: reject,
@@ -898,6 +900,28 @@ describe("refreshCustomerPricing", () => {
 });
 
 describe("refreshPriceListPricing", () => {
+	it("joins an identical live cart preview, but revalidates after it settles", async () => {
+		vi.useFakeTimers();
+		try {
+			useCartStore.setState({ defaultCustomer: CUSTOMER });
+			let finish!: (value: unknown) => void;
+			const previewInvoice = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+			const api = makeApi({ previewInvoice });
+			await useCartStore.getState().addCartItem(makeItem(), api);
+			const invoice = useCartStore.getState().invoice;
+			await vi.advanceTimersByTimeAsync(120);
+			expect(previewInvoice).toHaveBeenCalledTimes(1);
+			const validation = useCartStore.getState().validateCart(api, "Sales Invoice");
+			expect(previewInvoice).toHaveBeenCalledTimes(1);
+			finish(invoice);
+			await validation;
+			previewInvoice.mockResolvedValue(invoice);
+			await useCartStore.getState().validateCart(api, "Sales Invoice");
+			expect(previewInvoice).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it("keeps the selected list on a subsequent optimistic cart addition", async () => {
 		useCartStore.setState({ selectedPriceList: "Retail" });
 		await useCartStore.getState().addCartItem(
@@ -909,6 +933,32 @@ describe("refreshPriceListPricing", () => {
 			selling_price_list: "Retail",
 			items: [{ rate: 80, price_list_rate: 80 }],
 		});
+	});
+
+	it("does not apply a preview that returned after the cashier changed the price list", async () => {
+		useCartStore.setState({ defaultCustomer: CUSTOMER });
+		await useCartStore.getState().addCartItem(makeItem(), makeApi());
+		const invoice = useCartStore.getState().invoice;
+		let finish!: (invoice: unknown) => void;
+		const previewInvoice = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+		const validation = useCartStore.getState().validateCart(makeApi({ previewInvoice }));
+		useCartStore.setState({ selectedPriceList: "Retail" });
+		finish(invoice);
+		await expect(validation).rejects.toThrow("cart changed");
+		expect(useCartStore.getState().invoice).toBe(invoice);
+	});
+
+	it("leaves the cart intact when the cashier goes back before totals arrive", async () => {
+		await useCartStore.getState().addCartItem(makeItem(), makeApi());
+		const original = useCartStore.getState().invoice;
+		const request = new AbortController();
+		let finish!: (invoice: unknown) => void;
+		const previewInvoice = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+		const checking = useCartStore.getState().validateCart(makeApi({ previewInvoice }), "Sales Invoice", request.signal);
+		request.abort();
+		finish(original);
+		await expect(checking).resolves.toBeNull();
+		expect(useCartStore.getState().invoice).toBe(original);
 	});
 
 	it("delegates customer-default resolution to ERPNext when no manual override is active", async () => {
@@ -1150,7 +1200,7 @@ describe("submitCart", () => {
 		await useCartStore.getState().submitCart(
 			[{ mode_of_payment: "Cash", amount: 100 }], null, "idem-batches",
 			makeApi({
-				getItemDetails: vi.fn().mockResolvedValue(makeItem()),
+				getCheckoutItems: vi.fn().mockResolvedValue([makeItem()]),
 				createAndSubmitInvoice,
 				renderInvoice: vi.fn().mockRejectedValue(new Error("no print")),
 			}), true,
@@ -1203,17 +1253,22 @@ describe("submitCart", () => {
 			html: "<html>receipt</html>",
 		});
 
+		let releaseStock!: (value: Record<string, number>) => void;
+		const getStockBalances = vi.fn(() => new Promise<Record<string, number>>(resolve => { releaseStock = resolve; }));
 		const result = await useCartStore
 			.getState()
 			.submitCart([{ mode_of_payment: "Cash", amount: 100 }], null, "idem-1", makeApi({
-				getItemDetails: vi.fn().mockResolvedValue(makeItem({ actual_qty: 4 })), createAndSubmitInvoice, renderInvoice,
+				getCheckoutItems: vi.fn().mockResolvedValue([makeItem({ actual_qty: 4 })]), getStockBalances, createAndSubmitInvoice, renderInvoice,
 			}), true);
 
 		expect(result?.invoice.name).toBe("ACC-SINV-0001");
 		expect(result?.invoice.docstatus).toBe(1);
-		expect(result?.printPayload?.html).toContain("receipt");
+		expect(result?.renderBrowserReceipt).toBe(true);
+		expect(renderInvoice).not.toHaveBeenCalled();
 		expect(useCartStore.getState().invoice).toBeNull();
-		expect((await db.items.get("ITEM-1"))?.actual_qty).toBe(4);
+		await vi.waitFor(() => expect(getStockBalances).toHaveBeenCalledWith({ pos_profile: "Profile-1", item_codes: ["ITEM-1"] }));
+		releaseStock({ "ITEM-1": 4 });
+		await vi.waitFor(async () => expect((await db.items.get("ITEM-1"))?.actual_qty).toBe(4));
 		expect(createAndSubmitInvoice).toHaveBeenCalledWith(expect.objectContaining({ idempotency_key: "idem-1" }));
 	});
 
@@ -1224,7 +1279,7 @@ describe("submitCart", () => {
 			null,
 			"idem-queued",
 			makeApi({
-				getItemDetails: vi.fn().mockResolvedValue(makeItem({ actual_qty: 4 })),
+				getCheckoutItems: vi.fn().mockResolvedValue([makeItem({ actual_qty: 4 })]),
 				createAndSubmitInvoice: vi.fn().mockResolvedValue({
 					doctype: "Sales Invoice",
 					name: "ACC-SINV-QUEUED-1",
@@ -1251,7 +1306,7 @@ describe("submitCart", () => {
 
 		await useCartStore.getState().submitCart(
 			[], null, "idem-credit", makeApi({
-				getItemDetails: vi.fn().mockResolvedValue(makeItem()),
+				getCheckoutItems: vi.fn().mockResolvedValue([makeItem()]),
 				createAndSubmitInvoice,
 				renderInvoice: vi.fn().mockRejectedValue(new Error("no print")),
 			}), true, true, "2026-08-28",
@@ -1277,7 +1332,7 @@ describe("submitCart", () => {
 			null,
 			"idem-order",
 			makeApi({
-				getItemDetails: vi.fn().mockResolvedValue(makeItem()),
+				getCheckoutItems: vi.fn().mockResolvedValue([makeItem()]),
 				createAndSubmitInvoice,
 				createAndSubmitSalesOrder,
 				renderInvoice,
@@ -1309,7 +1364,7 @@ describe("submitCart", () => {
 			useCartStore.getState().submitCart(
 				[{ mode_of_payment: "Cash", amount: 100 }], null, "idem-1",
 				makeApi({
-					getItemDetails: vi.fn().mockResolvedValue(makeItem()),
+					getCheckoutItems: vi.fn().mockResolvedValue([makeItem()]),
 					createAndSubmitInvoice: vi.fn().mockRejectedValue(new Error("Totals do not match")),
 				}), true,
 			),
@@ -1325,9 +1380,22 @@ describe("submitCart", () => {
 		expect(useCartStore.getState().invoice).not.toBeNull();
 	});
 
+	it("checks multiple items in one batch and cannot submit a partially verified cart", async () => {
+		await useCartStore.getState().addCartItem(makeItem({ item_code: "ITEM-2" }), makeApi());
+		const getCheckoutItems = vi.fn().mockResolvedValue([makeItem()]);
+		const createAndSubmitInvoice = vi.fn();
+		await expect(useCartStore.getState().submitCart(
+			[{ mode_of_payment: "Cash", amount: 200 }], null, "missing-item",
+			makeApi({ getCheckoutItems, createAndSubmitInvoice }), true,
+		)).rejects.toThrow("Could not verify stock for ITEM-2");
+		expect(getCheckoutItems).toHaveBeenCalledTimes(1);
+		expect(getCheckoutItems.mock.calls[0][0].item_codes.sort()).toEqual(["ITEM-1", "ITEM-2"]);
+		expect(createAndSubmitInvoice).not.toHaveBeenCalled();
+	});
+
 	it("refreshes stock before online checkout and preserves a rejected sale", async () => {
-		const getItemDetails = vi.fn().mockResolvedValue(
-			makeItem({ is_stock_item: 1, actual_qty: 0, allow_negative_stock: 0 }),
+		const getCheckoutItems = vi.fn().mockResolvedValue(
+			[makeItem({ is_stock_item: 1, actual_qty: 0, allow_negative_stock: 0 })],
 		);
 		useCartStore.setState({ defaultCustomer: CUSTOMER });
 		await useCartStore.getState().addCartItem(
@@ -1342,13 +1410,13 @@ describe("submitCart", () => {
 					[{ mode_of_payment: "Cash", amount: 100 }],
 					null,
 					"idem-stock",
-					makeApi({ getItemDetails }),
+					makeApi({ getCheckoutItems }),
 					true,
 				),
 		).rejects.toThrow(/Available quantity is 0/);
 
-		expect(getItemDetails).toHaveBeenCalledWith({
-			item_code: "ITEM-1",
+		expect(getCheckoutItems).toHaveBeenCalledWith({
+			item_codes: ["ITEM-1"],
 			pos_profile: "Profile-1",
 			customer: "CUST-1",
 		});
@@ -1356,7 +1424,7 @@ describe("submitCart", () => {
 	});
 
 	it("does not refresh or validate stock for an online Sales Order checkout", async () => {
-		const getItemDetails = vi.fn().mockRejectedValue(new Error("stock refresh should not run"));
+		const getCheckoutItems = vi.fn().mockRejectedValue(new Error("stock refresh should not run"));
 		const createAndSubmitSalesOrder = vi.fn().mockResolvedValue({
 			doctype: "Sales Order", name: "SAL-ORD-STOCK-1", docstatus: 1, items: [], totals: {},
 		});
@@ -1378,7 +1446,7 @@ describe("submitCart", () => {
 			[{ mode_of_payment: "Cash", amount: 100 }],
 			null,
 			"idem-so-stock",
-			makeApi({ getItemDetails, createAndSubmitSalesOrder }),
+			makeApi({ getCheckoutItems, createAndSubmitSalesOrder }),
 			true,
 			false,
 			undefined,
@@ -1389,9 +1457,11 @@ describe("submitCart", () => {
 			"Sales Order",
 		);
 
-		expect(getItemDetails).not.toHaveBeenCalled();
+		expect(getCheckoutItems).not.toHaveBeenCalled();
 		expect(createAndSubmitSalesOrder).toHaveBeenCalled();
 		expect(result?.invoice.doctype).toBe("Sales Order");
+		expect(result?.renderBrowserReceipt).toBe(true);
+		expect(useCartStore.getState().invoice).toBeNull();
 	});
 
 	it("revalidates stock after switching a Sales Order cart to Invoice", async () => {
@@ -1401,18 +1471,18 @@ describe("submitCart", () => {
 			makeApi(),
 		);
 		useCartStore.setState({ transactionOrderType: "Sales Invoice" });
-		const getItemDetails = vi.fn().mockResolvedValue(
-			makeItem({ is_stock_item: 1, actual_qty: 0, allow_negative_stock: 0 }),
+		const getCheckoutItems = vi.fn().mockResolvedValue(
+			[makeItem({ is_stock_item: 1, actual_qty: 0, allow_negative_stock: 0 })],
 		);
 
 		await expect(useCartStore.getState().submitCart(
 			[{ mode_of_payment: "Cash", amount: 100 }],
 			null,
 			"idem-switched-invoice",
-			makeApi({ getItemDetails }),
+			makeApi({ getCheckoutItems }),
 			true,
 		)).rejects.toThrow(/Available quantity is 0/);
-		expect(getItemDetails).toHaveBeenCalledWith(expect.objectContaining({ item_code: "ITEM-1" }));
+		expect(getCheckoutItems).toHaveBeenCalledWith(expect.objectContaining({ item_codes: ["ITEM-1"] }));
 	});
 
 	it("checks out a held/source-tracked invoice through the server", async () => {
