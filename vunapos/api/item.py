@@ -1,8 +1,10 @@
 import frappe
 
 from vunapos.services.item_service import (
+	checkout_item_facts,
 	get_item_details_for_pos,
 	get_product_bundle_details,
+	get_stock_quantities,
 	resolve_scanned_barcode,
 )
 from vunapos.services.item_service import (
@@ -30,6 +32,24 @@ def search_items(
 				limit=limit,
 			)
 		)
+	except Exception as exc:
+		return failure(str(exc), code=exc.__class__.__name__)
+
+
+@frappe.whitelist()
+def get_checkout_items(
+	pos_profile: str, item_codes: list[str], customer: str | None = None, price_list: str | None = None
+):
+	try:
+		return success(checkout_item_facts(item_codes, pos_profile, customer, price_list))
+	except Exception as exc:
+		return failure(str(exc), code=exc.__class__.__name__)
+
+
+@frappe.whitelist()
+def get_stock_balances(pos_profile: str, item_codes: list[str]):
+	try:
+		return success(get_stock_quantities(item_codes, pos_profile))
 	except Exception as exc:
 		return failure(str(exc), code=exc.__class__.__name__)
 

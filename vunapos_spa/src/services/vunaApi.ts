@@ -76,6 +76,8 @@ export const vunaMethods = {
 	searchItems: "vunapos.api.item.search_items",
 	resolveBarcode: "vunapos.api.item.resolve_barcode",
 	getItemDetails: "vunapos.api.item.get_item_details",
+	getStockBalances: "vunapos.api.item.get_stock_balances",
+	getCheckoutItems: "vunapos.api.item.get_checkout_items",
 	getProductBundle: "vunapos.api.item.get_product_bundle",
 	getTemplateVariants: "vunapos.api.item.get_template_variants",
 	getItemBatches: "vunapos.api.batch.get_item_batches",
@@ -299,6 +301,16 @@ export function getItemDetails(
 	params: { item_code: string; pos_profile?: string; customer?: string; price_list?: string },
 ) {
 	return callAndUnwrap<ItemDTO>(call, params);
+}
+
+export function getStockBalances(call: FrappeCall, posProfile: string, codes: string[]) {
+	return callAndUnwrap<Record<string, number | null>>(call, { pos_profile: posProfile, item_codes: codes });
+}
+
+export function getCheckoutItems(call: FrappeCall, params: {
+	pos_profile?: string; item_codes: string[]; customer?: string; price_list?: string;
+}) {
+	return callAndUnwrap<ItemDTO[]>(call, params);
 }
 
 export function getProductBundle(

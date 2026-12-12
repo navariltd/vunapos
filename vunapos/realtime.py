@@ -180,6 +180,7 @@ def publish_checkout_queue_change(doc: Document) -> None:
 			"status": queue.status,
 			"attempts": cint(queue.attempts),
 			"error": queue.last_error or "",
+			"item_codes": sorted({row.item_code for row in doc.get("items") or [] if row.item_code}),
 		},
 		user=cashier,
 		after_commit=True,
