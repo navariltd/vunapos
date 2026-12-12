@@ -215,6 +215,22 @@ def _sync_profile_pricing_fields(doc, profile, requested_price_list=None):
 	return doc
 
 
+def _apply_new_doc_defaults(doc, profile, requested_price_list):
+	"""Keep authorised pricing when ERPNext populates the customer's other defaults."""
+	scope = (doc.customer, doc.get("vunapos_service_type"))
+	_sync_profile_pricing_fields(doc, profile, requested_price_list)
+	if not hasattr(doc, "set_missing_values"):
+		return
+	fields = ("selling_price_list", "currency", "taxes_and_charges", "ignore_pricing_rule")
+	pricing = {field: doc.get(field) for field in fields}
+	doc.set_missing_values()
+	if scope != (doc.customer, doc.get("vunapos_service_type")):
+		_sync_profile_pricing_fields(doc, profile, requested_price_list)
+	else:
+		for field, value in pricing.items():
+			_set_if_has_field(doc, field, value)
+
+
 def _sync_invoice_item_pricing(doc, profile):
 	for row in doc.get("items", []):
 		details = _get_item_row(
@@ -1158,15 +1174,7 @@ def _build_invoice_doc(
 	_set_if_has_field(doc, "pos_profile", profile.name)
 	_set_if_has_field(doc, "disable_rounded_total", profile.get("disable_rounded_total"))
 	_set_if_has_field(doc, "vunapos_service_type", service_type or None)
-	_sync_profile_pricing_fields(doc, profile, price_list)
-	# Populate ERPNext customer defaults (customer group, territory, and related
-	# context) before item pricing rules are evaluated for the first cart row.
-	if hasattr(doc, "set_missing_values"):
-		doc.set_missing_values()
-	# ERPNext applies the customer's default Price List in set_missing_values().
-	# Reapply the validated cashier override afterwards so a transaction-level
-	# selection is not silently replaced by the customer's default.
-	_sync_profile_pricing_fields(doc, profile, price_list)
+	_apply_new_doc_defaults(doc, profile, price_list)
 	_populate_customer_pricing_context(doc, customer)
 	_set_if_has_field(doc, VUNAPOS_FIELD, 1)
 	_set_if_has_field(doc, HELD_FIELD, 0)
@@ -1205,12 +1213,7 @@ def _build_sales_order_doc(
 	_set_if_has_field(doc, "disable_rounded_total", profile.get("disable_rounded_total"))
 	_set_if_has_field(doc, "vunapos_pos_profile", profile.name)
 	_set_if_has_field(doc, "vunapos_service_type", service_type or None)
-	_sync_profile_pricing_fields(doc, profile, price_list)
-	if hasattr(doc, "set_missing_values"):
-		doc.set_missing_values()
-	# See _build_invoice_doc(): customer defaults must not override a validated
-	# transaction-level Price List selection.
-	_sync_profile_pricing_fields(doc, profile, price_list)
+	_apply_new_doc_defaults(doc, profile, price_list)
 	_set_if_has_field(doc, VUNAPOS_FIELD, 1)
 	_set_if_has_field(doc, IDEMPOTENCY_FIELD, None)
 	_reset_invoice_totals(doc)

@@ -838,21 +838,37 @@ export const useCartStore = create<CartStore>((set, get) => {
 	const previewApiIds = new WeakMap<object, number>();
 	let nextPreviewApiId = 1;
 
-	function pricingPreviewKey(items: InvoiceItemDTO[], api: CartApi) {
-		const state = get();
+	type PreviewParams = Parameters<typeof previewInvoice>[1];
+	const activePreviews = new Map<string, Promise<InvoiceDTO>>();
+	function pricingPreviewKey(params: PreviewParams, api: CartApi) {
 		const apiFunction = api.previewInvoice as unknown as object;
 		let apiId = previewApiIds.get(apiFunction);
 		if (!apiId) {
 			apiId = nextPreviewApiId++;
 			previewApiIds.set(apiFunction, apiId);
 		}
-		return JSON.stringify({
-			apiId,
-			posProfile: state.posProfile,
-			customer: getActiveCustomer(state)?.customer,
-			priceList: state.selectedPriceList,
+		return JSON.stringify([apiId, params]);
+	}
+
+	function previewParams(items: InvoiceItemDTO[], invoice?: InvoiceDTO | null, doctype?: string): PreviewParams {
+		return {
+			pos_profile: get().posProfile,
+			customer: getActiveCustomer(get())?.customer || invoice?.customer,
+			invoice_doctype: getLocalCartSource(invoice)?.doctype || doctype ||
+				(isLocalCart(invoice) ? get().transactionOrderType : invoice?.doctype),
+			price_list: get().selectedPriceList,
 			items: cartItemsPayload(items),
-		});
+			loyalty_points: invoice?.loyalty_points || undefined,
+		};
+	}
+
+	function livePreview(api: CartApi, params: PreviewParams) {
+		const key = pricingPreviewKey(params, api);
+		const running = activePreviews.get(key);
+		if (running) return running;
+		const request = previewInvoice(api.previewInvoice, params).finally(() => activePreviews.delete(key));
+		activePreviews.set(key, request);
+		return request;
 	}
 
 	async function runMutation<T>(mutation: () => Promise<T>): Promise<T> {
@@ -897,15 +913,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		// Undefined deliberately asks ERPNext to resolve its normal hierarchy:
 		// Customer → Customer Group → POS Profile → Selling Settings. A value here
 		// exists only when the cashier explicitly chose a list for this cart.
-		const priceList = get().selectedPriceList;
-		const authoritative = await previewInvoice(api.previewInvoice, {
-			pos_profile: get().posProfile,
-			customer,
-			invoice_doctype: sourceInvoice?.doctype || currentInvoice?.doctype,
-			price_list: priceList,
-			items: cartItemsPayload(items),
-			loyalty_points: currentInvoice?.loyalty_points || undefined,
-		});
+		const authoritative = await livePreview(api, previewParams(items, currentInvoice));
 		return localizePreviewInvoice(authoritative, items, selectedCustomer, sourceInvoice);
 	}
 
@@ -920,7 +928,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		localPreviewTimer = setTimeout(() => {
 			const latestInvoice = get().invoice;
 			if (revision !== localCartRevision || latestInvoice !== optimistic) return;
-			const cacheKey = pricingPreviewKey(nextItems, api);
+			const cacheKey = JSON.stringify([pricingPreviewKey(previewParams(nextItems, optimistic), api), getLocalCartSource(optimistic)]);
 			const cached = pricingPreviewCache.get(cacheKey);
 			if (cached && cached.expiresAt > Date.now()) {
 				if (revision === localCartRevision && get().invoice === optimistic) {
@@ -1514,14 +1522,14 @@ export const useCartStore = create<CartStore>((set, get) => {
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
 			const selectedCustomer = getActiveCustomer(get());
 			const sourceInvoice = getLocalCartSource(invoice);
-			const priceList = get().selectedPriceList;
-			const authoritative = await runMutation(() => previewInvoice(api.previewInvoice, {
-				pos_profile: get().posProfile,
-				customer: selectedCustomer?.customer || invoice.customer,
-			invoice_doctype: sourceInvoice?.doctype || invoiceDoctype || invoice.doctype,
-				price_list: priceList,
-				items: cartItemsPayload(items),
-			}));
+			if (localPreviewTimer) clearTimeout(localPreviewTimer);
+			++localCartRevision; // The foreground request now owns applying the result.
+			const params = previewParams(items, invoice, invoiceDoctype);
+			const authoritative = await runMutation(() => livePreview(api, params));
+			if (get().invoice !== invoice || get().posProfile !== params.pos_profile ||
+				get().selectedPriceList !== params.price_list || getActiveCustomer(get())?.customer !== selectedCustomer?.customer) {
+				throw new Error("The cart changed during validation. Review it and retry.");
+			}
 			const validated = localizePreviewInvoice(
 				authoritative,
 				items,

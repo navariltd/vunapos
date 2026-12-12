@@ -898,6 +898,28 @@ describe("refreshCustomerPricing", () => {
 });
 
 describe("refreshPriceListPricing", () => {
+	it("joins an identical live cart preview, but revalidates after it settles", async () => {
+		vi.useFakeTimers();
+		try {
+			useCartStore.setState({ defaultCustomer: CUSTOMER });
+			let finish!: (value: unknown) => void;
+			const previewInvoice = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+			const api = makeApi({ previewInvoice });
+			await useCartStore.getState().addCartItem(makeItem(), api);
+			const invoice = useCartStore.getState().invoice;
+			await vi.advanceTimersByTimeAsync(120);
+			expect(previewInvoice).toHaveBeenCalledTimes(1);
+			const validation = useCartStore.getState().validateCart(api, "Sales Invoice");
+			expect(previewInvoice).toHaveBeenCalledTimes(1);
+			finish(invoice);
+			await validation;
+			previewInvoice.mockResolvedValue(invoice);
+			await useCartStore.getState().validateCart(api, "Sales Invoice");
+			expect(previewInvoice).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it("keeps the selected list on a subsequent optimistic cart addition", async () => {
 		useCartStore.setState({ selectedPriceList: "Retail" });
 		await useCartStore.getState().addCartItem(
@@ -909,6 +931,19 @@ describe("refreshPriceListPricing", () => {
 			selling_price_list: "Retail",
 			items: [{ rate: 80, price_list_rate: 80 }],
 		});
+	});
+
+	it("does not apply a preview that returned after the cashier changed the price list", async () => {
+		useCartStore.setState({ defaultCustomer: CUSTOMER });
+		await useCartStore.getState().addCartItem(makeItem(), makeApi());
+		const invoice = useCartStore.getState().invoice;
+		let finish!: (invoice: unknown) => void;
+		const previewInvoice = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+		const validation = useCartStore.getState().validateCart(makeApi({ previewInvoice }));
+		useCartStore.setState({ selectedPriceList: "Retail" });
+		finish(invoice);
+		await expect(validation).rejects.toThrow("cart changed");
+		expect(useCartStore.getState().invoice).toBe(invoice);
 	});
 
 	it("delegates customer-default resolution to ERPNext when no manual override is active", async () => {
