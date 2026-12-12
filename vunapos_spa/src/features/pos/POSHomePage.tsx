@@ -138,7 +138,15 @@ export function POSHomePage({
   });
   const [itemSearchQuery, setItemSearchQuery] = useState("");
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const openingCheckout = useRef(false);
+  const openingCheckout = useRef<AbortController | null>(null);
+  const [validatingCheckout, setValidatingCheckout] = useState(false);
+  useEffect(() => () => openingCheckout.current?.abort(), []);
+  const closeCheckout = () => {
+    openingCheckout.current?.abort();
+    openingCheckout.current = null;
+    setIsCheckoutOpen(false);
+    setValidatingCheckout(false);
+  };
   const [lastAddedLine, setLastAddedLine] = useState<string>();
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
@@ -759,10 +767,15 @@ export function POSHomePage({
       });
       return;
     }
+    const request = new AbortController();
+    openingCheckout.current = request;
+    setValidatingCheckout(true);
+    setIsCheckoutOpen(true);
     try {
-      openingCheckout.current = true;
-      const validated = await cartActions.validateCart(effectiveOrderType);
+      const validated = await cartActions.validateCart(effectiveOrderType, request.signal);
+      if (request.signal.aborted) return;
       if (!validated) {
+        setIsCheckoutOpen(false);
         showToast({
           type: "error",
           message: "Add at least one item before checkout.",
@@ -770,8 +783,9 @@ export function POSHomePage({
         return;
       }
       setIsCartOpen(false);
-      setIsCheckoutOpen(true);
     } catch (error) {
+      if (request.signal.aborted) return;
+      setIsCheckoutOpen(false);
       showToast({
         type: "error",
         message:
@@ -780,7 +794,10 @@ export function POSHomePage({
             : "Unable to validate this cart with the server.",
       });
     } finally {
-      openingCheckout.current = false;
+      if (!request.signal.aborted && openingCheckout.current === request) {
+        openingCheckout.current = null;
+        setValidatingCheckout(false);
+      }
     }
   };
 
@@ -1350,6 +1367,7 @@ export function POSHomePage({
         defaultSaleType={bootstrap.data?.default_sale_type}
         error={pageError}
         isOpen={isCheckoutOpen}
+        validating={validatingCheckout}
         modesOfPayment={paymentModes}
         customerLoyalty={customerLoyalty.data}
           checkoutFields={bootstrap.data?.checkout_fields}
@@ -1359,7 +1377,7 @@ export function POSHomePage({
           if (handleClearCart(true)) setIsCheckoutOpen(false);
         }}
         onApplyDeliveryCharge={applyDeliveryCharge}
-        onClose={() => setIsCheckoutOpen(false)}
+        onClose={closeCheckout}
         onConfirm={handleCheckout}
         onHold={() => {
           void handleHoldCart().then((held) => {

@@ -35,7 +35,6 @@ import {
 	listHeldInvoices,
 	previewInvoice,
 	removeItem,
-	renderInvoice,
 	restoreInvoice,
 	updateInvoiceFromCart,
 	updateItem,
@@ -808,6 +807,7 @@ type CartActions = {
 	validateCart: (
 		api: CartApi,
 		invoiceDoctype?: "Sales Invoice" | "Sales Order",
+		signal?: AbortSignal,
 	) => Promise<InvoiceDTO | null>;
 	previewLoyaltyRedemption: (loyaltyPoints: number, api: CartApi) => Promise<InvoiceDTO | null>;
 	refreshCartConfiguration: (api: CartApi) => Promise<InvoiceDTO | null>;
@@ -1524,7 +1524,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			await restoreDefaultCataloguePricing(api);
 		},
 
-		validateCart: async (api, invoiceDoctype) => {
+		validateCart: async (api, invoiceDoctype, signal) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) return null;
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
@@ -1533,7 +1533,12 @@ export const useCartStore = create<CartStore>((set, get) => {
 			if (localPreviewTimer) clearTimeout(localPreviewTimer);
 			++localCartRevision; // The foreground request now owns applying the result.
 			const params = previewParams(items, invoice, invoiceDoctype);
-			const authoritative = await runMutation(() => livePreview(api, params));
+			// The cancellable dialog owns its loading/error state. Once dismissed, its
+			// pending HTTP response must not lock or otherwise change the next cart.
+			const authoritative = signal
+				? await livePreview(api, params)
+				: await runMutation(() => livePreview(api, params));
+			if (signal?.aborted) return null;
 			if (get().invoice !== invoice || get().posProfile !== params.pos_profile ||
 				get().selectedPriceList !== params.price_list || getActiveCustomer(get())?.customer !== selectedCustomer?.customer) {
 				throw new Error("The cart changed during validation. Review it and retry.");
@@ -1721,7 +1726,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 
 		submitCart: async (
 			payments,
-			printFormat,
+			_printFormat,
 			idempotencyKey,
 			api,
 			isOnline = false,
@@ -1777,6 +1782,11 @@ export const useCartStore = create<CartStore>((set, get) => {
 			}
 
 			if (effectiveOrderType === "Sales Order") {
+				const finishOrder = (submitted: InvoiceDTO): SubmitCartResult => {
+					set({ invoice: null, selectedPriceList: undefined });
+					// POSHomePage restores any non-default pricing context and dispatches the receipt.
+					return { invoice: submitted, printPayload: null, renderBrowserReceipt: submitted.docstatus === 1 };
+				};
 				if (invoice.source_invoice_doctype === "Sales Order" && invoice.source_invoice_name) {
 					const updated = await runMutation(() => syncLocalCartToSource(invoice, api));
 					if (updated) {
@@ -1796,21 +1806,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 								salesperson_token: salespersonToken,
 							}),
 						);
-						try {
-							const receipt = await renderInvoice(api.renderInvoice, {
-								invoice_doctype: submitted.doctype,
-								invoice_name: submitted.name,
-								print_format: printFormat || undefined,
-							});
-							set({ invoice: null, selectedPriceList: undefined });
-							await restoreDefaultCataloguePricing(api);
-							return { invoice: submitted, printPayload: receipt };
-						} catch (err) {
-							console.error(err);
-							set({ invoice: null, selectedPriceList: undefined });
-							await restoreDefaultCataloguePricing(api);
-							return { invoice: submitted, printPayload: null };
-						}
+						return finishOrder(submitted);
 					}
 				}
 				if (!isUnsyncedLocalCart(invoice)) {
@@ -1832,21 +1828,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 						salesperson_token: salespersonToken,
 					}),
 				);
-				try {
-					const receipt = await renderInvoice(api.renderInvoice, {
-						invoice_doctype: salesOrder.doctype,
-						invoice_name: salesOrder.name,
-						print_format: printFormat || undefined,
-					});
-					set({ invoice: null, selectedPriceList: undefined });
-					await restoreDefaultCataloguePricing(api);
-					return { invoice: salesOrder, printPayload: receipt };
-				} catch (err) {
-					console.error(err);
-					set({ invoice: null, selectedPriceList: undefined });
-					await restoreDefaultCataloguePricing(api);
-					return { invoice: salesOrder, printPayload: null };
-				}
+				return finishOrder(salesOrder);
 			}
 
 			const soldItems = invoice.items;

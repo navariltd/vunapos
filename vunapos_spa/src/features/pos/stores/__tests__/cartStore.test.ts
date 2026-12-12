@@ -948,6 +948,19 @@ describe("refreshPriceListPricing", () => {
 		expect(useCartStore.getState().invoice).toBe(invoice);
 	});
 
+	it("leaves the cart intact when the cashier goes back before totals arrive", async () => {
+		await useCartStore.getState().addCartItem(makeItem(), makeApi());
+		const original = useCartStore.getState().invoice;
+		const request = new AbortController();
+		let finish!: (invoice: unknown) => void;
+		const previewInvoice = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+		const checking = useCartStore.getState().validateCart(makeApi({ previewInvoice }), "Sales Invoice", request.signal);
+		request.abort();
+		finish(original);
+		await expect(checking).resolves.toBeNull();
+		expect(useCartStore.getState().invoice).toBe(original);
+	});
+
 	it("delegates customer-default resolution to ERPNext when no manual override is active", async () => {
 		useCartStore.setState({
 			defaultCustomer: { ...CUSTOMER, default_price_list: "Retail" },
@@ -1447,6 +1460,8 @@ describe("submitCart", () => {
 		expect(getCheckoutItems).not.toHaveBeenCalled();
 		expect(createAndSubmitSalesOrder).toHaveBeenCalled();
 		expect(result?.invoice.doctype).toBe("Sales Order");
+		expect(result?.renderBrowserReceipt).toBe(true);
+		expect(useCartStore.getState().invoice).toBeNull();
 	});
 
 	it("revalidates stock after switching a Sales Order cart to Invoice", async () => {
