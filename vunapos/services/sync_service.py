@@ -15,7 +15,7 @@ from vunapos.services.profile_service import (
 # Catalogue doctypes included in incremental in-memory refreshes. Deleted records
 # are reported so active terminals can remove them from their current snapshot.
 SYNCED_DOCTYPES = ("Item", "Customer")
-CACHE_SCHEMA_REVISION = 5
+CACHE_SCHEMA_REVISION = 6
 # Keep the first paint bounded. Search endpoints continue to resolve the full
 # catalogue on demand, while the initial snapshot contains the most useful rows.
 INITIAL_ITEM_LIMIT = 500
@@ -171,6 +171,14 @@ def get_pos_bootstrap(pos_profile=None, since=None):
 	}
 	if since:
 		result["deleted"] = _deleted_since(since)
+		groups = result["pos_profile"].get("item_groups")
+		if groups is not None:
+			result["deleted"]["Item"] += frappe.get_list(
+				"Item",
+				filters={"modified": [">", since], "item_group": ["not in", groups or [""]]},
+				pluck="name",
+				limit_page_length=0,
+			)
 		# A customer moved out of this till's Customer Groups leaves its snapshot.
 		result["deleted"]["Customer"] += customers_outside_groups(since, profile_customer_groups(profile))
 	return result

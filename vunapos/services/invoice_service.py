@@ -43,6 +43,7 @@ from vunapos.services.gateway_payment_service import (
 	payment_mode_gateway,
 	validate_gateway_payment_link,
 )
+from vunapos.services.item_group_service import validate_retail_items
 from vunapos.services.payment_settings import require_bank_payment_reference
 from vunapos.services.pin_service import consume_pin_token, validate_pin_token
 from vunapos.services.price_list_service import resolve_price_list
@@ -700,6 +701,7 @@ def validate_cart_items(items, profile, *, validate_stock=True):
 				_("Only one Delivery Charge line is allowed on an invoice"),
 			)
 	item_qtys = _get_cart_item_qtys(items)
+	validate_retail_items(profile, item_qtys, allow_delivery=True)
 	if validate_stock:
 		_validate_stock_qtys(item_qtys, profile)
 	return item_qtys

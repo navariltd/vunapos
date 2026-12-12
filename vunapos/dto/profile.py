@@ -6,6 +6,7 @@ from vunapos.dto.customer import customer_to_dict
 from vunapos.services.checkout_field_service import get_global_checkout_fields
 from vunapos.services.checkout_queue_service import get_queue_limits
 from vunapos.services.customer_group_service import profile_customer_groups
+from vunapos.services.item_group_service import retail_item_groups
 from vunapos.services.payment_settings import require_bank_payment_reference
 from vunapos.services.phone_search import profile_isd
 from vunapos.services.pin_settings import get_salesperson_pin_session_minutes
@@ -130,6 +131,7 @@ def profile_to_dict(profile, invoice_mode):
 		"allow_customer_creation": enabled("vunapos_allow_customer_creation"),
 		# None shows every customer; otherwise the till's search keeps to these groups.
 		"customer_groups": profile_customer_groups(profile),
+		"item_groups": retail_item_groups(profile),
 		# Lets customer search read 0790 001 011 and +254 790 001 011 as the same number.
 		"phone_isd": profile_isd(profile),
 		"enable_home_customer_selection": bool(profile.get("vunapos_enable_home_customer_selection")),
