@@ -19,6 +19,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, escape_html, flt, getdate, nowdate
 
+from vunapos.services.item_group_service import profile_item_groups
 from vunapos.services.profile_service import require_open_pos_session, resolve_pos_profile
 from vunapos.utils.permissions import require_create, require_read
 
@@ -199,19 +200,27 @@ def request_details(pos_profile, name):
 
 
 def _item_filters(profile):
-	filters = {"disabled": 0, "is_stock_item": 1, "is_sales_item": 1, "is_fixed_asset": 0, "has_variants": 0}
-	groups = set()
-	for row in profile.get("item_groups") or []:
-		bounds = frappe.db.get_value("Item Group", row.item_group, ["lft", "rgt"], as_dict=True)
-		if bounds:
-			groups.update(
-				frappe.get_all(
-					"Item Group", filters={"lft": [">=", bounds.lft], "rgt": ["<=", bounds.rgt]}, pluck="name"
-				)
-			)
-	if profile.get("item_groups"):
+	filters = {"disabled": 0, "is_stock_item": 1, "is_fixed_asset": 0, "has_variants": 0}
+	groups = profile_item_groups(profile)
+	if groups is not None:
 		filters["item_group"] = ["in", sorted(groups) or [""]]
 	return filters
+
+
+def warehouse_valuation_rates(warehouse, codes):
+	if not codes or not frappe.has_permission("Bin", "read"):
+		return {}
+	if "valuation_rate" not in frappe.get_meta("Bin").get_permitted_fieldnames(permission_type="read"):
+		return {}
+	return dict(
+		frappe.get_list(
+			"Bin",
+			filters={"warehouse": warehouse, "item_code": ["in", codes]},
+			fields=["item_code", "valuation_rate"],
+			as_list=True,
+			limit_page_length=len(codes),
+		)
+	)
 
 
 def catalogue(pos_profile, query=None, item_code=None):
@@ -231,7 +240,11 @@ def catalogue(pos_profile, query=None, item_code=None):
 		order_by="item_name asc",
 		limit_page_length=60,
 	)
+	rates = warehouse_valuation_rates(profile.warehouse, [row.name for row in rows])
+	currency = frappe.get_cached_value("Company", profile.company, "default_currency")
 	for row in rows:
+		row.valuation_rate = rates.get(row.name)
+		row.currency = currency
 		row["uoms"] = [{"uom": row.stock_uom, "conversion_factor": 1}]
 		for unit in frappe.get_all(
 			"UOM Conversion Detail",
@@ -594,6 +607,8 @@ def held_request(pos_profile, name):
 
 def _draft_request_data(doc):
 	lines = []
+	rates = warehouse_valuation_rates(doc.set_warehouse, [row.item_code for row in doc.items])
+	currency = frappe.get_cached_value("Company", doc.company, "default_currency")
 	for row in doc.items:
 		item = frappe.get_doc("Item", row.item_code)
 		item.check_permission("read")
@@ -609,6 +624,8 @@ def _draft_request_data(doc):
 					"item_code": item.name,
 					"item_name": item.item_name,
 					"stock_uom": item.stock_uom,
+					"valuation_rate": rates.get(item.name),
+					"currency": currency,
 					"sales_uom": item.sales_uom,
 					"uoms": units,
 					"actual_qty": 0,

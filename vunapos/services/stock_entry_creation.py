@@ -1,4 +1,4 @@
-"""Manual Repack: untracked stock, stock UOM, one output in the till warehouse."""
+"""Profile-scoped manual stock entries; linked production and subcontracting stay in Desk."""
 
 import math
 
@@ -7,8 +7,20 @@ from frappe import _
 from frappe.model.workflow import get_workflow_name
 from frappe.utils import flt
 
-from vunapos.services.stock_service import profile_context
+from vunapos.services.item_group_service import profile_item_groups
+from vunapos.services.stock_service import (
+	profile_context,
+	warehouse_valuation_rates,
+)
 from vunapos.utils.permissions import require_create, require_read
+
+LAYOUTS = {
+	"Material Issue": "issue",
+	"Material Receipt": "receipt",
+	"Material Transfer": "transfer",
+	"Repack": "conversion",
+	"Manufacture": "conversion",
+}
 
 
 def context(profile):
@@ -94,10 +106,23 @@ def fields(doctype, *, layout=False):
 
 def form(pos_profile):
 	profile = context(pos_profile)
+	types = frappe.get_list(
+		"Stock Entry Type", fields=["name", "purpose", "add_to_transit"], order_by="name", limit_page_length=0
+	)
 	return dict(
 		warehouse=profile.warehouse,
-		types=frappe.get_list(
-			"Stock Entry Type", filters={"purpose": "Repack"}, pluck="name", limit_page_length=0
+		types=[t.name for t in types if t.purpose == "Repack"],
+		choices=[
+			dict(name=t.name, purpose=t.purpose, layout=None if t.add_to_transit else LAYOUTS.get(t.purpose))
+			for t in types
+		],
+		currency=frappe.get_cached_value("Company", profile.company, "default_currency"),
+		warehouses=frappe.get_list(
+			"Warehouse",
+			filters={"company": profile.company, "disabled": 0, "is_group": 0},
+			pluck="name",
+			order_by="name",
+			limit_page_length=0,
 		),
 		header=fields("Stock Entry", layout=True),
 		row=fields("Stock Entry Detail", layout=True),
@@ -119,6 +144,54 @@ def checked(data, schema):
 	return data
 
 
+def search_items(pos_profile, warehouse, query):
+	profile = context(pos_profile)
+	check_warehouses(profile, {profile.warehouse, warehouse})
+	filters = [
+		["Item", field, "=", value]
+		for field, value in dict(
+			disabled=0, is_stock_item=1, has_variants=0, has_batch_no=0, has_serial_no=0
+		).items()
+	]
+	groups = profile_item_groups(profile)
+	if groups is not None:
+		filters.append(["Item", "item_group", "in", sorted(groups) or [""]])
+	columns = ["name", "item_name", "item_group", "stock_uom"]
+	query = (query or "").strip()[:140]
+	# Resolve an exact barcode first. This editor operates in stock UOM only.
+	match = (
+		frappe.get_list(
+			"Item",
+			filters=[
+				["Item Barcode", "barcode", "=", query],
+				*filters,
+			],
+			fields=columns,
+			limit_page_length=1,
+		)
+		if query
+		else []
+	)
+	if match:
+		uom = frappe.db.get_value("Item Barcode", {"parent": match[0].name, "barcode": query}, "uom")
+		if uom and uom != match[0].stock_uom:
+			frappe.throw(
+				_("This barcode uses a different unit. Search the item and enter its stock quantity.")
+			)
+	items = match or frappe.get_list(
+		"Item",
+		filters=filters,
+		or_filters={key: ["like", f"%{query}%"] for key in ("name", "item_name")},
+		fields=columns,
+		order_by="name",
+		limit_page_length=20,
+	)
+	rates = warehouse_valuation_rates(warehouse, [i.name for i in items])
+	for item in items:
+		item.rate = rates.get(item.name)
+	return items
+
+
 def result(doc):
 	return dict(
 		name=doc.name,
@@ -132,25 +205,78 @@ def result(doc):
 
 def create(pos_profile, stock_entry_type, values, inputs, output):
 	profile = context(pos_profile)
-	header = checked({**values, "stock_entry_type": stock_entry_type}, fields("Stock Entry"))
 	if frappe.db.get_value("Stock Entry Type", stock_entry_type, "purpose") != "Repack":
 		frappe.throw(_("Choose a Repack stock entry type."))
-	if not inputs or len(inputs) > 100:
-		frappe.throw(_("Choose between one and 100 input rows."))
+	return create_entry(
+		pos_profile, stock_entry_type, profile.warehouse, profile.warehouse, inputs, [output], values
+	)
+
+
+def check_warehouses(profile, warehouses):
+	if profile.warehouse not in warehouses:
+		frappe.throw(_("At least one side must use the till warehouse."))
+	for name in warehouses:
+		if name:
+			require_read("Warehouse", name)
+			wh = frappe.get_doc("Warehouse", name)
+			if wh.company != profile.company or wh.disabled or wh.is_group:
+				frappe.throw(_("Choose an enabled warehouse in this company."))
+
+
+def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs, values):
+	profile = context(pos_profile)
+	header = checked({**values, "stock_entry_type": stock_entry_type}, fields("Stock Entry"))
+	entry_type = frappe.get_doc("Stock Entry Type", stock_entry_type)
+	purpose = entry_type.purpose
+	layout = None if entry_type.add_to_transit else LAYOUTS.get(purpose)
+	if not layout:
+		frappe.throw(_("Create this type of stock entry in Desk."))
+	if bool(source) != (layout != "receipt") or bool(target) != (layout != "issue"):
+		frappe.throw(_("Select the warehouses required by this purpose."))
+	check_warehouses(profile, {source, target})
+	if layout == "transfer" and source == target:
+		frappe.throw(_("Choose two different warehouses for a transfer."))
+	if not inputs or len(inputs) + len(outputs) > 101 or bool(outputs) != (layout == "conversion"):
+		frappe.throw(_("Choose items for each required table (maximum 101 rows)."))
+	if purpose == "Manufacture" and len(outputs) != 1:
+		frappe.throw(_("Choose one finished item for Manufacture."))
 	doc = frappe.new_doc("Stock Entry")
 	doc.update(header)
 	doc.company = profile.company
-	doc.purpose = "Repack"
+	doc.purpose = purpose
+	doc.from_warehouse = source
+	doc.to_warehouse = target
 	doc.vunapos_created_in_pos = 1
 	schema = fields("Stock Entry Detail")
 	seen = set()
-	for finished, data in [(False, i) for i in inputs] + [(True, output)]:
+	groups = profile_item_groups(profile)
+	for finished, data in [(False, i) for i in inputs] + [(True, o) for o in outputs]:
+		manual = layout == "receipt" or (purpose == "Repack" and finished and len(outputs) > 1)
+		data = dict(data)
+		rate = data.pop("manual_rate", None) if manual else None
+		if rate is not None:
+			rate = float(rate)
+			if not math.isfinite(rate) or rate <= 0:
+				frappe.throw(_("Enter a positive valuation rate."))
+			meta = frappe.get_meta("Stock Entry Detail")
+			if (
+				"basic_rate"
+				not in meta.get_permitted_fieldnames(parenttype="Stock Entry", permission_type="write")
+				or meta.get_field("basic_rate").read_only
+			):
+				frappe.throw(_("You cannot set the valuation rate."), frappe.PermissionError)
+		elif manual and finished:
+			frappe.throw(
+				_("Enter a valuation rate for each finished item when repacking into multiple outputs.")
+			)
 		row = checked(data, schema)
 		code = row.get("item_code")
 		if not code or code in seen:
 			frappe.throw(_("Choose a different stock item for each row."))
 		seen.add(code)
 		item = frappe.get_doc("Item", code)
+		if groups is not None and item.item_group not in groups:
+			frappe.throw(_("Item {0} is outside the Item Groups for this POS Profile.").format(code))
 		if (
 			item.disabled
 			or not item.is_stock_item
@@ -171,7 +297,9 @@ def create(pos_profile, stock_entry_type, values, inputs, output):
 				"stock_uom": item.stock_uom,
 				"conversion_factor": 1,
 				"is_finished_item": int(finished),
-				"t_warehouse" if finished else "s_warehouse": profile.warehouse,
+				**({"basic_rate": rate, "set_basic_rate_manually": 1} if rate is not None else {}),
+				"s_warehouse": source if not finished else None,
+				"t_warehouse": target if finished or layout in ("transfer", "receipt") else None,
 			},
 		)
 	doc.insert()
@@ -186,16 +314,23 @@ def submit(pos_profile, name, modified):
 	if (
 		not doc.vunapos_created_in_pos
 		or doc.owner != frappe.session.user
-		or doc.purpose != "Repack"
+		or doc.purpose not in LAYOUTS
 		or doc.company != profile.company
 		or not doc.items
-		or any(
-			wh != profile.warehouse for row in doc.items for wh in (row.s_warehouse, row.t_warehouse) if wh
+		or (
+			any(profile.warehouse not in (row.s_warehouse, row.t_warehouse) for row in doc.items)
+			and doc.purpose not in ("Manufacture", "Repack")
 		)
 	):
-		frappe.throw(_("This is not your POS repack for this warehouse."), frappe.PermissionError)
+		frappe.throw(_("This is not your POS stock entry for this warehouse."), frappe.PermissionError)
+	check_warehouses(profile, {wh for row in doc.items for wh in (row.s_warehouse, row.t_warehouse) if wh})
 	if doc.docstatus == 1:
 		return result(doc)
+	groups = profile_item_groups(profile)
+	if groups is not None and any(
+		frappe.get_cached_value("Item", row.item_code, "item_group") not in groups for row in doc.items
+	):
+		frappe.throw(_("This entry contains items outside the Item Groups for this POS Profile."))
 	if doc.docstatus or str(doc.modified) != modified or get_workflow_name("Stock Entry"):
 		frappe.throw(_("This draft changed or requires a workflow. Review it in Desk."))
 	doc.submit()

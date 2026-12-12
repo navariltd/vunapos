@@ -368,7 +368,7 @@ def custom_field_definitions():
 				"fieldtype": "Check",
 				"default": "0",
 				"insert_after": "vunapos_allow_end_transit",
-				"description": "Create Repack entries for this warehouse. Stock Entry permissions still apply.",
+				"description": "Create manual stock entries involving this warehouse. Stock Entry permissions still apply.",
 			},
 			{
 				"fieldname": "custom_run_kitchen_print_worker_on_pos",
