@@ -1,4 +1,5 @@
 export type StockCapabilities = {
+  can_create_entry?: boolean;
   can_view_requests: boolean;
   request_workflow?: string | null;
   can_request: boolean;
@@ -12,6 +13,8 @@ export type StockItem = {
   stock_uom: string;
   sales_uom?: string;
   actual_qty: number;
+  valuation_rate?: number | null;
+  currency?: string;
   uoms: Array<{ uom: string; conversion_factor: number }>;
 };
 export type RequestLine = { item: StockItem; uom: string; qty: number };

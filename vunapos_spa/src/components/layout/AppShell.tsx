@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Header, type OrderType, type WorkspaceMode } from "./Header";
+import { Header, type OrderType } from "./Header";
 import { BottomNav, Sidebar } from "./Sidebar";
 import type { NavFeatureFlags, PosMode } from "./Sidebar";
 
@@ -12,10 +12,8 @@ type AppShellProps = {
   cashier?: string;
   features?: NavFeatureFlags;
   mode?: PosMode;
-  onOrderTypeChange?: (orderType: WorkspaceMode) => void;
-  orderType?: WorkspaceMode;
-  allowMaterialRequests?: boolean;
-  defaultOrderType?: OrderType;
+  onOrderTypeChange?: (orderType: OrderType) => void;
+  orderType?: OrderType;
   posProfile?: string;
   warehouse?: string;
   salesperson?: { name: string; displayName: string; token: string } | null;
@@ -33,8 +31,6 @@ export function AppShell({
   features,
   mode = "Retail",
   onOrderTypeChange,
-  allowMaterialRequests,
-  defaultOrderType,
   orderType,
   posProfile,
   warehouse,
@@ -50,8 +46,6 @@ export function AppShell({
         allowOrderTypeChange={allowOrderTypeChange}
         orderType={orderType}
         onOrderTypeChange={onOrderTypeChange}
-        allowMaterialRequests={allowMaterialRequests}
-        defaultOrderType={defaultOrderType}
         salesperson={salesperson}
         salespersonPinEnabled={salespersonPinEnabled}
         salespersonLocked={salespersonLocked}

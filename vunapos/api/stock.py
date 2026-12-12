@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import frappe
 
-from vunapos.services import inspection_service, stock_service
+from vunapos.services import inspection_service, stock_entry_creation, stock_service
 from vunapos.utils.response import failure, success
 
 
@@ -28,6 +28,52 @@ def endpoint(fn):
 @endpoint
 def capabilities(pos_profile: str):
 	return stock_service.capabilities(pos_profile)
+
+
+@frappe.whitelist()
+@endpoint
+def stock_entry_form(pos_profile: str):
+	return stock_entry_creation.form(pos_profile)
+
+
+@frappe.whitelist()
+@endpoint
+def stock_entry_items(pos_profile: str, warehouse: str, query: str = ""):
+	return stock_entry_creation.search_items(pos_profile, warehouse, query)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
+def create_stock_entry(
+	pos_profile: str,
+	stock_entry_type: str,
+	source: str,
+	target: str,
+	inputs: list,
+	outputs: list,
+	values: dict,
+):
+	return stock_entry_creation.create_entry(
+		pos_profile, stock_entry_type, source, target, inputs, outputs, values
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
+def submit_stock_entry(pos_profile: str, name: str, modified: str):
+	return stock_entry_creation.submit(pos_profile, name, modified)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
+def create_repack(pos_profile: str, stock_entry_type: str, values: dict, inputs: list, output: dict):
+	return stock_entry_creation.create(pos_profile, stock_entry_type, values, inputs, output)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
+def submit_repack(pos_profile: str, name: str, modified: str):
+	return stock_entry_creation.submit(pos_profile, name, modified)
 
 
 @frappe.whitelist()

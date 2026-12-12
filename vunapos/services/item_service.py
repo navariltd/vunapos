@@ -19,6 +19,7 @@ from vunapos.services.catalogue_cache import (
 from vunapos.services.catalogue_cache import (
 	set as set_catalogue_cache,
 )
+from vunapos.services.item_group_service import retail_item_groups, validate_retail_items
 from vunapos.services.item_name_search import suggested_codes
 from vunapos.services.price_list_service import get_default_price_list, resolve_price_list
 from vunapos.services.profile_service import resolve_pos_profile
@@ -653,13 +654,20 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 		limit_page_length=20,
 	)
 
+	groups = retail_item_groups(profile)
 	item_codes = {
 		row.item_code
 		for row in [*item_barcode_rows, *serial_rows, *batch_rows]
 		if row.item_code
 		and frappe.db.get_value(
 			"Item",
-			{"name": row.item_code, "disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0},
+			{
+				"name": row.item_code,
+				"disabled": 0,
+				"is_sales_item": 1,
+				"is_fixed_asset": 0,
+				**({"item_group": ["in", groups or [""]]} if groups is not None else {}),
+			},
 			"name",
 		)
 	}
@@ -712,8 +720,8 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 
 
 def _search_items_uncached(
-	query=None,
-	pos_profile=None,
+	query,
+	profile,
 	customer=None,
 	price_list=None,
 	limit=None,
@@ -721,7 +729,6 @@ def _search_items_uncached(
 	item_groups=None,
 	item_codes=None,
 ):
-	profile = resolve_pos_profile(pos_profile)
 	customer = customer or profile.customer
 	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
 	query = (query or "").strip()
@@ -941,11 +948,14 @@ def search_items(
 	item_codes=None,
 ):
 	"""Search the POS catalogue, using a short-lived Redis snapshot for stable reads."""
+	profile = resolve_pos_profile(pos_profile)
+	groups = retail_item_groups(profile)
+	if groups is not None:
+		item_groups = groups if item_groups is None else sorted(set(groups).intersection(item_groups))
 	if since or frappe.flags.in_test:
 		return _search_items_uncached(
-			query, pos_profile, customer, price_list, limit, since, item_groups, item_codes
+			query, profile, customer, price_list, limit, since, item_groups, item_codes
 		)
-	profile = resolve_pos_profile(pos_profile)
 	resolved_customer = customer or profile.customer
 	resolved_price_list = resolve_price_list(
 		profile, customer=resolved_customer, requested_price_list=price_list
@@ -964,7 +974,7 @@ def search_items(
 	if cached is not None:
 		return cached
 	result = _search_items_uncached(
-		query, profile.name, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
+		query, profile, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
 	)
 	set_catalogue_cache(key, result)
 	return result
@@ -972,6 +982,7 @@ def search_items(
 
 def get_item_details_for_pos(item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, [item_code], allow_delivery=True)
 	if customer:
 		profile.customer = customer
 	price_list = resolve_price_list(
@@ -986,6 +997,7 @@ def get_item_details_for_pos(item_code, pos_profile=None, customer=None, price_l
 
 def get_product_bundle_details(item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, [item_code])
 	price_list = resolve_price_list(
 		profile, customer=customer or profile.customer, requested_price_list=price_list
 	)
@@ -1003,6 +1015,8 @@ def get_product_bundle_details(item_code, pos_profile=None, customer=None, price
 
 def get_template_variants(template_item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, [template_item_code])
+	groups = retail_item_groups(profile)
 	customer = customer or profile.customer
 	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
 	template = frappe.get_cached_doc("Item", template_item_code)
@@ -1012,7 +1026,13 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 		frappe.throw(_("Item {0} is not a variant template").format(template_item_code))
 	variants = frappe.get_all(
 		"Item",
-		filters={"variant_of": template_item_code, "disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0},
+		filters={
+			"variant_of": template_item_code,
+			"disabled": 0,
+			"is_sales_item": 1,
+			"is_fixed_asset": 0,
+			**({"item_group": ["in", groups or [""]]} if groups is not None else {}),
+		},
 		fields=CATALOGUE_ITEM_FIELDS,
 		order_by="item_name asc",
 	)

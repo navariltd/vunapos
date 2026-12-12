@@ -231,7 +231,10 @@ doc_events["Branch"] = {
 }
 doc_events["Item"]["validate"] = "vunapos.services.modifier_service.validate_item_options"
 doc_events["Sales Order"] = {
-	"before_validate": "vunapos.services.customer_group_service.validate_retail_customer_group",
+	"before_validate": [
+		"vunapos.services.customer_group_service.validate_retail_customer_group",
+		"vunapos.services.item_group_service.validate_retail_document",
+	],
 	"validate": [
 		"vunapos.services.restaurant_location_service.validate_location_snapshot",
 		"vunapos.services.restaurant_session_service.protect_session_round",
@@ -292,7 +295,10 @@ doc_events.update(
 for _billing_doctype in ("Sales Invoice", "POS Invoice"):
 	doc_events.setdefault(_billing_doctype, {}).update(
 		{
-			"before_validate": "vunapos.services.customer_group_service.validate_retail_customer_group",
+			"before_validate": [
+				"vunapos.services.customer_group_service.validate_retail_customer_group",
+				"vunapos.services.item_group_service.validate_retail_document",
+			],
 			"validate": [
 				"vunapos.services.restaurant_location_service.validate_location_snapshot",
 				"vunapos.services.restaurant_billing_service.validate_billing_invoice",

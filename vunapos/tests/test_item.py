@@ -13,6 +13,66 @@ from vunapos.tests.helpers import (
 
 
 class TestVunaPOSItem(IntegrationTestCase):
+	def test_retail_profile_item_group_scope(self):
+		from vunapos.services.invoice_service import validate_cart_items
+		from vunapos.services.item_service import get_item_details_for_pos, resolve_scanned_barcode
+		from vunapos.services.sync_service import get_pos_bootstrap
+
+		profile = frappe.copy_doc(frappe.get_doc("POS Profile", ensure_test_pos_profile()))
+		profile.set("__newname", f"_Test Scoped Retail {frappe.generate_hash(length=8)}")
+		item = frappe.get_doc("Item", ensure_test_item())
+		parent = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "POS restricted test group",
+				"parent_item_group": frappe.db.get_value("Item Group", {"is_group": 1}, "name"),
+				"is_group": 1,
+			}
+		).insert()
+		child = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "POS test child group",
+				"parent_item_group": parent.name,
+			}
+		).insert()
+		profile.set("item_groups", [{"item_group": parent.name}])
+		profile.insert()
+		self.assertEqual(get_pos_bootstrap(profile.name)["items"], [])
+		for query in (item.item_name, "VUNA-POS-BARCODE"):
+			response = search_items(query=query, pos_profile=profile.name)
+			self.assertTrue(response["ok"], response)
+			self.assertEqual(response["data"], [])
+		for fn, args in (
+			(get_item_details_for_pos, (item.name, profile.name)),
+			(resolve_scanned_barcode, ("VUNA-POS-BARCODE", profile.name)),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				fn(*args)
+		rows = [{"item_code": item.name, "qty": 1}]
+		with self.assertRaisesRegex(frappe.ValidationError, "Item Groups"):
+			validate_cart_items(rows, profile, validate_stock=False)
+		for doctype in ("Sales Invoice", "POS Invoice", "Sales Order"):
+			doc = frappe.new_doc(doctype)
+			doc.vunapos_invoice = 1
+			doc.vunapos_pos_profile = profile.name
+			doc.pos_profile = profile.name
+			doc.append("items", rows[0])
+			with self.subTest(doctype=doctype), self.assertRaisesRegex(frappe.ValidationError, "Item Groups"):
+				doc.run_method("before_validate")
+		old_group = item.item_group
+		item.item_group = child.name
+		item.save()
+		validate_cart_items(rows, profile, validate_stock=False)
+		self.assertEqual(resolve_scanned_barcode("VUNA-POS-BARCODE", profile.name)["item_code"], item.name)
+		snapshot = get_pos_bootstrap(profile.name)
+		self.assertIn(item.name, [row["item_code"] for row in snapshot["items"]])
+		item.item_group = old_group
+		item.save()
+		self.assertIn(
+			item.name, get_pos_bootstrap(profile.name, since=snapshot["server_time"])["deleted"]["Item"]
+		)
+
 	def test_stock_item_fixtures_allow_the_pos_warehouse_type(self):
 		if not frappe.get_meta("Item").has_field("custom_warehouse_types"):
 			self.skipTest("This site does not enforce item warehouse types")

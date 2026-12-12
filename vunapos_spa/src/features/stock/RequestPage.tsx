@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
-import { Pause, Trash2, Warehouse } from "lucide-react";
-import { ItemGrid } from "../pos/components/ItemGrid";
+import { Trash2 } from "lucide-react";
+import { stockFieldClass } from "./stockFormatting";
 import { ItemSearch } from "../pos/components/ItemSearch";
 import { BarcodeScannerDialog } from "../pos/components/BarcodeScannerDialog";
 import { Button } from "../../components/ui/Button";
@@ -10,6 +10,7 @@ import { unwrapVunaResponse } from "../../services/vunaApi";
 import { useConnectivityStore } from "../../lib/stores/connectivityStore";
 import {
   addRequestLine,
+  requestUnitRate,
   clearRequestDraft,
   requestDraftScope,
   loadRequestDraft,
@@ -17,7 +18,6 @@ import {
   saveRequestDraft,
   type RequestDraft,
 } from "./requestDraft";
-import { RequestCheckout } from "./RequestCheckout";
 import { stockMethods, type StockItem, type StockResult } from "./types";
 import { navigateToStock } from "./navigation";
 
@@ -40,10 +40,10 @@ export function StockResultNotice({
         {result.is_held
           ? "held"
           : result.docstatus === 1
-          ? "submitted"
-          : result.docstatus === 2
-          ? "cancelled"
-          : "saved as draft"}
+            ? "submitted"
+            : result.docstatus === 2
+              ? "cancelled"
+              : "saved as draft"}
         .
       </p>
       {result.is_held ? (
@@ -118,10 +118,10 @@ export function RequestPage({
   const { call: loadDraft } = useFrappePostCall(stockMethods.requestDraft);
   const { call: loadCatalogue } = useFrappePostCall(stockMethods.catalogue);
   const { call: scanRequestItem } = useFrappePostCall(
-    stockMethods.scanRequestItem
+    stockMethods.scanRequestItem,
   );
   const { call: applyWorkflowAction } = useFrappePostCall(
-    stockMethods.requestWorkflowAction
+    stockMethods.requestWorkflowAction,
   );
   const create = useFrappePostCall(stockMethods.createRequest);
   const { call: listHeld } = useFrappePostCall(stockMethods.heldRequests);
@@ -133,14 +133,15 @@ export function RequestPage({
   const [recoveryRetry, setRecoveryRetry] = useState(0);
   const recoveryLoaded = useRef(false);
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [picker, setPicker] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pendingScans, setPendingScans] = useState(0);
   const scansInFlight = useRef(0);
   const [items, setItems] = useState<StockItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [clear, setClear] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<StockResult | null>(null);
@@ -161,7 +162,7 @@ export function RequestPage({
                 workflow: recovered.workflow,
                 submitAllowed: recovered.submitAllowed,
               }
-            : { ...newRequestDraft(), ...recovered }
+            : { ...newRequestDraft(), ...recovered },
         );
         recoveryLoaded.current = true;
         setRecoveryError("");
@@ -172,7 +173,7 @@ export function RequestPage({
           setRecoveryError(
             cause instanceof Error
               ? cause.message
-              : "Unable to restore this request for editing."
+              : "Unable to restore this request for editing.",
           );
       });
     return () => {
@@ -192,7 +193,7 @@ export function RequestPage({
             setError(
               cause instanceof Error
                 ? cause.message
-                : "Unable to load held requests."
+                : "Unable to load held requests.",
             );
         });
     return () => {
@@ -204,12 +205,14 @@ export function RequestPage({
   }, [scope, draft]);
   useEffect(() => {
     let cancelled = false;
+    if (!picker || !online) return;
     const timer = window.setTimeout(() => {
       setLoading(true);
       void loadCatalogue({ pos_profile: profile, query })
         .then((value) => {
           if (!cancelled) {
             setItems(unwrapVunaResponse<StockItem[]>(value));
+            setLoadedQuery(query);
             setError("");
           }
         })
@@ -218,7 +221,7 @@ export function RequestPage({
             setError(
               cause instanceof Error
                 ? cause.message
-                : "Unable to load request items."
+                : "Unable to load request items.",
             );
         })
         .finally(() => {
@@ -229,7 +232,26 @@ export function RequestPage({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [loadCatalogue, profile, query]);
+  }, [loadCatalogue, profile, query, picker, online]);
+  const options = loadedQuery === query ? items : [];
+  const add = (item: StockItem) => {
+    if (running.current) return;
+    setDraft((current) => ({
+      ...current,
+      lines: addRequestLine(current.lines, item, atTop),
+    }));
+    setQuery("");
+    setActive(-1);
+    setPicker(false);
+    setResult(null);
+  };
+  const money = (n: number | null) =>
+    n == null
+      ? "—"
+      : n.toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
   const invalid =
     !draft.lines.length ||
     draft.lines.some((row) => !Number.isFinite(row.qty) || row.qty <= 0) ||
@@ -261,12 +283,11 @@ export function RequestPage({
             qty: row.qty,
             uom: row.uom,
           })),
-        })
+        }),
       );
       setResult(saved);
       const cleared = newRequestDraft();
       setDraft(cleared);
-      setConfirm(false);
       if (requestName) {
         saveRequestDraft(scope, cleared);
         navigateToStock("requests", saved.name);
@@ -275,7 +296,7 @@ export function RequestPage({
       setError(
         cause instanceof Error
           ? cause.message
-          : "Request could not be confirmed. Retry without changing its items."
+          : "Request could not be confirmed. Retry without changing its items.",
       );
     } finally {
       running.current = false;
@@ -296,7 +317,10 @@ export function RequestPage({
         item: StockItem;
         uom?: string | null;
       }>(
-        await scanRequestItem({ pos_profile: profile, barcode: barcode.trim() })
+        await scanRequestItem({
+          pos_profile: profile,
+          barcode: barcode.trim(),
+        }),
       );
       setDraft((current) => ({
         ...current,
@@ -304,11 +328,13 @@ export function RequestPage({
       }));
       setResult(null);
       setQuery("");
+      setPicker(false);
+      setActive(-1);
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
-          : "Unable to find this barcode. Your request has not changed."
+          : "Unable to find this barcode. Your request has not changed.",
       );
     } finally {
       scansInFlight.current -= 1;
@@ -322,7 +348,7 @@ export function RequestPage({
     setError("");
     try {
       const value = unwrapVunaResponse<Omit<RequestDraft, "key">>(
-        await loadHeld({ pos_profile: profile, name })
+        await loadHeld({ pos_profile: profile, name }),
       );
       setDraft({ ...newRequestDraft(), ...value });
       setResult(null);
@@ -330,7 +356,7 @@ export function RequestPage({
       setError(
         cause instanceof Error
           ? cause.message
-          : "Unable to resume this request."
+          : "Unable to resume this request.",
       );
     } finally {
       running.current = false;
@@ -355,14 +381,14 @@ export function RequestPage({
           name: result.name,
           action,
           modified: result.modified,
-        })
+        }),
       );
       setResult(updated);
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
-          : "Unable to apply this workflow action. Review the request in Desk before retrying."
+          : "Unable to apply this workflow action. Review the request in Desk before retrying.",
       );
     } finally {
       running.current = false;
@@ -370,11 +396,19 @@ export function RequestPage({
     }
   };
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 pb-24 lg:p-4 lg:pb-4">
-      {fromStock && <div className="flex items-center justify-between gap-3">
-        <h1 className="font-semibold">New material request</h1>
-        <Button variant="ghost" disabled={busy} onClick={() => navigateToStock("requests")}>Back to Stock</Button>
-      </div>}
+    <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-5 pb-24">
+      {fromStock && (
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="font-semibold">New material request</h1>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => navigateToStock("requests")}
+          >
+            Back to Stock
+          </Button>
+        </div>
+      )}
       {requestName ? (
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm font-semibold">Editing {requestName}</p>
@@ -429,234 +463,291 @@ export function RequestPage({
       ) : null}
       {!recovering ? (
         <>
-          <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(20rem,1fr)]">
-            <section
-              className="min-h-0 space-y-3 overflow-y-auto"
-              aria-label="Request catalogue"
-            >
-              <ItemSearch
-                value={query}
-                onChange={setQuery}
-                onScan={(barcode) => void scan(barcode)}
-                onOpenCamera={() => {
-                  if (!busy) setScannerOpen(true);
-                }}
-                isLoading={loading || pendingScans > 0}
-                view={view}
-                onViewChange={setView}
-              />
-              <ItemGrid
-                items={items}
-                isLoading={loading}
-                ignoreStock
-                hidePricing
-                view={view}
-                onAddItem={(selected) => {
-                  if (busy) return;
-                  const item = items.find(
-                    (row) => row.item_code === selected.item_code
-                  );
-                  if (!item) return;
-                  setResult(null);
-                  setDraft((current) => ({
-                    ...current,
-                    lines: addRequestLine(current.lines, item, atTop),
-                  }));
-                }}
-              />
-            </section>
-            <section
-              className="flex min-h-0 flex-col gap-3 rounded-md border border-outline-variant p-3"
-              aria-label="Material request items"
-            >
-              <div
-                className="flex items-center gap-3 rounded-md border border-outline-variant bg-surface-container-low px-3 py-3"
-                aria-label="Request warehouse"
-              >
-                <Warehouse
-                  className="size-5 shrink-0 text-on-surface-variant"
-                  aria-hidden="true"
+          <fieldset disabled={busy} className="space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                Warehouse
+                <input
+                  aria-label="Destination warehouse"
+                  readOnly
+                  value={warehouse}
+                  className={stockFieldClass + " text-on-surface-variant"}
                 />
-                <label className="min-w-0 flex-1 text-xs text-on-surface-variant">
-                  Warehouse
-                  <input
-                    aria-label="Destination warehouse"
-                    readOnly
-                    value={warehouse}
-                    className="mt-1 block w-full border-0 bg-transparent text-sm font-medium text-on-surface outline-none"
-                  />
-                </label>
-              </div>
-              {!requestName && held.length ? (
-                <label className="text-sm">
-                  Held requests
-                  <select
-                    aria-label="Resume held request"
-                    value=""
-                    disabled={
-                      busy ||
-                      pendingScans > 0 ||
-                      !online ||
-                      draft.lines.length > 0
-                    }
-                    onChange={(event) => void resume(event.target.value)}
-                    className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3"
-                  >
-                    <option value="">Select a request to resume</option>
-                    {held.map((row) => (
-                      <option key={row.name} value={row.name}>
-                        {row.name}
-                      </option>
-                    ))}
-                  </select>
-                  {draft.lines.length > 0 ? (
-                    <span className="text-xs text-on-surface-variant">
-                      Hold or clear this cart before resuming another request.
-                    </span>
-                  ) : null}
-                </label>
-              ) : null}
-              <div className="min-h-32 flex-1 space-y-3 overflow-y-auto">
-                {!draft.lines.length ? (
-                  <div className="rounded-md border border-dashed border-outline-variant bg-surface-container-low p-6 text-center">
-                    <p className="text-sm font-medium text-on-surface">
-                      Cart is empty
-                    </p>
-                  </div>
+              </label>
+              <label className="grid gap-1 text-sm">
+                Required by
+                <input
+                  type="date"
+                  required
+                  value={draft.requiredBy}
+                  className={stockFieldClass}
+                  onChange={(e) =>
+                    setDraft({ ...draft, requiredBy: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+            {!requestName && held.length ? (
+              <label className="text-sm">
+                Held requests
+                <select
+                  aria-label="Resume held request"
+                  value=""
+                  disabled={
+                    busy ||
+                    pendingScans > 0 ||
+                    !online ||
+                    draft.lines.length > 0
+                  }
+                  onChange={(event) => void resume(event.target.value)}
+                  className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3"
+                >
+                  <option value="">Select a request to resume</option>
+                  {held.map((row) => (
+                    <option key={row.name} value={row.name}>
+                      {row.name}
+                    </option>
+                  ))}
+                </select>
+                {draft.lines.length > 0 ? (
+                  <span className="text-xs text-on-surface-variant">
+                    Hold or clear this request before resuming another request.
+                  </span>
                 ) : null}
-                {draft.lines.map((row, index) => (
-                  <div
-                    key={index}
-                    className="space-y-2 rounded-md bg-surface-container-low p-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-semibold">
-                          {row.item.item_name}
-                        </p>
-                        <p className="text-xs text-on-surface-variant">
-                          {row.item.item_code}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        aria-label={`Remove ${row.item.item_name}`}
-                        className="cursor-pointer text-error"
-                        onClick={() =>
-                          setDraft((current) => ({
-                            ...current,
-                            lines: current.lines.filter((_, i) => i !== index),
-                          }))
-                        }
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    </div>
-                    <div className="flex gap-2">
-                      <label className="flex-1 text-xs">
-                        Quantity
-                        <input
-                          type="number"
-                          min="0.000001"
-                          step="any"
-                          disabled={busy}
-                          value={row.qty || ""}
-                          className="mt-1 h-10 w-full rounded-md border border-outline-variant bg-surface px-2 text-sm"
-                          onChange={(e) =>
-                            setDraft((current) => ({
-                              ...current,
-                              lines: current.lines.map((line, i) =>
-                                i === index
-                                  ? { ...line, qty: Number(e.target.value) }
-                                  : line
-                              ),
-                            }))
-                          }
-                        />
-                      </label>
-                      <label className="flex-1 text-xs">
-                        UOM
-                        <select
-                          value={row.uom}
-                          disabled={busy}
-                          className="mt-1 h-10 w-full rounded-md border border-outline-variant bg-surface px-2 text-sm"
-                          onChange={(e) =>
-                            setDraft((current) => ({
-                              ...current,
-                              lines: current.lines.map((line, i) =>
-                                i === index
-                                  ? { ...line, uom: e.target.value }
-                                  : line
-                              ),
-                            }))
+              </label>
+            ) : null}
+            <section aria-label="Requested items" className="space-y-2">
+              <h2 className="font-semibold">
+                Requested items{" "}
+                <span className="text-sm font-normal text-on-surface-variant">
+                  {draft.lines[0]?.item.currency}
+                </span>
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[35rem] text-left text-sm">
+                  <thead className="border-y border-outline-variant text-on-surface-variant">
+                    <tr>
+                      {[
+                        "Item name",
+                        "Qty",
+                        "UOM",
+                        "Est. rate",
+                        "Est. amount",
+                        "",
+                      ].map((h, i) => (
+                        <th
+                          key={i}
+                          scope="col"
+                          className={
+                            "py-2 pr-3 font-medium " +
+                            (i === 3 || i === 4 ? "text-right" : "")
                           }
                         >
-                          {row.item.uoms.map((unit) => (
-                            <option key={unit.uom} value={unit.uom}>
-                              {unit.uom}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  </div>
-                ))}
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!draft.lines.length && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="py-3 text-on-surface-variant"
+                        >
+                          No items added yet.
+                        </td>
+                      </tr>
+                    )}
+                    {draft.lines.map((line, index) => {
+                      const { item, uom, qty } = line;
+                      const rate = requestUnitRate(line);
+                      const edit = (
+                        change: Partial<Pick<typeof line, "qty" | "uom">>,
+                      ) =>
+                        setDraft((current) => ({
+                          ...current,
+                          lines: current.lines.map((r, i) =>
+                            i === index ? { ...r, ...change } : r,
+                          ),
+                        }));
+                      return (
+                        <tr
+                          key={index}
+                          className="border-b border-outline-variant"
+                        >
+                          <th scope="row" className="py-2 pr-3 font-medium">
+                            {item.item_name}
+                            {item.item_name !== item.item_code && (
+                              <small className="block font-normal text-on-surface-variant">
+                                {item.item_code}
+                              </small>
+                            )}
+                          </th>
+                          <td>
+                            <input
+                              type="number"
+                              aria-label={"Quantity for " + item.item_code}
+                              min="0.000001"
+                              step="any"
+                              className={stockFieldClass + " w-20"}
+                              value={qty || ""}
+                              onChange={(e) =>
+                                edit({ qty: Number(e.target.value) })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <select
+                              aria-label={"UOM for " + item.item_code}
+                              className={stockFieldClass}
+                              value={uom}
+                              onChange={(e) => edit({ uom: e.target.value })}
+                            >
+                              {item.uoms.map((u) => (
+                                <option key={u.uom}>{u.uom}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="pr-3 text-right">{money(rate)}</td>
+                          <td className="pr-3 text-right">
+                            {money(rate === null ? null : rate * qty)}
+                          </td>
+                          <td>
+                            <button
+                              aria-label={"Remove " + item.item_name}
+                              onClick={() =>
+                                setDraft((current) => ({
+                                  ...current,
+                                  lines: current.lines.filter(
+                                    (_, i) => i !== index,
+                                  ),
+                                }))
+                              }
+                            >
+                              <Trash2 className="size-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <div className="mt-4 shrink-0 border-t border-outline-variant bg-surface pt-4">
-                <div
-                  className="grid grid-cols-2 gap-2"
-                  aria-label="Cart actions"
-                >
-                  <Button
-                    variant="ghost"
-                    className="gap-2 bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container"
-                    disabled={busy || pendingScans > 0 || invalid || !online}
-                    onClick={() => void save(true)}
-                  >
-                    <Pause className="size-4" />
-                    Hold
-                  </Button>
-                  <Button
-                    variant="danger"
-                    className="gap-2"
-                    disabled={busy || pendingScans > 0 || !draft.lines.length}
-                    onClick={() => setClear(true)}
-                  >
-                    <Trash2 className="size-4" />
-                    Clear Cart
-                  </Button>
-                  <div className="col-span-2">
-                    <Button
-                      className="w-full"
-                      disabled={busy || pendingScans > 0 || invalid || !online}
-                      onClick={() => setConfirm(true)}
-                    >
-                      Checkout
-                    </Button>
+              <div
+                className="max-w-lg"
+                onFocus={() => setPicker(true)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget))
+                    setPicker(false);
+                }}
+                onKeyDownCapture={(e) => {
+                  if (
+                    e.target instanceof HTMLInputElement &&
+                    (e.key === "ArrowDown" || e.key === "ArrowUp")
+                  ) {
+                    e.preventDefault();
+                    setPicker(true);
+                    setActive((i) =>
+                      Math.max(
+                        0,
+                        Math.min(
+                          options.length - 1,
+                          i + (e.key === "ArrowDown" ? 1 : -1),
+                        ),
+                      ),
+                    );
+                  } else if (e.key === "Escape") {
+                    setPicker(false);
+                  } else if (
+                    e.key === "Enter" &&
+                    picker &&
+                    active >= 0 &&
+                    options[active]
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    add(options[active]);
+                  }
+                }}
+              >
+                <ItemSearch
+                  value={query}
+                  onChange={(q) => {
+                    setQuery(q);
+                    setPicker(true);
+                    setActive(-1);
+                  }}
+                  onScan={scan}
+                  scannerEnabled={!busy && !clear && !scannerOpen}
+                  onOpenCamera={() => setScannerOpen(true)}
+                  isLoading={picker && loading}
+                />
+                {picker && !!options.length && (
+                  <div className="max-h-48 overflow-auto rounded-md border border-outline-variant">
+                    {options.map((item, i) => (
+                      <button
+                        type="button"
+                        key={item.item_code}
+                        className={
+                          "block w-full px-3 py-2 text-left text-sm " +
+                          (i === active ? "bg-surface-container-high" : "")
+                        }
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => add(item)}
+                      >
+                        <strong className="block">{item.item_code}</strong>
+                        {item.item_name !== item.item_code && item.item_name}
+                      </button>
+                    ))}
                   </div>
-                </div>
+                )}
+                {picker &&
+                  !loading &&
+                  !options.length &&
+                  loadedQuery === query && <small>No matching items.</small>}
               </div>
             </section>
-          </div>
-          {confirm ? (
-            <RequestCheckout
-              draft={draft}
-              warehouse={warehouse}
-              workflow={draft.workflow || workflow}
-              busy={busy}
-              disabled={invalid || pendingScans > 0 || !online}
-              error={
-                error ||
-                (!online ? "Connect to the server to submit this request." : "")
-              }
-              onChange={setDraft}
-              onClose={() => {
-                if (!busy) setConfirm(false);
-              }}
-              onSubmit={() => void save()}
-            />
-          ) : null}
+            <label className="grid gap-1 text-sm">
+              Notes (optional)
+              <textarea
+                className={stockFieldClass}
+                rows={2}
+                maxLength={1000}
+                value={draft.notes}
+                onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+              />
+            </label>
+            {(draft.workflow || workflow) && (
+              <p className="text-sm">Workflow: {draft.workflow || workflow}</p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 border-t border-outline-variant pt-4">
+              <Button
+                variant="ghost"
+                disabled={pendingScans > 0 || !draft.lines.length}
+                onClick={() => setClear(true)}
+              >
+                Clear items
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={pendingScans > 0 || invalid || !online}
+                onClick={() => void save(true)}
+              >
+                Hold
+              </Button>
+              <Button
+                disabled={pendingScans > 0 || invalid || !online}
+                onClick={() => void save()}
+              >
+                {busy
+                  ? "Saving…"
+                  : draft.workflow || workflow || draft.submitAllowed === false
+                    ? "Save request"
+                    : "Submit request"}
+              </Button>
+            </div>
+          </fieldset>
           {scannerOpen ? (
             <BarcodeScannerDialog
               open
@@ -674,7 +765,7 @@ export function RequestPage({
         onCancel={() => setClear(false)}
         onConfirm={() => {
           setDraft((current) =>
-            clearRequestDraft(current, Boolean(requestName))
+            clearRequestDraft(current, Boolean(requestName)),
           );
           setClear(false);
         }}

@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { AppShell } from "../components/layout/AppShell";
-import type { OrderType, WorkspaceMode } from "../components/layout/Header";
+import type { OrderType } from "../components/layout/Header";
 import {
   useNavigationStore,
   navigateToPosPage,
 } from "../lib/stores/navigationStore";
-import { RequestPage } from "../features/stock/RequestPage";
 import { StockOperationsPage } from "../features/stock/StockOperationsPage";
 import { useStockAccess } from "../features/stock/useStockAccess";
 import { InstallPrompt } from "../components/InstallPrompt";
@@ -64,7 +63,7 @@ function AuthenticatedApp() {
     bootstrap.data?.default_order_type || "Sales Invoice";
   const [selectedOrderType, setSelectedOrderType] = useState<{
     defaultOrderType: OrderType;
-    value: WorkspaceMode;
+    value: OrderType;
   } | null>(null);
   const activePage = useNavigationStore((state) => state.activePage);
   const { stock, stockScope } = useStockAccess(bootstrap.data);
@@ -81,14 +80,10 @@ function AuthenticatedApp() {
   const lastActivityAt = useRef(0);
   const refreshInFlight = useRef(false);
   const showToast = useUiFeedbackStore((state) => state.showToast);
-  const requestedMode =
+  const orderType =
     selectedOrderType?.defaultOrderType === defaultOrderType
       ? selectedOrderType.value
       : defaultOrderType;
-  const orderType =
-    requestedMode === "Material Request" && !stock?.can_request
-      ? defaultOrderType
-      : requestedMode;
   const salespersonPinEnabled = Boolean(bootstrap.data?.enable_salesperson_pin);
   const salespersonLocked = salespersonPinEnabled && !salespersonUnlocked;
 
@@ -198,15 +193,13 @@ function AuthenticatedApp() {
       <>
         <ConnectivityMonitor />
         <AppShell
-          allowMaterialRequests={stock?.can_request}
-          defaultOrderType={defaultOrderType}
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
           features={{
             allowCustomerManagement: bootstrap.data?.allow_customer_management,
             allowCustomerPayments: bootstrap.data?.allow_customer_payments,
             allowStockReceiving: Boolean(
-              stock?.can_receive || stock?.can_view_requests
+              stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_create_entry
             ),
           }}
           orderType={orderType}
@@ -223,13 +216,16 @@ function AuthenticatedApp() {
         >
           {activePage === "End Transit" ? (
             stock &&
-            (stock.can_receive || stock.can_view_requests) &&
+            (stock.can_request || stock.can_receive || stock.can_view_requests || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (
               <StockOperationsPage
                 key={stockScope}
                 profile={bootstrap.data.pos_profile}
                 warehouse={stock.warehouse}
                 canReceive={stock.can_receive}
+                canStartRequest={stock.can_request}
+                workflow={stock.request_workflow}
+                canCreateEntry={stock.can_create_entry}
                 canViewRequests={stock.can_view_requests}
                 user={bootstrap.data.current_user || ""}
                 atTop={bootstrap.data.new_item_position !== "Bottom"}
@@ -240,24 +236,10 @@ function AuthenticatedApp() {
                 permissions for this POS Profile.
               </p>
             )
-          ) : activePage === "Home" &&
-            orderType === "Material Request" &&
-            bootstrap.data?.pos_profile &&
-            stock?.can_request ? (
-            <RequestPage
-              key={stockScope}
-              profile={bootstrap.data.pos_profile}
-              warehouse={stock.warehouse}
-              workflow={stock.request_workflow}
-              user={bootstrap.data.current_user || ""}
-              atTop={bootstrap.data.new_item_position !== "Bottom"}
-            />
           ) : (
             <POSHomePage
               bootstrap={bootstrap}
-              orderType={
-                orderType === "Material Request" ? defaultOrderType : orderType
-              }
+              orderType={orderType}
               salesperson={salesperson}
               salespersonLocked={salespersonLocked}
               onSalespersonVerified={(verified) => {

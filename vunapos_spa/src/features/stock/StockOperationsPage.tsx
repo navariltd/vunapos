@@ -10,6 +10,7 @@ import { navigateToNewRequest, navigateToStock, newRequestPath, stockRoute, type
 import { StockTransactionDetails } from "./StockTransactionDetails";
 import { StockReceiptDetails } from "./StockReceiptDetails";
 import { RequestPage } from "./RequestPage";
+import { StockEntryForm } from "./StockEntryForm";
 import { StockStatus } from "./stockUi";
 import { stockDate, stockFieldClass } from "./stockFormatting";
 import {
@@ -52,6 +53,7 @@ export function StockOperationsPage({
   profile,
   warehouse,
   canReceive,
+  canCreateEntry = false,
   canViewRequests,
   canStartRequest = false,
   workflow,
@@ -62,6 +64,7 @@ export function StockOperationsPage({
   profile: string;
   warehouse: string;
   canReceive: boolean;
+  canCreateEntry?: boolean;
   canViewRequests: boolean;
   canStartRequest?: boolean;
   workflow?: string | null;
@@ -70,6 +73,7 @@ export function StockOperationsPage({
   atTop?: boolean;
 }) {
   const path = useNavigationStore((state) => state.currentPath);
+  const [newEntry, setNewEntry] = useState(false);
   const route = stockRoute(path);
   const creating = path.replace(/\/$/, "") === newRequestPath;
   const view: StockView = route.view || (canReceive ? "transfers" : "requests");
@@ -169,6 +173,8 @@ export function StockOperationsPage({
     setPages((current) => ({ ...current, [view]: 0 }));
   };
   const visible = rows.slice(0, 20);
+  if (newEntry && canCreateEntry)
+    return <StockEntryForm key={profile} profile={profile} close={() => setNewEntry(false)} />;
   if (creating)
     return canStartRequest ? (
       <RequestPage profile={profile} warehouse={warehouse} workflow={workflow} user={user} atTop={atTop} fromStock />
@@ -214,13 +220,14 @@ export function StockOperationsPage({
           <div>
             <h1 className="text-lg font-semibold">Stock Transactions</h1>
             <p className="text-sm text-on-surface-variant">
-              {view === "requests"
+              {!permitted && canCreateEntry ? "Create stock entries" : view === "requests"
                 ? "Review Material Requests"
                 : "Review incoming stock and POS receipt history"}{" "}
               for {warehouse}.
             </p>
           </div>
           <div className="flex gap-2">
+            {canCreateEntry && <Button onClick={() => setNewEntry(true)}>Create stock entry</Button>}
             {canStartRequest && <Button onClick={navigateToNewRequest}>New material request</Button>}
             <Button variant="secondary" onClick={backToPOS}>Back to POS</Button>
           </div>
@@ -255,7 +262,7 @@ export function StockOperationsPage({
           )}
         </div>
         {!permitted ? (
-          <p role="alert">You do not have access to this stock view.</p>
+          !canCreateEntry && <p role="alert">You do not have access to this stock view.</p>
         ) : (
           <>
             <div className="grid items-end gap-3 rounded-lg border border-outline-variant p-4 sm:grid-cols-2 lg:grid-cols-4">
