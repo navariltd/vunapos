@@ -188,6 +188,7 @@ doc_events = {
 		"POS Profile",
 		"POS Settings",
 		"Accounts Settings",
+		"Selling Settings",
 		"Sales Taxes and Charges Template",
 		"Item Tax Template",
 		"Item",

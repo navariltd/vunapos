@@ -13,6 +13,71 @@ from vunapos.tests.helpers import (
 
 
 class TestVunaPOSItem(IntegrationTestCase):
+	def test_catalogue_uses_default_selling_price_only_when_selected_list_has_no_rate(self):
+		from vunapos.services.item_service import (
+			_catalogue_payloads,
+			_search_items_uncached,
+			_to_item_payload,
+		)
+
+		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())
+		item = frappe.get_doc("Item", ensure_test_sales_uom_item())
+		token = frappe.generate_hash(length=8)
+
+		def make_list(label):
+			return (
+				frappe.get_doc(
+					{
+						"doctype": "Price List",
+						"price_list_name": f"{label} {token}",
+						"selling": 1,
+						"currency": profile.currency,
+						"price_not_uom_dependent": 0,
+					}
+				)
+				.insert()
+				.name
+			)
+
+		selected, default = make_list("Till"), make_list("Depot")
+
+		def price(name, uom, rate):
+			frappe.get_doc(
+				{
+					"doctype": "Item Price",
+					"item_code": item.name,
+					"price_list": name,
+					"uom": uom,
+					"price_list_rate": rate,
+				}
+			).insert()
+
+		def card_rate():
+			return _catalogue_payloads([item], profile, profile.customer, selected)[0]["price_list_rate"]
+
+		price(default, item.stock_uom, 7)
+		with self.change_settings(
+			"Selling Settings", selling_price_list=default, fallback_to_default_price_list=0
+		):
+			self.assertNotEqual(card_rate(), 7 * 18)
+		with self.change_settings(
+			"Selling Settings", selling_price_list=default, fallback_to_default_price_list=1
+		):
+			self.assertEqual(card_rate(), 7 * 18)
+			self.assertEqual(_to_item_payload(item.name, profile, price_list=selected)["rate"], 7 * 18)
+			since = frappe.utils.now_datetime()
+			price(default, item.sales_uom, 110)
+			self.assertEqual(card_rate(), 110)
+			profile.selling_price_list = selected
+			delta = _search_items_uncached(item.name, profile, since=since)
+			self.assertEqual(
+				[(row["item_code"], row["price_list_rate"]) for row in delta], [(item.name, 110)]
+			)
+			price(selected, item.stock_uom, 9)
+			self.assertEqual(card_rate(), 9 * 18)
+			price(selected, item.sales_uom, 150)
+			self.assertEqual(card_rate(), 150)
+
 	def test_checkout_ledger_balances_match_native_single_item_reads(self):
 		from vunapos.services.invoice_service import _checkout_stock_balances, _get_actual_qty
 
