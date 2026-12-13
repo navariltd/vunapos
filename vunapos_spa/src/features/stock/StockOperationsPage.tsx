@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import {
@@ -14,6 +14,7 @@ import { StockEntryForm } from "./StockEntryForm";
 import { ManualStockEntries } from "./ManualStockEntries";
 import { entriesPath, submittedEntriesPath, navigateToEntries, submittedRequestsPath, navigateToSubmittedRequests } from "./navigation";
 import { StockStatus } from "./stockUi";
+import { rememberStockList, resolveStockPath } from "./stockTabPreference";
 import { stockDate, stockFieldClass } from "./stockFormatting";
 import {
   stockMethods,
@@ -76,7 +77,14 @@ export function StockOperationsPage({
   user?: string;
   atTop?: boolean;
 }) {
-  const path = useNavigationStore((state) => state.currentPath);
+  const currentPath = useNavigationStore((state) => state.currentPath).replace(/\/$/, "");
+  const tabKey = "vunapos:stock-tab:" + JSON.stringify([user, profile]);
+  const path = useMemo(() => resolveStockPath(currentPath, tabKey, {
+    canReceive, canViewEntries, canViewRequests,
+  }), [currentPath, tabKey, canReceive, canViewEntries, canViewRequests]);
+  useEffect(() => {
+    rememberStockList(currentPath, tabKey, { canReceive, canViewEntries, canViewRequests });
+  }, [currentPath, tabKey, canReceive, canViewEntries, canViewRequests]);
   const [newEntry, setNewEntry] = useState(false);
   const route = stockRoute(path);
   const submitted = path === submittedEntriesPath || path.startsWith(submittedEntriesPath + "/");
