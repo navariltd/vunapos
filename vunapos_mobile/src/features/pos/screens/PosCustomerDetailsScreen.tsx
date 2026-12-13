@@ -347,7 +347,7 @@ export function PosCustomerDetailsScreen({
     details.data.contact?.mobile_no ||
     details.data.contact?.phone;
   const email = profile.email_id || details.data.contact?.email_id;
-  const address = formatAddress(details.data.address);
+  const addresses = details.data.addresses || [];
   const saleCustomer = {
     customer: profile.customer,
     customerName: profile.customer_name,
@@ -436,10 +436,12 @@ export function PosCustomerDetailsScreen({
         ) : null}
       </DetailCard>
 
-      <DetailCard title="Primary address">
-        <Text style={[styles.detailText, { color: palette.onSurfaceMuted }]}>
-          {address || "No permitted primary address available."}
-        </Text>
+      <DetailCard title="Addresses">
+        {addresses.length ? addresses.map(address => (
+          <Text key={address.name} style={[styles.detailText, { color: palette.onSurfaceMuted }]}>
+            {address.formatted_address || formatAddress(address) || address.address_title || address.name}
+          </Text>
+        )) : <Text style={[styles.detailText, { color: palette.onSurfaceMuted }]}>No addresses available.</Text>}
       </DetailCard>
 
       <DetailCard title="Recent invoices">

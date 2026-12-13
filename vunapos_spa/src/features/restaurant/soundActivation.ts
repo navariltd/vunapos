@@ -25,6 +25,7 @@ export function createSoundActivation(
   let state = { ...INITIAL_SOUND_ACTIVATION };
   let version = 0;
   let automaticAttempted = false;
+  let waitingForGesture = false;
   const gate = createKitchenSoundGate();
   const configured = () =>
     preference.enabled !== false && preference.volume > 0;
@@ -32,17 +33,16 @@ export function createSoundActivation(
     state = { ...state, ...next };
     onChange(state);
   };
-  const activate = async (manual = false, test = false) => {
+  const activate = async (manual = false, test = false, reportFailure = manual) => {
     if (!configured()) return false;
-    if (state.busy) {
-      // An automatic resume may still be pending when the first real gesture arrives.
-      if (manual && context) void context.resume().catch(() => undefined);
-      return false;
-    }
+    // A real gesture gets a fresh resume attempt and its own timeout. An
+    // older automatic attempt must not overwrite the result of that gesture.
+    if (state.busy && !(manual && waitingForGesture)) return false;
     if (state.enabled && context?.state === "running" && !test) return true;
     if (!manual && (state.muted || state.enabled || automaticAttempted))
       return false;
     automaticAttempted = true;
+    waitingForGesture = !manual;
     const attempt = ++version;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     update({ busy: true, ...(manual ? { muted: false } : {}) });
@@ -73,8 +73,9 @@ export function createSoundActivation(
       if (attempt === version)
         update({
           enabled: false,
-          error:
-            "Sound could not start. Tap anywhere in POS and check this browser’s sound permissions.",
+          ...(reportFailure && configured()
+            ? { error: "Allow sound for this site in your browser, then try again." }
+            : {}),
         });
       return false;
     } finally {
@@ -103,7 +104,7 @@ export function createSoundActivation(
         update({
           enabled: false,
           error:
-            "Sound was paused by the browser. Tap anywhere in POS to resume alerts.",
+            "Sound paused. Enable sound to resume alerts.",
         });
       }
     },

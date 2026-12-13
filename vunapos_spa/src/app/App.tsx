@@ -2,15 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { AppShell } from "../components/layout/AppShell";
-import type { OrderType, WorkspaceMode } from "../components/layout/Header";
+import type { OrderType } from "../components/layout/Header";
 import {
   useNavigationStore,
   navigateToPosPage,
 } from "../lib/stores/navigationStore";
-import { RequestPage } from "../features/stock/RequestPage";
 import { StockOperationsPage } from "../features/stock/StockOperationsPage";
-import { stockMethods, type StockCapabilities } from "../features/stock/types";
-import { unwrapVunaResponse } from "../services/vunaApi";
+import { useStockAccess } from "../features/stock/useStockAccess";
 import { InstallPrompt } from "../components/InstallPrompt";
 import { PrintFeedback } from "../components/PrintFeedback";
 import { POSHomePage } from "../features/pos/POSHomePage";
@@ -65,40 +63,10 @@ function AuthenticatedApp() {
     bootstrap.data?.default_order_type || "Sales Invoice";
   const [selectedOrderType, setSelectedOrderType] = useState<{
     defaultOrderType: OrderType;
-    value: WorkspaceMode;
+    value: OrderType;
   } | null>(null);
   const activePage = useNavigationStore((state) => state.activePage);
-  const { call: loadStockCapabilities } = useFrappePostCall(
-    stockMethods.capabilities
-  );
-  const [stockAccess, setStockAccess] = useState<{
-    scope: string;
-    data: StockCapabilities;
-  } | null>(null);
-  const stockScope = JSON.stringify([
-    bootstrap.data?.current_user,
-    bootstrap.data?.pos_profile,
-    bootstrap.data?.warehouse,
-  ]);
-  const stock = stockAccess?.scope === stockScope ? stockAccess.data : null;
-  useEffect(() => {
-    if (!bootstrap.data?.pos_profile) return;
-    let cancelled = false;
-    void loadStockCapabilities({ pos_profile: bootstrap.data.pos_profile })
-      .then((value) => {
-        if (!cancelled)
-          setStockAccess({
-            scope: stockScope,
-            data: unwrapVunaResponse<StockCapabilities>(value),
-          });
-      })
-      .catch(() => {
-        if (!cancelled) setStockAccess(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [bootstrap.data?.pos_profile, stockScope, loadStockCapabilities]);
+  const { stock, stockScope } = useStockAccess(bootstrap.data);
   const [salesperson, setSalesperson] = useState<{
     name: string;
     displayName: string;
@@ -112,14 +80,10 @@ function AuthenticatedApp() {
   const lastActivityAt = useRef(0);
   const refreshInFlight = useRef(false);
   const showToast = useUiFeedbackStore((state) => state.showToast);
-  const requestedMode =
+  const orderType =
     selectedOrderType?.defaultOrderType === defaultOrderType
       ? selectedOrderType.value
       : defaultOrderType;
-  const orderType =
-    requestedMode === "Material Request" && !stock?.can_request
-      ? defaultOrderType
-      : requestedMode;
   const salespersonPinEnabled = Boolean(bootstrap.data?.enable_salesperson_pin);
   const salespersonLocked = salespersonPinEnabled && !salespersonUnlocked;
 
@@ -229,15 +193,13 @@ function AuthenticatedApp() {
       <>
         <ConnectivityMonitor />
         <AppShell
-          allowMaterialRequests={stock?.can_request}
-          defaultOrderType={defaultOrderType}
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
           features={{
             allowCustomerManagement: bootstrap.data?.allow_customer_management,
             allowCustomerPayments: bootstrap.data?.allow_customer_payments,
             allowStockReceiving: Boolean(
-              stock?.can_receive || stock?.can_view_requests
+              stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry
             ),
           }}
           orderType={orderType}
@@ -254,16 +216,20 @@ function AuthenticatedApp() {
         >
           {activePage === "End Transit" ? (
             stock &&
-            (stock.can_receive || stock.can_view_requests) &&
+            (stock.can_request || stock.can_receive || stock.can_view_requests || stock.can_view_entries || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (
               <StockOperationsPage
                 key={stockScope}
                 profile={bootstrap.data.pos_profile}
                 warehouse={stock.warehouse}
                 canReceive={stock.can_receive}
+                canStartRequest={stock.can_request}
+                workflow={stock.request_workflow}
+                canCreateEntry={stock.can_create_entry}
+                canViewEntries={stock.can_view_entries}
                 canViewRequests={stock.can_view_requests}
                 user={bootstrap.data.current_user || ""}
-                atTop={bootstrap.data.new_item_position === "Top"}
+                atTop={bootstrap.data.new_item_position !== "Bottom"}
               />
             ) : (
               <p className="p-4">
@@ -271,24 +237,10 @@ function AuthenticatedApp() {
                 permissions for this POS Profile.
               </p>
             )
-          ) : activePage === "Home" &&
-            orderType === "Material Request" &&
-            bootstrap.data?.pos_profile &&
-            stock?.can_request ? (
-            <RequestPage
-              key={stockScope}
-              profile={bootstrap.data.pos_profile}
-              warehouse={stock.warehouse}
-              workflow={stock.request_workflow}
-              user={bootstrap.data.current_user || ""}
-              atTop={bootstrap.data.new_item_position === "Top"}
-            />
           ) : (
             <POSHomePage
               bootstrap={bootstrap}
-              orderType={
-                orderType === "Material Request" ? defaultOrderType : orderType
-              }
+              orderType={orderType}
               salesperson={salesperson}
               salespersonLocked={salespersonLocked}
               onSalespersonVerified={(verified) => {

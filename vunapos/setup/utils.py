@@ -149,11 +149,47 @@ def _ensure_role_permission(doctype, role, flags):
 
 
 def ensure_vunapos_custom_fields():
+	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
+	from vunapos.services.restaurant_service import backfill_branch_companies
+	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults
+	from vunapos.setup.schema_sync import sync_missing_custom_field_columns
+
 	for fieldname in ("vunapos_allow_delivery_items", "vunapos_delivery_item", "vunapos_apply_workflow"):
 		custom_field = f"POS Profile-{fieldname}"
 		if frappe.db.exists("Custom Field", custom_field):
 			frappe.delete_doc("Custom Field", custom_field, ignore_permissions=True)
 	ensure_vunapos_roles()
+	fields = custom_field_definitions()
+	_preserve_existing_field_ownership(fields)
+	create_custom_fields(fields, ignore_validate=True)
+	sync_missing_custom_field_columns()
+	ensure_bank_payment_reference_default()
+	ensure_sound_defaults()
+	backfill_branch_companies()
+	ensure_sales_invoice_stock_reservation_option()
+	ensure_default_service_types()
+
+
+def _preserve_existing_field_ownership(fields):
+	"""Do not transfer foreign or historically ambiguous fields to VunaPOS on migrate."""
+	shared = {("Customer", "is_walkin"), ("POS Payment Method", "payment_gateway")}
+	existing = {
+		(row.dt, row.fieldname): row.module
+		for row in frappe.get_all(
+			"Custom Field", filters={"dt": ["in", list(fields)]}, fields=["dt", "fieldname", "module"]
+		)
+	}
+	for doctype, definitions in fields.items():
+		for field in definitions:
+			key = (doctype, field["fieldname"])
+			if key in existing and (
+				existing[key] not in (None, "", "VunaPOS") or (key in shared and not existing[key])
+			):
+				field.pop("module")
+
+
+def custom_field_definitions():
+	"""Return the install manifest without touching site data or schema."""
 	custom_fields = {
 		"Stock Entry": [
 			{
@@ -294,16 +330,16 @@ def ensure_vunapos_custom_fields():
 				"fieldtype": "Check",
 				"default": "0",
 				"insert_after": "vunapos_allow_customer_payments",
-				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
-				"description": "For retail Sales Invoice checkout in company currency. Collect the exact amount using one or more payment methods.",
+				"depends_on": None,
+				"description": "Post collections as linked Payment Entries instead of invoice payment rows. Requires Sales Invoice checkout in company currency without a Sales Invoice workflow.",
 			},
 			{
 				"fieldname": "vunapos_retail_receipt_printer",
-				"label": "Retail Auto-print Printer",
+				"label": "Customer Receipt Printer",
 				"fieldtype": "Data",
 				"insert_after": "print_format",
-				"depends_on": "eval:doc.vunapos_pos_mode!='Restaurant'",
-				"description": "Enter the exact QZ Tray printer name for submitted retail invoices and sales orders. Leave blank to use the print dialog.",
+				"depends_on": None,
+				"description": "Enter the exact QZ Tray printer name to auto-print customer receipts after checkout. Leave blank to turn off automatic QZ printing.",
 			},
 			{
 				"fieldname": "vunapos_stock_operations_section",
@@ -325,6 +361,14 @@ def ensure_vunapos_custom_fields():
 				"default": "0",
 				"insert_after": "vunapos_allow_stock_requests",
 				"description": "Receive stock transfers targeted at this profile's warehouse. Stock Entry permissions still apply.",
+			},
+			{
+				"fieldname": "vunapos_allow_stock_entry_creation",
+				"label": "Allow Stock Entry Creation",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_allow_end_transit",
+				"description": "Create manual stock entries involving this warehouse. Stock Entry permissions still apply.",
 			},
 			{
 				"fieldname": "custom_run_kitchen_print_worker_on_pos",
@@ -551,11 +595,25 @@ def ensure_vunapos_custom_fields():
 				"description": "Territory for customers created at this till. Falls back to Selling Settings.",
 			},
 			{
+				"fieldname": "vunapos_add_customer_addresses",
+				"label": "Allow Adding Customer Addresses",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_default_customer_territory",
+			},
+			{
+				"fieldname": "vunapos_manage_customer_addresses",
+				"label": "Allow Editing Customer Addresses",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_add_customer_addresses",
+			},
+			{
 				# Defined in custom/pos_profile.json; re-anchored after the customer
 				# defaults so they stay in the first operations column.
 				"fieldname": "vunapos_operations_column_break",
 				"fieldtype": "Column Break",
-				"insert_after": "vunapos_default_customer_territory",
+				"insert_after": "vunapos_manage_customer_addresses",
 			},
 			{
 				"fieldname": "vunapos_home_screen_section",
@@ -1096,20 +1154,43 @@ def ensure_vunapos_custom_fields():
 			"description": "Extras linked to ERPNext Items, priced using the transaction's selling price list. These choices are optional and apply per main selling unit.",
 		},
 	]
-	from vunapos.services.restaurant_sound_settings import ensure_sound_defaults, sound_custom_fields
+	from vunapos.services.restaurant_sound_settings import sound_custom_fields
 
 	custom_fields["POS Settings"].extend(sound_custom_fields())
 	custom_fields["POS Profile"].extend(sound_custom_fields(profile=True))
-	create_custom_fields(custom_fields, ignore_validate=True)
-	from vunapos.services.payment_settings import ensure_bank_payment_reference_default
+	custom_fields["POS Profile"].extend(cash_drop_fields())
+	for definitions in custom_fields.values():
+		for field in definitions:
+			field["module"] = "VunaPOS"
+	return custom_fields
 
-	ensure_bank_payment_reference_default()
-	ensure_sound_defaults()
-	from vunapos.services.restaurant_service import backfill_branch_companies
 
-	backfill_branch_companies()
-	ensure_sales_invoice_stock_reservation_option()
-	ensure_default_service_types()
+def cash_drop_fields():
+	fields = []
+	previous = "vunapos_allow_stock_entry_creation"
+	for name, label, fieldtype, options in (
+		("cash_drop_section", "Cash drops", "Section Break", None),
+		("enable_cash_drops", "Enable cash drops", "Check", None),
+		("drop_cash_mode", "Drawer payment mode", "Link", "Mode of Payment"),
+		("drop_safe", "Branch safe account", "Link", "Account"),
+		("drop_bank", "Bank deposit account", "Link", "Account"),
+		("drop_manager_pin", "Require manager PIN for handover", "Check", None),
+	):
+		field = {
+			"fieldname": "vunapos_" + name,
+			"fieldtype": fieldtype,
+			"label": label,
+			"insert_after": previous,
+		}
+		if options:
+			field["options"] = options
+		if name not in ("cash_drop_section", "enable_cash_drops"):
+			field["depends_on"] = "eval:doc.vunapos_enable_cash_drops"
+			if options:
+				field["mandatory_depends_on"] = field["depends_on"]
+		fields.append(field)
+		previous = field["fieldname"]
+	return fields
 
 
 def _restaurant_order_fields():

@@ -24,10 +24,12 @@ export type CachedItem = {
 	};
 	actual_qty?: number | null;
 	is_stock_item?: boolean | number;
+	bundle_items?: Array<{ item_code: string; qty: number; uom?: string | null }>;
 	allow_negative_stock?: boolean | number;
 	has_batch_no?: boolean | number;
 	has_serial_no?: boolean | number;
 	barcode?: string | null;
+	barcodes?: string[];
 	modified: string;
 	/** N9: this item's assigned Item Tax Template, if any (vunapos/dto/item.py). */
 	item_tax_template?: string | null;
@@ -128,6 +130,7 @@ export type CachedRestaurantSettings = {
 	allow_multiple_orders_per_table: boolean;
 	require_manager_pin_order_cancel: boolean;
 	complete_preparation_on_billing?: boolean;
+	checkout_payment_entries?: boolean;
 	// A self-service kiosk profile (see features/kiosk).
 	kiosk_mode?: boolean;
 	kiosk_payment_timing?: KioskPaymentTiming;
@@ -159,6 +162,7 @@ export type CachedProfile = {
 	allow_credit_sales?: boolean;
 	auto_allocate_payment_balance?: boolean;
 	new_item_position?: "Top" | "Bottom";
+	ask_walkin_kra_pin?: boolean;
 	default_sale_type?: "Cash Sale" | "Credit Sale";
 	allow_rate_change?: boolean;
 	allow_discount_change?: boolean;
@@ -178,6 +182,7 @@ export type CachedProfile = {
 	allow_customer_creation?: boolean;
 	// The POS Profile's Customer Groups and their descendants; null shows every customer.
 	customer_groups?: string[] | null;
+	item_groups?: string[] | null;
 	// The company country's dialling code digits, e.g. "254".
 	phone_isd?: string;
 	allow_customer_payments?: boolean;

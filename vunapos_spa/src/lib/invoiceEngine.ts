@@ -3,7 +3,7 @@
 // ERPNext replica - it throws loudly on an unsupported shape rather than
 // mis-computing silently; treat that throw as a signal to extend this file.
 //
-// Two independent tax mechanisms exist in ERPNext, gated by Accounts Settings and
+// Two independent tax mechanisms exist in Desk, gated by Accounts Settings and
 // synced as tax_settings (not assumed): profile-level (one rate on net_total,
 // supports inclusive) and item-level (flat % per item's own line amount whose
 // inclusivity is controlled by the POS Profile). Both can be active at once; their

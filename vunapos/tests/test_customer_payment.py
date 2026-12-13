@@ -498,6 +498,7 @@ class TestVunaPOSCustomerPayment(IntegrationTestCase):
 			invoices=[invoice["name"]],
 		)
 		self.assertEqual(preview["allocations"][0]["allocated_amount"], 10)
+		self.assertEqual(preview["allocations"][0]["outstanding_amount"], 10)
 		result = reconcile_customer_payment(
 			pos_profile=self.profile,
 			customer=self.customer,

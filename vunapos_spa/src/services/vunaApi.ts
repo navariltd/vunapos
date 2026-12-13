@@ -76,6 +76,8 @@ export const vunaMethods = {
 	searchItems: "vunapos.api.item.search_items",
 	resolveBarcode: "vunapos.api.item.resolve_barcode",
 	getItemDetails: "vunapos.api.item.get_item_details",
+	getStockBalances: "vunapos.api.item.get_stock_balances",
+	getCheckoutItems: "vunapos.api.item.get_checkout_items",
 	getProductBundle: "vunapos.api.item.get_product_bundle",
 	getTemplateVariants: "vunapos.api.item.get_template_variants",
 	getItemBatches: "vunapos.api.batch.get_item_batches",
@@ -101,6 +103,7 @@ export const vunaMethods = {
 	getCustomerCreateOptions: "vunapos.api.customer.get_customer_create_options",
 	findCustomerMatches: "vunapos.api.customer.find_customer_matches",
 	getCustomerAddresses: "vunapos.api.customer.get_customer_addresses",
+	saveCustomerAddress: "vunapos.api.customer.save_customer_address",
 	createInvoice: "vunapos.api.sales.create_invoice",
 	previewInvoice: "vunapos.api.sales.preview_invoice",
 	getInvoice: "vunapos.api.sales.get_invoice",
@@ -298,6 +301,16 @@ export function getItemDetails(
 	params: { item_code: string; pos_profile?: string; customer?: string; price_list?: string },
 ) {
 	return callAndUnwrap<ItemDTO>(call, params);
+}
+
+export function getStockBalances(call: FrappeCall, posProfile: string, codes: string[]) {
+	return callAndUnwrap<Record<string, number | null>>(call, { pos_profile: posProfile, item_codes: codes });
+}
+
+export function getCheckoutItems(call: FrappeCall, params: {
+	pos_profile?: string; item_codes: string[]; customer?: string; price_list?: string;
+}) {
+	return callAndUnwrap<ItemDTO[]>(call, params);
 }
 
 export function getProductBundle(
@@ -645,7 +658,7 @@ export function createInvoiceFromCart(
 
 export function holdInvoice(
 	call: FrappeCall,
-	params: { invoice_doctype: string; invoice_name: string },
+	params: { invoice_doctype: string; invoice_name: string; tax_id?: string },
 ) {
 	return callAndUnwrap<InvoiceDTO>(call, params);
 }
@@ -666,7 +679,7 @@ export function restoreInvoice(
 
 export function clearInvoice(
 	call: FrappeCall,
-	params: { invoice_doctype: string; invoice_name: string },
+	params: { invoice_doctype: string; invoice_name: string; manager_pin_token?: string },
 ) {
 	return callAndUnwrap<InvoiceDTO>(call, params);
 }
@@ -724,7 +737,7 @@ export function getTableStatus(call: FrappeCall, posProfile: string) {
 
 export function openRestaurantSession(call: FrappeCall, params: {
 	pos_profile: string; idempotency_key: string; tables: string[]; service_type: string;
-	customer: string | null; guest_count: number;
+	customer: string | null; guest_count: number; price_list?: string; receipt_kra_pin?: string;
 }) {
 	return callAndUnwrap<RestaurantSessionDTO>(call, { ...params, tables: JSON.stringify(params.tables) });
 }
@@ -759,7 +772,7 @@ export function listRestaurantSessions(call: FrappeCall, pos_profile: string) {
 }
 
 export function updateRestaurantSession(call: FrappeCall, params: {
-	session: string; tables?: string[]; guest_count?: number; customer?: string; waiter?: string; expected_modified?: string;
+	session: string; tables?: string[]; guest_count?: number; customer?: string; waiter?: string; expected_modified?: string; receipt_kra_pin?: string;
 }) {
 	return callAndUnwrap<RestaurantSessionDTO>(call, {
 		...params, ...(params.tables ? { tables: JSON.stringify(params.tables) } : {}),
@@ -842,7 +855,7 @@ export function regenerateTableQr(call: FrappeCall, params: { pos_profile: strin
 	return callAndUnwrap<{ table: string; has_code: boolean }>(call, params);
 }
 
-export function getKitchenBoard(call: FrappeCall, params: { pos_profile: string; station?: string; history?: number; start?: number }) {
+export function getKitchenBoard(call: FrappeCall, params: { pos_profile: string; station?: string; history?: number; start?: number; queue?: "prepare" | "pickup" }) {
 	return callAndUnwrap<import("../features/restaurant/types").KitchenBoardDTO>(call, params).then(board => ({
 		...board, tickets: board.tickets.map(ticket => ({...ticket, server_now: board.server_now, received_at: Date.now()}))
 	}));

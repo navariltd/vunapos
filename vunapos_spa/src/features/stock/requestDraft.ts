@@ -1,5 +1,12 @@
 import type { RequestLine } from "./types";
 
+export function requestUnitRate({ item, uom }: RequestLine): number | null {
+  const factor = item.uoms.find((unit) => unit.uom === uom)?.conversion_factor;
+  return item.valuation_rate == null || !factor
+    ? null
+    : item.valuation_rate * factor;
+}
+
 export type RequestDraft = {
   workflow?: string | null;
   submitAllowed?: boolean;
@@ -15,16 +22,18 @@ export function requestDraftScope(
   user: string,
   profile: string,
   warehouse: string,
-  name?: string
+  name?: string,
 ) {
   return JSON.stringify(
-    name ? [user, profile, warehouse, "edit", name] : [user, profile, warehouse]
+    name
+      ? [user, profile, warehouse, "edit", name]
+      : [user, profile, warehouse],
   );
 }
 
 export function clearRequestDraft(
   draft: RequestDraft,
-  editing = false
+  editing = false,
 ): RequestDraft {
   return editing ? { ...draft, lines: [] } : newRequestDraft();
 }
@@ -32,7 +41,7 @@ export function newRequestDraft(): RequestDraft {
   const date = new Date();
   const today = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
     2,
-    "0"
+    "0",
   )}-${String(date.getDate()).padStart(2, "0")}`;
   return {
     key:
@@ -46,7 +55,7 @@ export function newRequestDraft(): RequestDraft {
 export function loadRequestDraft(scope: string): RequestDraft {
   try {
     const value = JSON.parse(
-      sessionStorage.getItem(`vunapos:request:${scope}`) || "null"
+      sessionStorage.getItem(`vunapos:request:${scope}`) || "null",
     );
     if (
       typeof value?.key === "string" &&
@@ -59,7 +68,7 @@ export function loadRequestDraft(scope: string): RequestDraft {
           line.item?.item_code &&
           line.uom &&
           Array.isArray(line.item.uoms) &&
-          Number.isFinite(line.qty)
+          Number.isFinite(line.qty),
       )
     )
       return value;
@@ -79,23 +88,23 @@ export function addRequestLine(
   lines: RequestLine[],
   item: RequestLine["item"],
   atTop: boolean,
-  scannedUom?: string | null
+  scannedUom?: string | null,
 ) {
   const uom =
     scannedUom && item.uoms.some((row) => row.uom === scannedUom)
       ? scannedUom
       : item.sales_uom && item.uoms.some((row) => row.uom === item.sales_uom)
-      ? item.sales_uom
-      : item.stock_uom;
+        ? item.sales_uom
+        : item.stock_uom;
   if (
     lines.some(
-      (line) => line.item.item_code === item.item_code && line.uom === uom
+      (line) => line.item.item_code === item.item_code && line.uom === uom,
     )
   ) {
     return lines.map((line) =>
       line.item.item_code === item.item_code && line.uom === uom
         ? { ...line, qty: line.qty + 1 }
-        : line
+        : line,
     );
   }
   const row = { item, uom, qty: 1 };

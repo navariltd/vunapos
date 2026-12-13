@@ -912,7 +912,7 @@ function HistoryRecordLink({
   useEffect(() => {
     if (error) {
       toast.error(error, {
-        title: "Could not open ERPNext record",
+        title: "Could not open Desk record",
         dedupeKey: `erp-record-error:${doctype}:${name}:${error}`,
       });
     }
@@ -921,7 +921,7 @@ function HistoryRecordLink({
   return (
     <View style={styles.historyRecordLink}>
       <Pressable
-        accessibilityLabel={`Open ${doctype} ${name} in ERPNext`}
+        accessibilityLabel={`Open ${doctype} ${name} in Desk`}
         accessibilityRole="button"
         disabled={isOpening}
         onPress={() => void openRecord({ doctype, name })}
@@ -933,7 +933,7 @@ function HistoryRecordLink({
             { color: palette.primary, opacity: isOpening ? 0.5 : 1 },
           ]}
         >
-          {isOpening ? "Opening ERPNext…" : label}
+          {isOpening ? "Opening Desk…" : label}
         </Text>
         <MaterialCommunityIcons
           color={palette.primary}

@@ -186,7 +186,7 @@ describe("PosInvoiceDetailsScreen", () => {
     expect(screen.queryByText("Batch ·")).toBeNull();
     expect(screen.getByLabelText("Print receipt")).toBeTruthy();
     expect(screen.getByLabelText("Share receipt")).toBeTruthy();
-    expect(screen.getByLabelText("Open in ERPNext")).toBeTruthy();
+    expect(screen.getByLabelText("Open in Desk")).toBeTruthy();
     expect(screen.getByLabelText("Return items")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Return items"));
     expect(onStartReturn).toHaveBeenCalledWith("POS-INV-0001");

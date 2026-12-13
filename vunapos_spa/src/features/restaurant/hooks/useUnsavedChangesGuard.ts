@@ -4,12 +4,14 @@ import { navigateToPosPage, setNavigationGuard, type POSPage } from "../../../li
 
 // Holds in-app navigation (sidebar, bottom nav, back button) while there are
 // unsaved changes, and asks the browser to warn before closing or reloading.
-export function useUnsavedChangesGuard(dirty: boolean) {
+export function useUnsavedChangesGuard(dirty: boolean, allowStockDetour = false) {
 	const [pendingPage, setPendingPage] = useState<POSPage | null>(null);
 
 	useEffect(() => {
 		if (!dirty) return;
 		setNavigationGuard((page) => {
+			// Stock has its own draft. Opening it does not abandon the dining order.
+			if (allowStockDetour && page === "End Transit") return true;
 			setPendingPage(page);
 			return false;
 		});
@@ -21,7 +23,7 @@ export function useUnsavedChangesGuard(dirty: boolean) {
 			setNavigationGuard(null);
 			window.removeEventListener("beforeunload", warnBeforeUnload);
 		};
-	}, [dirty]);
+	}, [dirty, allowStockDetour]);
 
 	// Leave without saving: drop the guard first so the navigation goes through.
 	const discardAndLeave = useCallback((page: POSPage) => {

@@ -7,7 +7,6 @@ import {
   CreditCard,
   Loader2,
   Pause,
-  RefreshCw,
   Search,
   Smartphone,
   Trash2,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
+import { checkoutShortcut } from "../checkoutShortcuts";
 import { useGatewayPaymentRealtime } from "../hooks/useGatewayPaymentRealtime";
 import { missingBankReference } from "../paymentReferences";
 import { recoveredAmounts } from "../gatewayRecovery";
@@ -47,12 +47,18 @@ import type {
 } from "../types";
 import { formatCurrency, getInvoiceTotal } from "../utils";
 
+import { WalkInPinPrompt } from "./WalkInPinPrompt";
+import { kraPin } from "../kraPin";
+
 type CheckoutDialogProps = {
+  validating?: boolean;
+  walkInPin?: { value: string | null; choose: (pin: string) => void };
   presentation?: { invoice: InvoiceDTO | null; isSubmitting: boolean };
   hideCartActions?: boolean;
   initialGatewayLinks?: GatewayPaymentLinkDTO[];
   allowCreditSales?: boolean;
   allowPartialPayment?: boolean;
+  disallowChange?: boolean;
   requireBankPaymentReference?: boolean;
 	autoAllocatePaymentBalance?: boolean;
   allowSalesOrderPayments?: boolean;
@@ -144,12 +150,41 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
   return link?.status === "Draft" || link?.status === "Pending";
 }
 
-export function CheckoutDialog({
+export function CheckoutDialog(props: CheckoutDialogProps) {
+  if (props.isOpen && props.validating) return <PendingCheckout onBack={props.onClose} />;
+  const gate = props.customer?.is_walkin ? props.walkInPin : undefined;
+  if (props.isOpen && gate && gate.value === null)
+    return <WalkInPinPrompt onChoose={gate.choose} onBack={props.onClose} />;
+  return <PaymentDialog {...props} />;
+}
+
+function PendingCheckout({ onBack }: { onBack: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label="Checkout" onCancel={event => { event.preventDefault(); onBack(); }}
+      className="m-auto w-[min(24rem,95vw)] rounded-lg border border-outline-variant bg-surface p-5 text-on-surface backdrop:bg-black/30">
+      <h2 className="text-lg font-semibold">Checkout</h2>
+      <p role="status" className="my-4 flex items-center gap-2 text-sm text-on-surface-variant">
+        <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> Confirming totals…
+      </p>
+      <Button variant="secondary" onClick={onBack}>Back to cart</Button>
+    </dialog>
+  );
+}
+
+function PaymentDialog({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
+  disallowChange,
   requireBankPaymentReference,
 	autoAllocatePaymentBalance,
   allowSalesOrderPayments,
@@ -192,12 +227,14 @@ export function CheckoutDialog({
 
   return (
     <CheckoutDialogContent
+      walkInPin={walkInPin}
       presentation={presentation}
       hideCartActions={hideCartActions}
       initialGatewayLinks={initialGatewayLinks}
       key={`${allowCreditSales ? "credit-enabled" : "credit-disabled"}-${orderType}-${allowSalesOrderPayments ? "deposits" : "no-deposits"}`}
       allowCreditSales={allowCreditSales}
       allowPartialPayment={allowPartialPayment}
+      disallowChange={disallowChange}
       requireBankPaymentReference={requireBankPaymentReference}
 	  autoAllocatePaymentBalance={autoAllocatePaymentBalance}
       allowSalesOrderPayments={allowSalesOrderPayments}
@@ -237,11 +274,13 @@ export function CheckoutDialog({
 }
 
 function CheckoutDialogContent({
+  walkInPin,
   presentation,
   hideCartActions,
   initialGatewayLinks,
   allowCreditSales,
   allowPartialPayment,
+  disallowChange,
   requireBankPaymentReference = false,
 	autoAllocatePaymentBalance,
   allowSalesOrderPayments,
@@ -282,6 +321,12 @@ function CheckoutDialogContent({
   const invoice = presentation ? presentation.invoice : storedInvoice;
   const [confirming, setConfirming] = useState(false);
   const confirmInFlight = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialogRef.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
   const isSubmitting = confirming || (presentation ? presentation.isSubmitting : storedSubmitting);
   const showToast = useUiFeedbackStore((s) => s.showToast);
   const isSalesOrder = orderType === "Sales Order";
@@ -425,7 +470,11 @@ function CheckoutDialogContent({
     deliveryAmount,
     onApplyDeliveryCharge,
   ]);
-  const [checkoutTaxId, setCheckoutTaxId] = useState("");
+  const [legacyTaxId, setLegacyTaxId] = useState("");
+  const pinMode = Boolean(customer?.is_walkin && walkInPin);
+  const checkoutTaxId = pinMode ? walkInPin!.value || "" : legacyTaxId;
+  const setCheckoutTaxId = pinMode ? walkInPin!.choose : setLegacyTaxId;
+  const invalidPin = pinMode && Boolean(checkoutTaxId && !kraPin(checkoutTaxId));
   const [gatewayLinks, setGatewayLinks] = useState<
     Record<string, GatewayPaymentLinkDTO | undefined>
   >(() => Object.fromEntries((initialGatewayLinks || []).map((link) => [link.mode_of_payment, link])));
@@ -454,6 +503,7 @@ function CheckoutDialogContent({
   const searchC2bGatewayPaymentsRef = useRef(onSearchC2bGatewayPayments);
   const checkGatewayPaymentRef = useRef(onCheckGatewayPayment);
   const notifiedGatewayLinksRef = useRef(new Set<string>());
+  const autoCheckoutLink = useRef<string | null>(null);
   const resolvedPhoneCustomerRef = useRef<string | undefined>(undefined);
   const isWalkinCustomer = Boolean(customer?.is_walkin);
   useEffect(() => {
@@ -555,10 +605,11 @@ function CheckoutDialogContent({
     return !isSuccessfulGatewayLink(gatewayLinks[mode.mode_of_payment]);
   });
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
+  const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
-  const isPayable =
+  const isPayable = !invalidPin && (
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
-    (!hasUnverifiedGatewayPayment &&
+    (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
       isLoyaltySelectionValid &&
       (!isCreditSale || dueDate >= today) &&
@@ -571,7 +622,7 @@ function CheckoutDialogContent({
                 allocation,
                 payableMinor,
                 Boolean(allowPartialPayment),
-              ))));
+              )))));
   const loyaltyInputPoints = /^\d+$/.test(loyaltyInput)
     ? Number(loyaltyInput)
     : null;
@@ -625,7 +676,7 @@ function CheckoutDialogContent({
   };
   const isOverpaid = allocation.remainingMinor < 0;
   const balanceLabel = isOverpaid
-    ? "Change"
+    ? (excessCollection ? "Excess" : "Change")
     : isCreditSale || (allocation.remainingMinor > 0 && allowPartialPayment)
       ? "Outstanding"
       : "Remaining";
@@ -633,7 +684,7 @@ function CheckoutDialogContent({
   const paymentStatus = allocation.hasInvalidAmount
     ? "Invalid allocation"
     : allocation.remainingMinor < 0
-      ? "Change due"
+      ? (excessCollection ? "Overallocated" : "Change due")
       : allocation.remainingMinor === 0
         ? "Fully paid"
         : isCreditSale && allocation.allocatedMinor > 0
@@ -673,31 +724,23 @@ function CheckoutDialogContent({
     },
     [precision, showToast],
   );
-  const clearGatewayVerification = (modeOfPayment: string) => {
-    setGatewayLinks((current) => ({ ...current, [modeOfPayment]: undefined }));
-    setGatewayErrors((current) => ({ ...current, [modeOfPayment]: undefined }));
-  };
   const gatewayAmountMinor = (modeOfPayment: string) =>
     parsePaymentAmount(amounts[modeOfPayment] || "", precision) || 0;
+  const gatewayLimit = (name: string) => Math.max(0, payableMinor -
+    availableModes.reduce((sum, mode) => sum + (mode.mode_of_payment === name ? 0 :
+      gatewayAmountMinor(mode.mode_of_payment)), 0));
   const openGatewayDialog = (mode: ModeOfPaymentDTO) => {
     if (!mode.payment_gateway) return;
     const currentLink = gatewayLinks[mode.mode_of_payment];
-    if (
-      currentLink &&
-      !currentLink.restaurant_session &&
-      totalToMinorUnits(Number(currentLink.amount || 0), precision) !==
-        gatewayAmountMinor(mode.mode_of_payment)
-    ) {
-      clearGatewayVerification(mode.mode_of_payment);
+    const name = mode.mode_of_payment;
+    if (currentLink && (isPendingGatewayLink(currentLink) || isSuccessfulGatewayLink(currentLink))) {
+      setAmounts(current => ({ ...current, [name]: minorUnitsToInput(totalToMinorUnits(currentLink.amount, precision), precision) }));
+    } else if (!gatewayAmountMinor(name)) {
+      const initial = createInitialPaymentAmounts(availableModes, payableMinor, precision);
+      const untouchedDefault = availableModes.every(m => (amounts[m.mode_of_payment] || "") === (initial[m.mode_of_payment] || ""));
+      setAmounts(untouchedDefault ? allocateAllToMode(availableModes, name, payableMinor, precision)
+        : { ...amounts, [name]: minorUnitsToInput(gatewayLimit(name), precision) });
     }
-    setAmounts(
-      allocateAllToMode(
-        availableModes,
-        mode.mode_of_payment,
-        payableMinor,
-        precision,
-      ),
-    );
     const customerPhone = customer?.mobile_no?.trim();
     if (customerPhone) {
       setGatewayPhones((current) => ({
@@ -719,6 +762,12 @@ function CheckoutDialogContent({
     setGatewayErrors((current) => ({ ...current, [modeOfPayment]: undefined }));
     try {
       const link = await fn();
+      if ((action === "stk" || action === "c2b") && payableMinor > 0 &&
+        gatewayAmountMinor(modeOfPayment) === payableMinor &&
+        totalToMinorUnits(link.amount, precision) === payableMinor &&
+        !initialGatewayLinks?.some(previous => previous.name === link.name)) {
+        autoCheckoutLink.current = link.name;
+      }
       setPaidGatewayLink(modeOfPayment, link);
     } catch (gatewayError) {
       setGatewayErrors((current) => ({
@@ -746,7 +795,7 @@ function CheckoutDialogContent({
       const currentLink = gatewayLinks[mode.mode_of_payment];
       return (
         currentLink?.name === event.name ||
-        (currentLink?.source_doctype === event.source_doctype &&
+        (currentLink && event.source_name && currentLink.source_doctype === event.source_doctype &&
           currentLink?.source_name === event.source_name)
       );
     });
@@ -849,9 +898,100 @@ function CheckoutDialogContent({
     };
   }, [activeGatewayMode, c2bQuery]);
 
+  const confirmCheckout = async () => {
+    autoCheckoutLink.current = null;
+    if (
+      confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable
+    ) return;
+    if (requiredFieldMissing) {
+      showToast({ type: "error", message: `${requiredFieldMissing.label} is required before checkout.` });
+      return;
+    }
+    const missingReference = isSalesOrder && !showSalesOrderPayments ? undefined
+      : missingBankReference(availableModes, amounts, referenceNumbers, precision, requireReference);
+    if (missingReference) {
+      setReferenceAttempted(true);
+      referenceInputs.current[missingReference.mode_of_payment]?.focus();
+      showToast({ type: "error", message: `Enter a reference number for ${missingReference.mode_of_payment}.` });
+      return;
+    }
+    confirmInFlight.current = true;
+    setConfirming(true);
+    try {
+      if (
+        deliveryEnabled &&
+        onApplyDeliveryCharge &&
+        Number.isFinite(Number(deliveryAmount)) &&
+        Number(deliveryAmount) > 0
+      ) {
+        const amount = Number(deliveryAmount);
+        setDeliveryApplying(true);
+        try {
+          await onApplyDeliveryCharge(
+            Number.isFinite(amount) && amount > 0 ? amount : undefined,
+          );
+        } finally {
+          setDeliveryApplying(false);
+        }
+      }
+      await onConfirm(
+        isSalesOrder && !showSalesOrderPayments
+          ? []
+          : buildPaymentInputs(availableModes, amounts, precision, referenceNumbers).map(
+              (payment) => {
+                const gatewayLink =
+                  gatewayLinks[payment.mode_of_payment];
+                return gatewayLink &&
+                  isSuccessfulGatewayLink(gatewayLink)
+                  ? {
+                      ...payment,
+                      gateway_payment_link: gatewayLink.name,
+                    }
+                  : payment;
+              },
+            ),
+        idempotencyKey.current,
+        isSalesOrder ? false : isCreditSale,
+        isSalesOrder || isCreditSale ? dueDate : undefined,
+        isSalesOrder ? undefined : appliedLoyaltyPoints || undefined,
+        isWalkinCustomer
+          ? checkoutTaxId.trim() || (pinMode ? "" : undefined)
+          : undefined,
+        shippingAddressName || undefined,
+        additionalFields,
+      );
+    } catch (cause) {
+      showToast({
+        type: "error",
+        message: cause instanceof Error
+          ? cause.message
+          : "Checkout could not be completed. Review the sale before retrying.",
+      });
+    } finally {
+      confirmInFlight.current = false;
+      setConfirming(false);
+    }
+  };
+
+  // Only a fresh, explicitly requested full payment can trigger submission.
+  // Consume the trigger even if validation prevents submission; retry is manual.
+  useEffect(() => {
+    if (!autoCheckoutLink.current) return;
+    const link = Object.values(gatewayLinks).find(row => row?.name === autoCheckoutLink.current);
+    if (!link || isPendingGatewayLink(link)) return;
+    autoCheckoutLink.current = null;
+    if (link.status === "Paid" && !link.consumed && !link.handover_required &&
+      !isSalesOrder && !isCreditSale && !activeWorkflow && !deliveryApplying &&
+      (!deliveryAmount || deliveryAppliedAmountRef.current === Number(deliveryAmount)) &&
+      totalToMinorUnits(link.amount, precision) === payableMinor && payableMinor > 0 &&
+      allocation.remainingMinor === 0 && isPayable) void confirmCheckout();
+  });
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 sm:p-4">
-      <div className="flex h-[calc(100dvh-1rem)] max-h-[52rem] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-lg sm:h-[calc(100dvh-2rem)]">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Checkout" tabIndex={-1}
+        onKeyDown={!isSubmitting && !activeGatewayMode ? checkoutShortcut : undefined}
+        inert={Boolean(activeGatewayMode)} className="flex h-[calc(100dvh-1rem)] max-h-[52rem] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-lg outline-none sm:h-[calc(100dvh-2rem)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-outline-variant px-4 py-4 sm:px-6">
           <div>
             <h2 className="text-lg font-semibold text-on-surface">Checkout</h2>
@@ -864,6 +1004,7 @@ function CheckoutDialogContent({
             type="button"
             className="rounded-md p-2 hover:bg-surface-container"
             onClick={onClose}
+            data-checkout-close aria-label="Close checkout" title="Close checkout (Esc)"
             disabled={isSubmitting}
           >
             <X className="size-5" />
@@ -947,7 +1088,9 @@ function CheckoutDialogContent({
                       <input
                         type="text"
                         value={checkoutTaxId}
-                        onChange={(event) => setCheckoutTaxId(event.target.value)}
+                        aria-label={pinMode ? "KRA PIN" : "Customer Tax ID"}
+                        aria-invalid={invalidPin}
+                        onChange={(event) => setCheckoutTaxId(pinMode ? event.target.value.trim().toUpperCase() : event.target.value)}
                         maxLength={140}
                         placeholder={
                           customer?.tax_id || "PIN / Tax ID for this receipt"
@@ -955,7 +1098,7 @@ function CheckoutDialogContent({
                         className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
                       />
                       <span className="mt-1 block text-xs font-normal text-on-surface-variant">
-                        Printed on this invoice only.
+                        {invalidPin ? "Use a letter, nine digits and a final letter." : "Printed on this invoice only."}
                       </span>
                     </div>
                   ) : null}
@@ -1222,7 +1365,8 @@ function CheckoutDialogContent({
                       {showReferenceColumn ? <span>Reference No</span> : null}
                       <span>Payment mode</span>
                     </div>
-                    {availableModes.map((mode) => {
+                    {availableModes.map((mode, index) => {
+                      const shortcut = index < 7 ? `F${index + 1}` : undefined;
                       const isGatewayControlled = Boolean(mode.payment_gateway);
                       const amount = amounts[mode.mode_of_payment] ?? "";
                       const gatewayLink = gatewayLinks[mode.mode_of_payment];
@@ -1240,6 +1384,8 @@ function CheckoutDialogContent({
                             </span>
                             <input
                               aria-label={`${mode.mode_of_payment} amount`}
+                              data-checkout-payment={!isGatewayControlled ? shortcut : undefined}
+                              aria-keyshortcuts={!isGatewayControlled ? shortcut : undefined}
                               className={`h-touch w-full rounded-md border border-outline-variant bg-surface pl-12 pr-3 text-left text-sm ${isGatewayControlled ? "cursor-pointer" : ""}`}
                               inputMode="decimal"
                               placeholder={minorUnitsToInput(0, precision)}
@@ -1311,20 +1457,25 @@ function CheckoutDialogContent({
                           <button
                             type="button"
                             aria-pressed={isAllocated}
+                            data-checkout-payment={isGatewayControlled ? shortcut : undefined}
+                            aria-keyshortcuts={isGatewayControlled ? shortcut : undefined}
                             className={`order-3 inline-flex min-h-touch w-full min-w-0 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold shadow-sm transition-colors ${isAllocated ? "border-secondary bg-secondary text-on-secondary" : "border-transparent bg-surface-container-highest text-on-surface hover:bg-surface-container-high"}`}
                             onClick={() => {
                               if (isGatewayControlled) {
                                 openGatewayDialog(mode);
                                 return;
                               }
-                              setAmounts(
-                                allocateAllToMode(
-                                  availableModes,
-                                  mode.mode_of_payment,
-                                  payableMinor,
-                                  precision,
-                                ),
+                              const locked = Object.values(gatewayLinks).filter(
+                                (link): link is GatewayPaymentLinkDTO =>
+                                  Boolean(link && (isPendingGatewayLink(link) || isSuccessfulGatewayLink(link))),
                               );
+                              const remainder = Math.max(0, payableMinor - locked.reduce(
+                                (sum, link) => sum + totalToMinorUnits(link.amount, precision), 0));
+                              setAmounts({
+                                ...allocateAllToMode(availableModes, mode.mode_of_payment, remainder, precision),
+                                ...Object.fromEntries(locked.map(link => [link.mode_of_payment,
+                                  minorUnitsToInput(totalToMinorUnits(link.amount, precision), precision)])),
+                              });
                             }}
                           >
                             {isAllocated ? (
@@ -1334,6 +1485,7 @@ function CheckoutDialogContent({
                               {mode.mode_of_payment}
                               {mode.default ? <small className="block text-xs font-normal">Default</small> : null}
                             </span>
+                            {shortcut && <kbd aria-hidden="true" className="shrink-0 rounded border border-current/25 px-1 text-xs font-normal">{shortcut}</kbd>}
                           </button>
                           {isGatewayControlled ? (
                             <div className={`order-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-on-surface-variant [overflow-wrap:anywhere] ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
@@ -1370,7 +1522,11 @@ function CheckoutDialogContent({
                   amounts with no more than {precision} decimal places.
                 </div>
               ) : null}
-              {(!isSalesOrder || showSalesOrderPayments) && hasNonCashOverpayment ? (
+              {excessCollection ? (
+                <div role="alert" className="order-2 flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
+                  <AlertCircle className="size-4 shrink-0" /> Enter the amount kept after giving change. Payments cannot exceed the bill total.
+                </div>
+              ) : (!isSalesOrder || showSalesOrderPayments) && hasNonCashOverpayment ? (
                 <div className="order-2 flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
                   <AlertCircle className="size-4 shrink-0" /> Electronic
                   payments cannot exceed the amount due.
@@ -1397,6 +1553,7 @@ function CheckoutDialogContent({
               currency={currency}
               precision={precision}
               allocatedMinor={isSalesOrder && !showSalesOrderPayments ? 0 : allocation.allocatedMinor}
+              excessCollection={excessCollection}
               remainingMinor={
                 isSalesOrder && !showSalesOrderPayments ? payableMinor : allocation.remainingMinor
               }
@@ -1413,103 +1570,37 @@ function CheckoutDialogContent({
         <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
           <Button
             variant="ghost"
-            className={`${hideCartActions ? "" : "!hidden"} min-w-0 px-2 text-xs xl:!inline-flex xl:px-3 xl:text-sm`}
+            className="min-w-0 gap-2 px-2 text-xs xl:px-3 xl:text-sm"
             onClick={onClose}
+            aria-keyshortcuts="Escape" title="Back (Esc)"
             disabled={isSubmitting}
           >
-            Back
+            Back <kbd aria-hidden="true" className="text-xs opacity-75">Esc</kbd>
           </Button>
           {!hideCartActions ? <Button
             variant="danger"
-            className="!hidden min-w-0 gap-1 px-2 text-xs xl:!inline-flex xl:gap-2 xl:px-3 xl:text-sm"
+            className="min-w-0 gap-1 px-2 text-xs xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onClear}
+            data-checkout-clear aria-keyshortcuts="Shift+Delete" title="Clear cart (Shift+Delete)"
             disabled={isSubmitting}
           >
             <Trash2 className="size-4" /> Clear
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+Del</kbd>
           </Button> : null}
           {!hideCartActions ? <Button
             variant="ghost"
             className="min-w-0 gap-1 px-2 text-xs bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3 xl:text-sm"
             onClick={onHold}
+            data-checkout-hold aria-keyshortcuts="Shift+F8" title="Hold sale (Shift+F8)"
             disabled={isSubmitting}
           >
             <Pause className="size-4" /> Hold
+            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+F8</kbd>
           </Button> : null}
           <Button
             disabled={!isPayable || isSubmitting || deliveryApplying}
-            onClick={async () => {
-              if (
-                confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable
-              ) return;
-              if (requiredFieldMissing) {
-                showToast({ type: "error", message: `${requiredFieldMissing.label} is required before checkout.` });
-                return;
-              }
-              const missingReference = isSalesOrder && !showSalesOrderPayments ? undefined
-                : missingBankReference(availableModes, amounts, referenceNumbers, precision, requireReference);
-              if (missingReference) {
-                setReferenceAttempted(true);
-                referenceInputs.current[missingReference.mode_of_payment]?.focus();
-                showToast({ type: "error", message: `Enter a reference number for ${missingReference.mode_of_payment}.` });
-                return;
-              }
-              confirmInFlight.current = true;
-              setConfirming(true);
-              try {
-                if (
-                  deliveryEnabled &&
-                  onApplyDeliveryCharge &&
-                  Number.isFinite(Number(deliveryAmount)) &&
-                  Number(deliveryAmount) > 0
-                ) {
-                  const amount = Number(deliveryAmount);
-                  setDeliveryApplying(true);
-                  try {
-                    await onApplyDeliveryCharge(
-                      Number.isFinite(amount) && amount > 0 ? amount : undefined,
-                    );
-                  } finally {
-                    setDeliveryApplying(false);
-                  }
-                }
-                await onConfirm(
-                  isSalesOrder && !showSalesOrderPayments
-                    ? []
-                    : buildPaymentInputs(availableModes, amounts, precision, referenceNumbers).map(
-                        (payment) => {
-                          const gatewayLink =
-                            gatewayLinks[payment.mode_of_payment];
-                          return gatewayLink &&
-                            isSuccessfulGatewayLink(gatewayLink)
-                            ? {
-                                ...payment,
-                                gateway_payment_link: gatewayLink.name,
-                              }
-                            : payment;
-                        },
-                      ),
-                  idempotencyKey.current,
-                  isSalesOrder ? false : isCreditSale,
-                  isSalesOrder || isCreditSale ? dueDate : undefined,
-                  isSalesOrder ? undefined : appliedLoyaltyPoints || undefined,
-                  isWalkinCustomer
-                    ? checkoutTaxId.trim() || undefined
-                    : undefined,
-                  shippingAddressName || undefined,
-                  additionalFields,
-                );
-              } catch (cause) {
-                showToast({
-                  type: "error",
-                  message: cause instanceof Error
-                    ? cause.message
-                    : "Checkout could not be completed. Review the sale before retrying.",
-                });
-              } finally {
-                confirmInFlight.current = false;
-                setConfirming(false);
-              }
-            }}
+            onClick={confirmCheckout}
+            data-checkout-complete aria-keyshortcuts="F8" title="F8 to focus, Enter to confirm"
           >
             <span className="sm:hidden">
               {isSubmitting ? "Processing…" : isSalesOrder ? "Order" : "Complete"}
@@ -1522,12 +1613,18 @@ function CheckoutDialogContent({
                   : isCreditSale
                     ? "Complete credit sale"
                     : "Complete sale"}
+              <kbd className="ml-2 hidden text-xs opacity-75 xl:inline">F8 → Enter</kbd>
             </span>
           </Button>
         </div>
       </div>
       {activeGatewayMode ? (
         <GatewayPaymentDialog
+          inputAmount={amounts[activeGatewayMode.mode_of_payment] || ""}
+          maxMinor={gatewayLimit(activeGatewayMode.mode_of_payment)}
+          onAmountChange={value => setAmounts(current => ({ ...current, [activeGatewayMode.mode_of_payment]: value }))}
+          autoEligible={!isSalesOrder && !isCreditSale && !activeWorkflow}
+          payableMinor={payableMinor}
           amountMinor={gatewayAmountMinor(activeGatewayMode.mode_of_payment)}
           busy={gatewayBusy[activeGatewayMode.mode_of_payment]}
           c2bLoading={c2bLoading}
@@ -1580,7 +1677,7 @@ function CheckoutDialogContent({
                     scale,
                   phone_number:
                     gatewayPhones[activeGatewayMode.mode_of_payment] || "",
-                  idempotency_key: `${idempotencyKey.current}:${activeGatewayMode.mode_of_payment}:stk`,
+                  idempotency_key: `${idempotencyKey.current}:${activeGatewayMode.mode_of_payment}:stk${activeGatewayLink && ["Failed", "Cancelled", "Expired"].includes(activeGatewayLink.status) ? ":" + activeGatewayLink.name : ""}`,
 	                  account_reference: invoice?.name,
                 }) as Promise<GatewayPaymentLinkDTO>,
             )
@@ -1606,6 +1703,7 @@ function InvoiceSummary({
   allocatedMinor,
   remainingMinor,
   loyaltyAmountMinor,
+  excessCollection,
 }: {
   invoice: ReturnType<typeof useCartStore.getState>["invoice"];
   hiddenItemCode?: string | null;
@@ -1614,6 +1712,7 @@ function InvoiceSummary({
   allocatedMinor: number;
   remainingMinor: number;
   loyaltyAmountMinor: number;
+  excessCollection?: boolean;
 }) {
   const scale = currencyScale(precision);
   const taxes = invoice?.taxes || [];
@@ -1693,7 +1792,7 @@ function InvoiceSummary({
           value={formatCurrency(allocatedMinor / scale, currency, precision)}
         />
         <SummaryRow
-          label={remainingMinor < 0 ? "Change" : "Balance"}
+          label={excessCollection ? "Excess" : remainingMinor < 0 ? "Change" : "Balance"}
           value={formatCurrency(
             Math.abs(remainingMinor) / scale,
             currency,
@@ -1707,6 +1806,7 @@ function InvoiceSummary({
 }
 
 function GatewayPaymentDialog({
+  inputAmount, maxMinor, onAmountChange, autoEligible, payableMinor,
   amountMinor,
   busy,
   c2bLoading,
@@ -1726,6 +1826,11 @@ function GatewayPaymentDialog({
   onPhoneChange,
   onSearchChange,
 }: {
+  inputAmount: string;
+  maxMinor: number;
+  payableMinor: number;
+  autoEligible: boolean;
+  onAmountChange: (value: string) => void;
   amountMinor: number;
   busy?: string;
   c2bLoading: boolean;
@@ -1746,13 +1851,13 @@ function GatewayPaymentDialog({
   onSearchChange: (value: string) => void;
 }) {
   const scale = currencyScale(precision);
-  const amount = amountMinor / scale;
   const paid = isSuccessfulGatewayLink(gatewayLink);
   const [activeTab, setActiveTab] = useState<"stk" | "c2b">(
     gatewayLink?.source_doctype === "KE C2B Payment Register" ? "c2b" : "stk",
   );
   const pendingGateway = isPendingGatewayLink(gatewayLink);
   const blocking = Boolean(busy) || pendingGateway;
+  const validAmount = amountMinor > 0 && amountMinor <= maxMinor;
   const [showManualCheck, setShowManualCheck] = useState(false);
   const c2bSearchReady = c2bQuery.trim().length >= 3;
   const selectedC2bName =
@@ -1766,6 +1871,32 @@ function GatewayPaymentDialog({
     return () => window.clearTimeout(timeoutId);
   }, [gatewayLink?.name, pendingGateway]);
 
+  if (blocking) {
+    const heading = busy === "cancel" ? "Cancelling payment request"
+      : pendingGateway ? "Waiting for payment confirmation"
+      : busy === "stk" ? "Sending payment prompt" : "Verifying payment";
+    return (
+      <div role="dialog" aria-modal="true" aria-label="Gateway payment status"
+        className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm">
+        <section className="w-full max-w-md rounded-xl border border-outline-variant bg-surface p-6 text-center shadow-2xl">
+          <div role="status" aria-live="polite">
+            <Loader2 aria-hidden="true" className="mx-auto mb-4 size-10 motion-safe:animate-spin text-primary" />
+            <h3 className="text-xl font-semibold text-on-surface">{heading}</h3>
+            <p className="my-3 text-2xl font-semibold tabular-nums">{formatCurrency(pendingGateway && gatewayLink ? gatewayLink.amount : amountMinor / scale, currency, precision)}</p>
+            <p className="text-sm text-on-surface-variant">{mode.mode_of_payment}</p>
+          </div>
+          {error && <p role="alert" className="mt-3 text-sm text-error">{error}</p>}
+          {pendingGateway && (
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              {showManualCheck && <Button variant="secondary" disabled={Boolean(busy)} onClick={onCheckStatus}>Check status</Button>}
+              <Button variant="ghost" disabled={Boolean(busy)} onClick={onCancel}>Cancel request</Button>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3">
       <div className="flex h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-2xl sm:h-[48rem] sm:max-h-[calc(100dvh-2rem)]">
@@ -1775,7 +1906,7 @@ function GatewayPaymentDialog({
               {mode.mode_of_payment} gateway payment
             </h3>
             <p className="text-sm text-on-surface-variant">
-              Verify {formatCurrency(amount, currency, precision)} through{" "}
+              Verify payment through{" "}
               {mode.payment_gateway}.
             </p>
           </div>
@@ -1820,6 +1951,20 @@ function GatewayPaymentDialog({
           </button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-5">
+          <label className="mb-3 block text-sm font-medium">
+            Amount {currency ? `(${currency})` : ""}
+            <input
+              aria-label={`${mode.mode_of_payment} gateway amount`}
+              className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3"
+              inputMode="decimal" value={inputAmount} readOnly={blocking || paid}
+              onChange={event => onAmountChange(event.target.value)}
+            />
+          </label>
+          {!validAmount && !paid && !pendingGateway ? (
+            <p className="mb-2 text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>
+          ) : autoEligible && validAmount && amountMinor === payableMinor && !paid ? (
+            <p className="mb-2 text-sm text-on-surface-variant">Paying in full will complete the sale once payment is confirmed and checkout details are complete.</p>
+          ) : null}
           {activeTab === "stk" ? (
             <section className="flex min-h-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low p-4">
               <div className="flex min-h-0 w-full gap-4">
@@ -1842,18 +1987,9 @@ function GatewayPaymentDialog({
                     value={phone}
                     onChange={(event) => onPhoneChange(event.target.value)}
                   />
-                  <label className="mt-3 block text-xs font-medium text-on-surface-variant">
-                    Amount
-                    <input
-                      aria-label={`${mode.mode_of_payment} gateway amount`}
-                      className="mt-1 h-touch w-full cursor-default rounded-md border border-outline-variant bg-surface-container px-3 text-right text-sm font-medium text-on-surface"
-                      readOnly
-                      value={formatCurrency(amount, currency, precision)}
-                    />
-                  </label>
                   <Button
                     className="mt-3 w-full gap-2"
-                    disabled={!amountMinor || paid || Boolean(busy) || blocking}
+                    disabled={!validAmount || paid || blocking}
                     onClick={onInitiateStk}
                   >
                     {paid ? (
@@ -1924,7 +2060,7 @@ function GatewayPaymentDialog({
                               className={`grid w-full grid-cols-[auto_1fr] gap-3 px-3 py-3 text-left transition-colors hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-60 md:grid-cols-[auto_1.2fr_1fr_1fr] ${
                                 selected ? "bg-primary-container/20" : ""
                               }`}
-                              disabled={!matchesAmount || Boolean(busy)}
+                              disabled={!validAmount || !matchesAmount || paid || blocking}
                               onClick={() => onAttachC2b(payment)}
                             >
                               <span
@@ -1975,13 +2111,7 @@ function GatewayPaymentDialog({
               </div>
             </section>
           )}
-          <div className="mt-4 grid shrink-0 gap-3 rounded-lg border border-outline-variant bg-primary-container/10 p-4 text-sm sm:grid-cols-3">
-            <div>
-              <p className="text-xs text-on-surface-variant">Amount</p>
-              <p className="mt-1 font-medium text-on-surface">
-                {formatCurrency(amount, currency, precision)}
-              </p>
-            </div>
+          <div className="mt-4 grid shrink-0 gap-3 rounded-lg border border-outline-variant bg-primary-container/10 p-4 text-sm sm:grid-cols-2">
             <div>
               <p className="text-xs text-on-surface-variant">Channel</p>
               <p className="mt-1 font-medium text-on-surface">
@@ -1995,34 +2125,9 @@ function GatewayPaymentDialog({
               </p>
             </div>
           </div>
-          {blocking ? (
-            <p className="mt-3 text-xs text-on-surface-variant">
-              Waiting for payment confirmation. This dialog will close
-              automatically when the gateway confirms the payment.
-            </p>
-          ) : null}
           {error ? <p className="mt-3 text-sm text-error">{error}</p> : null}
         </div>
         <div className="flex flex-wrap justify-end gap-3 border-t border-outline-variant px-5 py-4">
-          {showManualCheck && pendingGateway ? (
-            <Button
-              variant="ghost"
-              disabled={!gatewayLink || Boolean(busy)}
-              onClick={onCheckStatus}
-            >
-              {busy === "status" ? (
-                <Loader2 className="mr-2 size-4 animate-spin" />
-              ) : (
-                <RefreshCw className="mr-2 size-4" />
-              )}
-              Check status
-            </Button>
-          ) : pendingGateway ? (
-            <span className="flex items-center gap-2 px-2 text-sm text-on-surface-variant">
-              <Loader2 className="size-4 animate-spin" /> Waiting for
-              confirmation
-            </span>
-          ) : null}
           <Button
             variant="ghost"
             disabled={!gatewayLink || paid || Boolean(busy)}

@@ -452,6 +452,11 @@ def transition(
 	from vunapos.services.restaurant_request_service import fingerprint, parsed
 
 	key = _request_key(request_key)
+	start_cooking = action == "Start cooking"
+	if start_cooking:
+		if quantities is not None or not expected_modified:
+			fail("KITCHEN_VERSION_REQUIRED", _("Refresh the ticket before starting preparation."))
+		action = "Start"
 	if action not in TRANSITIONS:
 		fail("INVALID_KITCHEN_ACTION", _("Unsupported preparation action."))
 	if action == "Undo Serve" and (not isinstance(reason, str) or not reason.strip() or len(reason) > 500):
@@ -465,7 +470,7 @@ def transition(
 		frappe.throw(_("Your restaurant role cannot perform this kitchen action."), frappe.PermissionError)
 	request_fingerprint = fingerprint(
 		{
-			"action": action,
+			"action": "Start cooking" if start_cooking else action,
 			"quantities": parsed(quantities),
 			"expected_modified": expected_modified,
 			"expected_status": expected_status,
@@ -495,7 +500,9 @@ def transition(
 	if quantities is not None and not expected_modified:
 		fail("KITCHEN_VERSION_REQUIRED", _("Refresh this ticket before updating individual quantities."))
 	progress = progress_service.load([doc], for_update=True)[doc.name]
-	selected = progress_service.selection(doc, action, quantities, progress)
+	if start_cooking and not {"Accept", "Start"}.intersection(capabilities(doc.status, progress)):
+		fail("KITCHEN_STALE_STATE", _("This ticket is no longer waiting to start."))
+	selected = {} if start_cooking else progress_service.selection(doc, action, quantities, progress)
 	if action == "Undo Serve":
 		from vunapos.services.restaurant_waste_service import validate_service_correction
 
@@ -503,6 +510,14 @@ def transition(
 	savepoint = "kitchen_action_" + uuid4().hex
 	frappe.db.savepoint(savepoint)
 	try:
+		if start_cooking:
+			# Both acknowledgements share the ticket lock and rollback boundary.
+			# Preserve separate audit/timing events without requiring two taps.
+			if any(row["not_accepted_qty"] > progress_service.EPSILON for row in progress.values()):
+				_apply_transition(
+					doc, "Accept", hashlib.sha256(f"accept:{key}".encode()).hexdigest(), progress=progress
+				)
+			selected = progress_service.selection(doc, "Start", None, progress)
 		_apply_transition(
 			doc,
 			action,
@@ -811,7 +826,7 @@ def action_history(doc, for_update=False):
 	return rows
 
 
-def list_board(pos_profile, station=None, history=False, start=0):
+def list_board(pos_profile, station=None, history=False, start=0, queue=None):
 	from vunapos.services.floor_plan_service import require_restaurant_profile
 
 	restaurant = require_restaurant_profile(pos_profile)
@@ -838,8 +853,19 @@ def list_board(pos_profile, station=None, history=False, start=0):
 	if station and station not in names:
 		frappe.throw(_("This kitchen station is not available to you."), frappe.PermissionError)
 	filters = {"restaurant": restaurant, "docstatus": 1, "kitchen_station": station or ["in", names or [""]]}
+	pickup_count = None
+	if queue in ("prepare", "pickup"):
+		pickup_count = frappe.get_list(
+			TICKET,
+			filters={**filters, "status": "Ready"},
+			fields=[{"COUNT": "*", "as": "total"}],
+			order_by="",
+		)[0].total
 	if not cint(history):
-		filters["status"] = ["in", ["Sent", "Accepted", "Preparing", "Ready"]]
+		active = ["Sent", "Accepted", "Preparing"]
+		filters["status"] = (
+			"Ready" if queue == "pickup" else ["in", active if queue == "prepare" else [*active, "Ready"]]
+		)
 	start = max(0, min(cint(start), 100000))
 	rows = frappe.get_list(
 		TICKET,
@@ -908,9 +934,39 @@ def list_board(pos_profile, station=None, history=False, start=0):
 	from vunapos.services.kitchen_service import ticket_time, ticket_user_names
 
 	user_names = ticket_user_names(rows)
+	orders = (
+		{
+			order.name: order
+			for order in frappe.get_all(
+				"Sales Order",
+				filters={"name": ["in", list({row.sales_order for row in rows})]},
+				fields=["name", "customer_name", "creation"],
+			)
+		}
+		if rows
+		else {}
+	)
+	colors = (
+		{
+			service.name: service.kds_color
+			for service in frappe.get_all(
+				"Restaurant Service Type",
+				filters={
+					"name": ["in", list({row.service_type for row in rows if row.service_type}) or [""]]
+				},
+				fields=["name", "kds_color"],
+			)
+		}
+		if rows
+		else {}
+	)
 	from vunapos.services.kitchen_notes import current_notes
 
 	for row in rows:
+		order = orders.get(row.sales_order)
+		row.customer_name = order.customer_name if order else None
+		row.placed_at = ticket_time(order.creation) if order else None
+		row.service_color = colors.get(row.service_type)
 		row.timing = derive_timing(
 			row.get("items"), row.sent_at, row.status, events[row.name], progress[row.name]
 		)
@@ -933,6 +989,7 @@ def list_board(pos_profile, station=None, history=False, start=0):
 		"stations": stations,
 		"tickets": rows,
 		"has_more": has_more,
+		"pickup_count": pickup_count,
 		"start": start,
 		"can_manage_availability": bool(set(frappe.get_roles()) & MANAGERS),
 	}

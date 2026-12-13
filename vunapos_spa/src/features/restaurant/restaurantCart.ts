@@ -28,8 +28,11 @@ export function restaurantCart(
         ? Number(option.rate)
         : (Number(item?.rate || 0) * factor) /
           Number(item?.conversion_factor || 1);
+    const override = line.pricing_override;
+    const editedRate = !override ? baseRate : override.type === "rate" ? override.value
+      : override.type === "discount_percentage" ? baseRate * (1 - override.value / 100) : baseRate - override.value;
     const rate =
-      baseRate +
+      editedRate +
       (line.modifiers || []).reduce(
         (sum, choice) => sum + choice.extra_rate,
         0
@@ -47,11 +50,15 @@ export function restaurantCart(
       conversion_factor: factor,
       uoms: item?.uoms,
       rate,
-      price_list_rate: rate,
+      price_list_rate: rate - editedRate + baseRate,
+      pricing_base: { rate: editedRate, price_list_rate: baseRate },
+      pricing_override: override,
       amount: rate * line.qty,
       item_note: line.note,
-      has_batch_no: false,
-      has_serial_no: false,
+      has_batch_no: !item?.is_qsr && Boolean(item?.has_batch_no),
+      has_serial_no: !item?.is_qsr && Boolean(item?.has_serial_no),
+      batch_allocations: line.batch_allocations,
+      serial_allocations: line.serial_allocations,
     };
   });
   const total = items.reduce((sum, item) => sum + item.amount, 0);
@@ -181,8 +188,12 @@ export function applyRestaurantPreview(
               : 0,
           is_qsr: meta?.is_qsr,
           item_note: meta?.item_note ?? row.item_note,
-          has_batch_no: false,
-          has_serial_no: false,
+          pricing_base: { rate: row.rate, price_list_rate: row.price_list_rate, discount_percentage: row.discount_percentage, discount_amount: row.discount_amount },
+          pricing_override: meta?.pricing_override,
+          has_batch_no: !meta?.is_qsr && Boolean(meta?.has_batch_no || row.has_batch_no),
+          has_serial_no: !meta?.is_qsr && Boolean(meta?.has_serial_no || row.has_serial_no),
+          serial_allocations: meta?.serial_allocations,
+          batch_allocations: meta?.batch_allocations,
         };
       }),
   };

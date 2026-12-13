@@ -19,6 +19,8 @@ from vunapos.services.catalogue_cache import (
 from vunapos.services.catalogue_cache import (
 	set as set_catalogue_cache,
 )
+from vunapos.services.item_group_service import retail_item_groups, validate_retail_items
+from vunapos.services.item_name_search import suggested_codes
 from vunapos.services.price_list_service import get_default_price_list, resolve_price_list
 from vunapos.services.profile_service import resolve_pos_profile
 from vunapos.utils.permissions import require_read
@@ -66,7 +68,7 @@ def _to_item_payload(item_code, profile, barcode=None, price_list=None):
 	if item.get("is_fixed_asset"):
 		frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(item_code))
 	price_list = price_list or get_priority_price_list(customer=profile.customer, pos_profile=profile)
-	uom_rates = _get_uom_rate_map([item_code], price_list, profile.customer)
+	uom_rates = _selling_uom_rates([item], price_list, profile.customer, {item_code: item.uoms})
 	uoms = []
 	for row in item.get("uoms", []):
 		uoms.append(
@@ -113,7 +115,7 @@ def _to_item_payload(item_code, profile, barcode=None, price_list=None):
 	)
 
 
-def _get_first_barcode_map(item_codes):
+def _get_barcodes_by_item(item_codes):
 	if not item_codes:
 		return {}
 
@@ -125,8 +127,8 @@ def _get_first_barcode_map(item_codes):
 	)
 	barcode_map = {}
 	for row in rows:
-		if row.parent not in barcode_map:
-			barcode_map[row.parent] = row.barcode
+		if row.barcode:
+			barcode_map.setdefault(row.parent, []).append(row.barcode)
 	return barcode_map
 
 
@@ -340,6 +342,52 @@ def _get_uom_rate_map(item_codes, price_list, customer=None):
 		if row.uom not in item_rates:
 			item_rates[row.uom] = flt(row.price_list_rate)
 	return rate_map
+
+
+def _fallback_price_list(price_list):
+	if frappe.db.get_single_value("Selling Settings", "fallback_to_default_price_list"):
+		fallback = frappe.db.get_single_value("Selling Settings", "selling_price_list")
+		if fallback != price_list:
+			return fallback
+
+
+def _selling_uom_rates(items, price_list, customer, uoms):
+	"""Resolve the selected list before considering the default, without per-item price queries."""
+	codes = [item.name for item in items]
+	fallback = _fallback_price_list(price_list)
+	if not fallback:
+		return _get_uom_rate_map(codes, price_list, customer)
+
+	codes = list(dict.fromkeys(codes + [item.variant_of for item in items if item.variant_of]))
+	selected = _get_uom_rate_map(codes, price_list, customer)
+	default = _get_uom_rate_map(codes, fallback, customer)
+
+	def list_rate(rates, item, uom, factor, flat):
+		for code in (item.name, item.variant_of):
+			prices = rates.get(code, {})
+			if uom in prices:
+				return prices[uom]
+			for base in (item.stock_uom, None, ""):
+				if base in prices:
+					return prices[base] * (1 if flat else factor)
+		return None
+
+	selected_flat = frappe.get_cached_value("Price List", price_list, "price_not_uom_dependent")
+	default_flat = frappe.get_cached_value("Price List", fallback, "price_not_uom_dependent")
+	result = {}
+	for item in items:
+		factors = {row.uom: flt(row.conversion_factor) or 1 for row in uoms.get(item.name, [])}
+		factors[item.stock_uom] = 1
+		result[item.name] = {}
+		for uom, factor in factors.items():
+			rate = list_rate(selected, item, uom, factor, selected_flat)
+			if not rate:
+				default_rate = list_rate(default, item, uom, factor, default_flat)
+				if default_rate is not None:
+					rate = default_rate
+			if rate is not None:
+				result[item.name][uom] = rate
+	return result
 
 
 def _to_item_payload_from_row(
@@ -570,7 +618,7 @@ def _get_catalogue_pricing_rule_map(
 	return pricing_rule_map
 
 
-def _get_uom_map(item_codes, uom_rate_map=None):
+def _get_uom_map(item_codes):
 	result = {item_code: [] for item_code in item_codes}
 	if not item_codes:
 		return result
@@ -580,7 +628,6 @@ def _get_uom_map(item_codes, uom_rate_map=None):
 		fields=["parent", "uom", "conversion_factor"],
 		order_by="idx asc",
 	):
-		row["rate"] = (uom_rate_map or {}).get(row.parent, {}).get(row.uom)
 		result.setdefault(row.parent, []).append(row)
 	return result
 
@@ -620,6 +667,10 @@ def _apply_scanned_uom(payload, item_code, uom, profile, price_list):
 		payload["item_tax"] = _with_item_tax_prices(tax_summary, unit_rate)
 
 
+class BarcodeNotFound(frappe.ValidationError):
+	pass
+
+
 def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list=None):
 	"""Resolve an item, batch, or active serial identifier from a scanner value."""
 	value = (barcode or "").strip()
@@ -648,19 +699,26 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 		limit_page_length=20,
 	)
 
+	groups = retail_item_groups(profile)
 	item_codes = {
 		row.item_code
 		for row in [*item_barcode_rows, *serial_rows, *batch_rows]
 		if row.item_code
 		and frappe.db.get_value(
 			"Item",
-			{"name": row.item_code, "disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0},
+			{
+				"name": row.item_code,
+				"disabled": 0,
+				"is_sales_item": 1,
+				"is_fixed_asset": 0,
+				**({"item_group": ["in", groups or [""]]} if groups is not None else {}),
+			},
 			"name",
 		)
 	}
 	if len(item_codes) != 1:
 		if not item_codes:
-			frappe.throw(_("No sellable item was found for barcode {0}.").format(value))
+			frappe.throw(_("No sellable item was found for barcode {0}.").format(value), BarcodeNotFound)
 		frappe.throw(_("Barcode {0} is assigned to more than one item.").format(value))
 
 	item_code = next(iter(item_codes))
@@ -707,8 +765,8 @@ def resolve_scanned_barcode(barcode, pos_profile=None, customer=None, price_list
 
 
 def _search_items_uncached(
-	query=None,
-	pos_profile=None,
+	query,
+	profile,
 	customer=None,
 	price_list=None,
 	limit=None,
@@ -716,7 +774,6 @@ def _search_items_uncached(
 	item_groups=None,
 	item_codes=None,
 ):
-	profile = resolve_pos_profile(pos_profile)
 	customer = customer or profile.customer
 	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
 	query = (query or "").strip()
@@ -779,10 +836,13 @@ def _search_items_uncached(
 		# separate doctypes and neither bumps the parent Item's modified timestamp.
 		changed_item_codes = set(frappe.get_all("Item", filters={"modified": [">", since]}, pluck="name"))
 		if price_list:
+			price_lists = [price_list]
+			if fallback := _fallback_price_list(price_list):
+				price_lists.append(fallback)
 			changed_item_codes.update(
 				frappe.get_all(
 					"Item Price",
-					filters={"price_list": price_list, "modified": [">", since]},
+					filters={"price_list": ["in", price_lists], "modified": [">", since]},
 					pluck="item_code",
 				)
 			)
@@ -802,61 +862,91 @@ def _search_items_uncached(
 		"doctype": "Item",
 		"filters": query_filters,
 		"or_filters": or_filters,
-		"fields": [
-			"name",
-			"item_code",
-			"item_name",
-			"item_group",
-			"brand",
-			"description",
-			"image",
-			"stock_uom",
-			"sales_uom",
-			"weight_per_unit",
-			"standard_rate",
-			"is_stock_item",
-			"allow_negative_stock",
-			"has_batch_no",
-			"has_serial_no",
-			"has_variants",
-			"variant_based_on",
-			"variant_of",
-			"modified",
-		],
+		"fields": CATALOGUE_ITEM_FIELDS,
 		"order_by": "item_name asc",
 	}
 	if limit > 0:
 		get_all_args["limit_page_length"] = limit
 
 	items = frappe.get_all(**get_all_args)
-
-	item_by_code = {}
-	item_codes = []
-	if barcode_item_code:
-		item_codes.append(barcode_item_code)
-	for item in items:
-		if item.name not in item_codes:
-			item_codes.append(item.name)
-		item_by_code[item.name] = item
-
-	if barcode_item_code and barcode_item_code not in item_by_code:
-		barcode_item = frappe.get_value(
-			"Item",
-			{"name": barcode_item_code, **query_filters},
-			get_all_args["fields"],
-			as_dict=True,
+	barcode_codes = {barcode_item_code} if barcode_item_code else set()
+	if len(query) >= 4 and query.isascii() and query.isdecimal():
+		barcode_codes.update(
+			frappe.get_all("Item Barcode", filters={"barcode": ["like", f"%{query}%"]}, pluck="parent")
 		)
-		if barcode_item:
-			item_by_code[barcode_item_code] = barcode_item
+	if "name" in query_filters:
+		barcode_codes.intersection_update(query_filters["name"][1])
+	if barcode_codes:
+		identifiers = frappe.get_all(
+			"Item",
+			filters={**query_filters, "name": ["in", sorted(barcode_codes)]},
+			fields=CATALOGUE_ITEM_FIELDS,
+			order_by="item_name asc",
+		)
+		identifiers.sort(key=lambda item: item.name != barcode_item_code)
+		items = list({item.name: item for item in [*identifiers, *items]}.values())
+		if limit:
+			items = items[:limit]
+	if query and not since and len(items) < limit:
+		suggestions = suggested_codes(query, query_filters, {item.name for item in items}, limit - len(items))
+		if suggestions:
+			items.extend(
+				frappe.get_all(
+					"Item",
+					filters={"name": ["in", suggestions]},
+					fields=CATALOGUE_ITEM_FIELDS,
+					order_by="item_name asc, name asc",
+				)
+			)
+	return _catalogue_payloads(
+		items,
+		profile,
+		customer,
+		price_list,
+		barcode_overrides={barcode_item_code: query} if barcode_item_code else None,
+	)
 
-	item_codes = [item_code for item_code in item_codes if item_code in item_by_code]
-	barcode_map = _get_first_barcode_map(item_codes)
+
+CATALOGUE_ITEM_FIELDS = [
+	"name",
+	"item_code",
+	"item_name",
+	"item_group",
+	"brand",
+	"description",
+	"image",
+	"stock_uom",
+	"sales_uom",
+	"weight_per_unit",
+	"standard_rate",
+	"is_stock_item",
+	"allow_negative_stock",
+	"has_batch_no",
+	"has_serial_no",
+	"has_variants",
+	"variant_based_on",
+	"variant_of",
+	"modified",
+]
+
+
+def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=None):
+	item_codes = [item.name for item in items]
+	if not item_codes:
+		return []
+	barcodes = _get_barcodes_by_item(item_codes)
+	barcode_map = {code: values[0] for code, values in barcodes.items()}
 	actual_qty_map = _get_actual_qty_map(item_codes, profile.warehouse)
-	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
+	uom_map = _get_uom_map(item_codes)
+	uom_rate_map = _selling_uom_rates(items, price_list, customer, uom_map)
+	for code, rows in uom_map.items():
+		for row in rows:
+			row["rate"] = uom_rate_map.get(code, {}).get(row.uom)
 	rate_map = {}
-	for item_code in item_codes:
+	for item in items:
+		item_code = item.name
 		item_rates = uom_rate_map.get(item_code, {})
-		stock_uom = item_by_code[item_code].stock_uom
+		stock_uom = item.stock_uom
 		for price_uom in (stock_uom, None, ""):
 			if price_uom in item_rates:
 				rate_map[item_code] = item_rates[price_uom]
@@ -867,11 +957,10 @@ def _search_items_uncached(
 		prices_include_tax=profile.get("vunapos_item_prices_include_tax"),
 		profile_tax_inclusivity=_get_profile_tax_inclusivity(profile),
 	)
-	uom_map = _get_uom_map(item_codes, uom_rate_map)
 	bundle_map = _get_product_bundle_map(item_codes, profile.warehouse)
 	variant_count_map = _get_variant_count_map(item_codes)
 	pricing_rule_map = _get_catalogue_pricing_rule_map(
-		[item_by_code[item_code] for item_code in item_codes],
+		items,
 		rate_map,
 		profile,
 		customer,
@@ -879,12 +968,11 @@ def _search_items_uncached(
 		uom_rate_map,
 		uom_map,
 	)
-	if barcode_item_code:
-		barcode_map[barcode_item_code] = query
+	barcode_map.update(barcode_overrides or {})
 
 	return [
 		_to_item_payload_from_row(
-			item_by_code[item_code],
+			item,
 			rate_map,
 			actual_qty_map,
 			barcode_map,
@@ -895,7 +983,8 @@ def _search_items_uncached(
 			bundle_map,
 			variant_count_map,
 		)
-		for item_code in item_codes
+		| {"barcodes": barcodes.get(item.name, [])}
+		for item in items
 	]
 
 
@@ -910,11 +999,14 @@ def search_items(
 	item_codes=None,
 ):
 	"""Search the POS catalogue, using a short-lived Redis snapshot for stable reads."""
+	profile = resolve_pos_profile(pos_profile)
+	groups = retail_item_groups(profile)
+	if groups is not None:
+		item_groups = groups if item_groups is None else sorted(set(groups).intersection(item_groups))
 	if since or frappe.flags.in_test:
 		return _search_items_uncached(
-			query, pos_profile, customer, price_list, limit, since, item_groups, item_codes
+			query, profile, customer, price_list, limit, since, item_groups, item_codes
 		)
-	profile = resolve_pos_profile(pos_profile)
 	resolved_customer = customer or profile.customer
 	resolved_price_list = resolve_price_list(
 		profile, customer=resolved_customer, requested_price_list=price_list
@@ -933,14 +1025,86 @@ def search_items(
 	if cached is not None:
 		return cached
 	result = _search_items_uncached(
-		query, profile.name, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
+		query, profile, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
 	)
 	set_catalogue_cache(key, result)
 	return result
 
 
+def _stock_request(item_codes, pos_profile):
+	if not isinstance(item_codes, list) or not 1 <= len(item_codes) <= 200:
+		frappe.throw(_("Choose between 1 and 200 items."))
+	if any(not isinstance(code, str) or not code.strip() for code in item_codes):
+		frappe.throw(_("Invalid item code."))
+	codes = list(dict.fromkeys(item_codes))
+	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, codes, allow_delivery=True)
+	for code in codes:
+		require_read("Item", code)
+	return codes, profile
+
+
+def _stock_quantities(codes, profile):
+	quantities = _get_actual_qty_map(codes, profile.warehouse) or dict.fromkeys(codes)
+	for code, bundle in _get_product_bundle_map(codes, profile.warehouse).items():
+		if bundle["available_qty"] is not None:
+			quantities[code] = bundle["available_qty"]
+	return quantities
+
+
+def get_stock_quantities(item_codes, pos_profile):
+	"""Live, stock-UOM quantities only. The till cannot choose another warehouse."""
+	return _stock_quantities(*_stock_request(item_codes, pos_profile))
+
+
+def checkout_item_facts(item_codes, pos_profile, customer=None, price_list=None):
+	"""Fresh stock and UOM prices for the pre-submit check, not a catalogue search."""
+	codes, profile = _stock_request(item_codes, pos_profile)
+	if customer:
+		require_read("Customer", customer)
+	# Never mutate the cached POS Profile to apply a transaction's customer.
+	context = frappe._dict(profile.as_dict())
+	context.customer = customer or profile.customer
+	price_list = resolve_price_list(profile, customer=context.customer, requested_price_list=price_list)
+	quantities = _stock_quantities(codes, profile)
+	items = [frappe.get_cached_doc("Item", code) for code in codes]
+	rates = _selling_uom_rates(items, price_list, context.customer, {item.name: item.uoms for item in items})
+	result = []
+	for item in items:
+		code = item.name
+		if item.get("is_fixed_asset"):
+			frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(code))
+		item_rates = rates.get(code, {})
+		rate = item_rates.get(item.sales_uom or item.stock_uom)
+		if rate is None:
+			rate = _get_rate(code, context, price_list)
+		uoms = [
+			{"uom": row.uom, "conversion_factor": row.conversion_factor, "rate": item_rates.get(row.uom)}
+			for row in item.get("uoms", [])
+		]
+		row = item_to_dict(item, rate=rate, uoms=uoms, actual_qty=quantities[code])
+		result.append(
+			{
+				key: row[key]
+				for key in (
+					"item_code",
+					"item_name",
+					"actual_qty",
+					"is_stock_item",
+					"allow_negative_stock",
+					"stock_uom",
+					"uoms",
+					"rate",
+					"price_list_rate",
+				)
+			}
+		)
+	return result
+
+
 def get_item_details_for_pos(item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, [item_code], allow_delivery=True)
 	if customer:
 		profile.customer = customer
 	price_list = resolve_price_list(
@@ -955,6 +1119,7 @@ def get_item_details_for_pos(item_code, pos_profile=None, customer=None, price_l
 
 def get_product_bundle_details(item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
+	validate_retail_items(profile, [item_code])
 	price_list = resolve_price_list(
 		profile, customer=customer or profile.customer, requested_price_list=price_list
 	)
@@ -972,9 +1137,10 @@ def get_product_bundle_details(item_code, pos_profile=None, customer=None, price
 
 def get_template_variants(template_item_code, pos_profile=None, customer=None, price_list=None):
 	profile = resolve_pos_profile(pos_profile)
-	price_list = resolve_price_list(
-		profile, customer=customer or profile.customer, requested_price_list=price_list
-	)
+	validate_retail_items(profile, [template_item_code])
+	groups = retail_item_groups(profile)
+	customer = customer or profile.customer
+	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
 	template = frappe.get_cached_doc("Item", template_item_code)
 	if template.get("is_fixed_asset"):
 		frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(template_item_code))
@@ -982,8 +1148,14 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 		frappe.throw(_("Item {0} is not a variant template").format(template_item_code))
 	variants = frappe.get_all(
 		"Item",
-		filters={"variant_of": template_item_code, "disabled": 0, "is_sales_item": 1, "is_fixed_asset": 0},
-		fields=["name", "item_name", "description", "item_group", "variant_based_on"],
+		filters={
+			"variant_of": template_item_code,
+			"disabled": 0,
+			"is_sales_item": 1,
+			"is_fixed_asset": 0,
+			**({"item_group": ["in", groups or [""]]} if groups is not None else {}),
+		},
+		fields=CATALOGUE_ITEM_FIELDS,
 		order_by="item_name asc",
 	)
 	attribute_rows = frappe.get_all(
@@ -997,13 +1169,11 @@ def get_template_variants(template_item_code, pos_profile=None, customer=None, p
 		attributes.setdefault(row.parent, []).append(
 			{"attribute": row.attribute, "value": row.attribute_value}
 		)
-	variant_items = [
-		{
-			**_to_item_payload(row.name, profile, price_list=price_list),
-			"attributes": attributes.get(row.name, []),
-		}
-		for row in variants
-	]
+	for row in variants:
+		require_read("Item", row.name)
+	variant_items = _catalogue_payloads(variants, profile, customer, price_list)
+	for item in variant_items:
+		item["attributes"] = attributes.get(item["item_code"], [])
 	if profile.get("vunapos_pos_mode") == "Restaurant" and profile.get("vunapos_restaurant"):
 		from vunapos.services.kitchen_service import classify_items
 

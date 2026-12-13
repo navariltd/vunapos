@@ -1,7 +1,7 @@
 // Mirrors vunapos/dto/restaurant.py and vunapos/services/floor_plan_service.py.
 // Positions and sizes are in virtual canvas units (1000 x 700), not pixels.
 
-import type { InvoiceDTO, ItemDTO } from "../pos/types";
+import type { InvoiceDTO, InvoiceItemDTO, ItemDTO } from "../pos/types";
 
 export type FloorElementType = "Wall" | "Door" | "Window" | "Bar Counter" | "Plant" | "Label";
 
@@ -231,6 +231,7 @@ export type RestaurantSessionSummaryDTO = {
 };
 
 export type RestaurantSessionDTO = Omit<RestaurantSessionSummaryDTO, "tables"> & {
+	customer_is_walkin?: boolean; receipt_kra_pin?: string | null;
   billing_doctype?: string | null; billing_invoice?: string | null; billing_profile?: string | null;
 	kitchen_tickets?: KitchenTicketSummaryDTO[];
 	pos_profile: string; restaurant: string; branch: string; company: string;
@@ -289,7 +290,8 @@ export type KioskOrderDTO = {
 	print_format: string;
 };
 
-export type OrderLineInput = { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
+export type SellingControls = Pick<InvoiceItemDTO, "pricing_override" | "serial_allocations" | "batch_allocations">;
+export type OrderLineInput = SellingControls & { item_code: string; qty: number; uom?: string; note?: string; line_id: string; modifiers?: Array<{ group: string; option: string }> };
 
 export type ModifierGroupDTO = {
 	name: string; label: string; min_selections: number; max_selections: number;
@@ -299,7 +301,7 @@ export type SelectedModifier = { group: string; option: string; label: string; e
 
 export type OrderPreviewDTO = { order: RestaurantOrderDTO; invoice: InvoiceDTO };
 export type SessionBillDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; fingerprint: string; account_reference: string; gateway_links?: import("../pos/types").GatewayPaymentLinkDTO[]; can_checkout?: boolean; can_record_walkout?: boolean; checkout_block_reason?: string | null; will_complete_preparation?: boolean };
-export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO };
+export type SessionSettlementDTO = { session: RestaurantSessionDTO; invoice: InvoiceDTO; submitted_now: boolean; queued_now?: boolean };
 
 export type KitchenRoutingIssue = {
 	items: Array<{ item_code: string; item_group: string; reason: "missing" | "ambiguous" | "invalid"; candidates: string[] }>;
@@ -333,6 +335,7 @@ export type KitchenTicketDTO = KitchenTicketSummaryDTO & {
 	requires_cancel_pin?: boolean;
 	actions?: Array<{ name: string; action: string; outcome: "Succeeded" | "Failed"; from_status: string; to_status: string; actor: string; occurred_at: string; reason?: string; approved_by?: string; error_message?: string; stock_entries?: string; item_quantities?: { deltas: Record<string, number>; journal_entry?: string; invoice?: string; replacement_ticket?: string; disposition?: string; charge?: string; charge_item?: string; materials?: Array<{ id: string; item_name: string; used_qty: number; max_qty: number; uom: string; kind: string }>; stock_entries?: string[] } | null }>;
 	restaurant_session: string; table_labels?: string | null; service_type?: string | null;
+	customer_name?: string | null; placed_at?: string | null; service_color?: string | null;
 	sent_by: string; sent_by_name?: string | null; waiter?: string | null; waiter_name?: string | null; order_note?: string | null; note_updated?: boolean;
 	items: Array<{ line_id: string; work_order?: string | null; parent_line_id?: string | null; item_code: string; item_name: string;
 		qty: number; uom: string; stock_qty: number; stock_uom: string; note?: string | null; note_updated?: boolean;
@@ -365,8 +368,9 @@ export type KitchenLineProgress = {
   available_quantities: Partial<Record<KitchenAction, number>>;
 };
 
-export type KitchenAction = "Accept" | "Start" | "Ready" | "Serve" | "Undo Serve" | "Cancel Remake";
+export type KitchenAction = "Accept" | "Start" | "Start cooking" | "Ready" | "Serve" | "Undo Serve" | "Cancel Remake";
 export type KitchenBoardDTO = {
+	pickup_count?: number | null;
 	server_now?: string;
 	can_manage_availability?: boolean;
 	stations: Array<{ name: string; station_name: string; enabled: number; ordering_paused?: boolean; availability_reason?: string | null; unavailable_until?: string | null }>;

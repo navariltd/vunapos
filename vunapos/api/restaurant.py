@@ -94,11 +94,13 @@ def _failure_from_exception(exc):
 
 @frappe.whitelist()
 @_staff_only
-def get_kitchen_board(pos_profile: str, station: str | None = None, history: int = 0, start: int = 0):
+def get_kitchen_board(
+	pos_profile: str, station: str | None = None, history: int = 0, start: int = 0, queue: str | None = None
+):
 	from vunapos.services.kitchen_lifecycle_service import list_board
 
 	try:
-		return success(list_board(pos_profile, station, history, start))
+		return success(list_board(pos_profile, station, history, start, queue))
 	except Exception as exc:
 		return _failure_from_exception(exc)
 
@@ -458,11 +460,20 @@ def open_session(
 	service_type: str | None = None,
 	customer: str | None = None,
 	guest_count: int = 0,
+	price_list: str | None = None,
+	receipt_kra_pin: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.open_session(
-				pos_profile, idempotency_key, tables, service_type, customer, guest_count
+				pos_profile,
+				idempotency_key,
+				tables,
+				service_type,
+				customer,
+				guest_count,
+				price_list,
+				receipt_kra_pin,
 			)
 		)
 	except Exception as exc:
@@ -540,11 +551,12 @@ def update_session(
 	customer: str | None = None,
 	waiter: str | None = None,
 	expected_modified: str | None = None,
+	receipt_kra_pin: str | None = None,
 ):
 	try:
 		return success(
 			restaurant_session_service.update_session(
-				session, tables, guest_count, customer, waiter, expected_modified
+				session, tables, guest_count, customer, waiter, expected_modified, receipt_kra_pin
 			)
 		)
 	except Exception as exc:

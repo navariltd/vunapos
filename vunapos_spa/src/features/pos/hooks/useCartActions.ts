@@ -53,9 +53,9 @@ export function useCartActions() {
 				loadItemBatchesAction(itemCode, warehouse, isOnline, api),
 			removeCartItem: (rowName: string, managerPinToken?: string) => removeCartItemAction(rowName, api, managerPinToken),
 			listHeld: () => listHeldAction(api),
-			clearCart: () => clearCartAction(api),
-				validateCart: (invoiceDoctype?: "Sales Invoice" | "Sales Order") =>
-					validateCartAction(api, invoiceDoctype),
+			clearCart: (managerPinToken?: string) => clearCartAction(api, managerPinToken),
+			validateCart: (invoiceDoctype?: "Sales Invoice" | "Sales Order", signal?: AbortSignal) =>
+				validateCartAction(api, invoiceDoctype, signal),
 			previewLoyaltyRedemption: (loyaltyPoints: number) => previewLoyaltyRedemptionAction(loyaltyPoints, api),
 			refreshCartConfiguration: () => refreshCartConfigurationAction(api),
 			refreshCustomerPricing: (customer: CustomerDTO | null | undefined) =>
@@ -79,7 +79,7 @@ export function useCartActions() {
 			) => submitCartAction(
 				payments, printFormat, idempotencyKey, api, isOnline, isCreditSale, dueDate, loyaltyPoints, taxId, shippingAddressName, checkoutFields, orderType, salesperson, salespersonToken,
 			),
-			holdCart: (orderType?: "Sales Invoice" | "Sales Order") => holdCartAction(api, orderType),
+			holdCart: (orderType?: "Sales Invoice" | "Sales Order", taxId?: string) => holdCartAction(api, orderType, taxId),
 			restoreHeldInvoice: (heldInvoice: HeldInvoiceDTO) => restoreHeldInvoiceAction(heldInvoice, api),
 			editDraftInvoice: (doctype: string, name: string) => editDraftInvoiceAction(doctype, name, api),
 		}),

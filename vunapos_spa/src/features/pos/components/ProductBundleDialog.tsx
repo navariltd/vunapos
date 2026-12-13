@@ -52,6 +52,9 @@ export function ProductBundleDialog({
       <div
         className="flex max-h-[min(42rem,calc(100vh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-xl"
         role="dialog"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+        }}
         aria-modal="true"
         aria-labelledby="bundle-dialog-title"
       >
@@ -68,6 +71,7 @@ export function ProductBundleDialog({
             type="button"
             className="rounded p-1 text-on-surface-variant hover:bg-surface-container"
             onClick={onClose}
+            autoFocus
             aria-label="Close product bundle details"
           >
             <X className="size-5" />

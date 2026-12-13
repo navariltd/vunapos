@@ -6,6 +6,7 @@ from vunapos.dto.customer import customer_to_dict
 from vunapos.services.checkout_field_service import get_global_checkout_fields
 from vunapos.services.checkout_queue_service import get_queue_limits
 from vunapos.services.customer_group_service import profile_customer_groups
+from vunapos.services.item_group_service import retail_item_groups
 from vunapos.services.payment_settings import require_bank_payment_reference
 from vunapos.services.phone_search import profile_isd
 from vunapos.services.pin_settings import get_salesperson_pin_session_minutes
@@ -34,6 +35,7 @@ def _restaurant_settings(profile):
 			cint(profile.get("vunapos_require_manager_pin_order_cancel"))
 		),
 		"complete_preparation_on_billing": bool(cint(profile.get("vunapos_complete_preparation_on_billing"))),
+		"checkout_payment_entries": bool(cint(profile.get("vunapos_checkout_payment_entries"))),
 		"kiosk_mode": bool(cint(profile.get("vunapos_kiosk_mode"))),
 		"kiosk_payment_timing": kiosk_payment_timing(profile),
 		"kiosk_idle_seconds": kiosk_idle_seconds(profile),
@@ -106,14 +108,11 @@ def profile_to_dict(profile, invoice_mode):
 		"rounding_method": frappe.get_system_settings("rounding_method") or "Banker's Rounding (legacy)",
 		"allow_partial_payment": bool(profile.get("allow_partial_payment")),
 		"require_bank_payment_reference": require_bank_payment_reference()
-		or bool(
-			pos_mode == "Retail"
-			and invoice_mode == "Sales Invoice"
-			and profile.get("vunapos_checkout_payment_entries")
-		),
+		or bool(invoice_mode == "Sales Invoice" and profile.get("vunapos_checkout_payment_entries")),
 		"allow_credit_sales": allow_credit_sales,
 		"auto_allocate_payment_balance": bool(profile.get("vunapos_auto_allocate_payment_balance")),
-		"new_item_position": profile.get("vunapos_new_item_position") or "Bottom",
+		"new_item_position": profile.get("vunapos_new_item_position") or "Top",
+		"ask_walkin_kra_pin": bool(profile.get("vunapos_ask_walkin_kra_pin")),
 		"default_sale_type": default_sale_type,
 		"allow_rate_change": bool(profile.get("allow_rate_change")),
 		"allow_discount_change": bool(profile.get("allow_discount_change")),
@@ -133,6 +132,7 @@ def profile_to_dict(profile, invoice_mode):
 		"allow_customer_creation": enabled("vunapos_allow_customer_creation"),
 		# None shows every customer; otherwise the till's search keeps to these groups.
 		"customer_groups": profile_customer_groups(profile),
+		"item_groups": retail_item_groups(profile),
 		# Lets customer search read 0790 001 011 and +254 790 001 011 as the same number.
 		"phone_isd": profile_isd(profile),
 		"enable_home_customer_selection": bool(profile.get("vunapos_enable_home_customer_selection")),
@@ -164,9 +164,7 @@ def profile_to_dict(profile, invoice_mode):
 			)
 		],
 		"print_format": profile.get("print_format"),
-		"retail_receipt_printer": (profile.get("vunapos_retail_receipt_printer") or "").strip()
-		if pos_mode == "Retail"
-		else "",
+		"retail_receipt_printer": (profile.get("vunapos_retail_receipt_printer") or "").strip(),
 		"invoice_mode": invoice_mode,
 		"background_submission": queue,
 		"checkout_fields": get_global_checkout_fields(profile),

@@ -81,7 +81,14 @@ export type CustomerContactPhoneDTO = {
 	source?: "Customer" | "Contact" | null;
 };
 
+export type AddressFormDTO = {
+	fields: Array<{type: string; name: string; label: string; required?: boolean; options?: string; readonly?: boolean}>;
+	values: Record<string, string>;
+};
 export type CustomerAddressDTO = {
+	form?: AddressFormDTO;
+	modified?: string;
+	can_edit?: boolean;
 	name: string;
 	customer: string;
 	address_title?: string | null;
@@ -136,6 +143,11 @@ export type CustomerDirectoryDTO = {
 };
 
 export type CustomerDetailsDTO = {
+	new_address_form?: AddressFormDTO;
+	addresses?: CustomerAddressDTO[];
+	can_add_address?: boolean;
+	default_country?: string;
+	address_types?: string[];
 	customer: CustomerDirectoryRowDTO & { tax_id?: string | null };
 	balance: number;
 	loyalty: null | { program?: string | null; points: number; tier?: string | null; conversion_factor?: number };
@@ -150,7 +162,6 @@ export type CustomerDetailsDTO = {
 		received_amount: number; unallocated_amount: number; reference_no?: string | null; remarks?: string | null;
 	}>;
 	contact?: Record<string, string | null> | null;
-	address?: Record<string, string | null> | null;
 	as_of: string;
 };
 
@@ -175,6 +186,8 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
+	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
 	name?: string;
 	status?: string;
 	opening_entry: string;
@@ -230,6 +243,7 @@ export type BootstrapData = {
 	allow_credit_sales?: boolean;
 	auto_allocate_payment_balance?: boolean;
 	new_item_position?: "Top" | "Bottom";
+	ask_walkin_kra_pin?: boolean;
 	default_sale_type?: "Cash Sale" | "Credit Sale";
 	allow_rate_change?: boolean;
 	allow_discount_change?: boolean;
@@ -284,6 +298,7 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;
 	availability_reason?: string | null;
@@ -329,6 +344,7 @@ export type ItemDTO = {
 	variant_based_on?: string | null;
 	variant_of?: string | null;
 	barcode?: string | null;
+	barcodes?: string[];
 	scan_tracking?: {
 		type: "serial" | "batch";
 		serial_no?: string | null;
@@ -436,6 +452,7 @@ export type InvoiceItemDTO = {
 	catalogue_pricing_rule?: ItemDTO["pricing_rule"];
 	pricing_override_audit?: string | null;
 	pricing_override_by?: string | null;
+	pricing_base?: { rate: number; price_list_rate?: number; discount_percentage?: number; discount_amount?: number };
 	pricing_override?: PricingOverrideDTO;
 };
 
@@ -450,6 +467,7 @@ export type TaxDTO = {
 };
 
 export type InvoiceDTO = {
+	customer_is_walkin?: boolean;
 	doctype: "Sales Invoice" | "POS Invoice" | string;
 	name: string;
 	docstatus: 0 | 1 | 2;

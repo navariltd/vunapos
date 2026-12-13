@@ -90,6 +90,10 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 			frappe.db.set_single_value("Stock Settings", field, value)
 		if hasattr(self, "invoice_type_before"):
 			set_invoice_mode(self.invoice_type_before)
+		if hasattr(self, "material_consumption_before"):
+			frappe.db.set_single_value(
+				"Manufacturing Settings", "material_consumption", self.material_consumption_before
+			)
 		if getattr(self, "profile", None) and frappe.db.exists("POS Profile", self.profile.name):
 			for name in frappe.get_all(
 				"POS Opening Entry",
@@ -151,6 +155,10 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 		return results
 
 	def _stop_review(self):
+		self.material_consumption_before = frappe.db.get_single_value(
+			"Manufacturing Settings", "material_consumption"
+		)
+		frappe.db.set_single_value("Manufacturing Settings", "material_consumption", 1)
 		placed = self._send([{"item_code": self.item, "qty": 4, "line_id": "meal"}])
 		self.assertTrue(placed["ok"], placed)
 		ticket = self._tickets(placed["data"]["name"])[0]
