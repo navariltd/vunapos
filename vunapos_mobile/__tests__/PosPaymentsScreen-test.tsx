@@ -264,17 +264,17 @@ describe("PosPaymentsScreen", () => {
     expect(screen.getByText("Sales Invoice · Paid")).toBeTruthy();
     await fireEvent.press(
       screen.getByRole("button", {
-        name: "Open Payment Entry ACC-PAY-0001 in ERPNext",
+        name: "Open Payment Entry ACC-PAY-0001 in Desk",
       }),
     );
     await fireEvent.press(
       screen.getByRole("button", {
-        name: "Open Sales Invoice SINV-0001 in ERPNext",
+        name: "Open Sales Invoice SINV-0001 in Desk",
       }),
     );
     await fireEvent.press(
       screen.getByRole("button", {
-        name: "Open VunaPOS Gateway Payment Link GPL-001 in ERPNext",
+        name: "Open VunaPOS Gateway Payment Link GPL-001 in Desk",
       }),
     );
     expect(openRecord).toHaveBeenNthCalledWith(1, {

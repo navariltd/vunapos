@@ -81,11 +81,17 @@ def _validate_table_kitchens(profile, tables):
 
 
 def validate_session(doc):
+	from vunapos.services.customer_group_service import validate_profile_customer_group
+
 	if not doc.flags.restaurant_session_write:
 		_fail("SESSION_MANAGED_OPERATION", _("Manage Restaurant Sessions through the restaurant actions."))
 	if cint(doc.guest_count) < 0:
 		_fail("INVALID_PAX", _("Guests cannot be negative."))
 	profile = frappe.get_cached_doc("POS Profile", doc.pos_profile)
+	# Choosing the guest belongs to the originating till. Settlement is not
+	# a new selection, even when another cashier/profile is billing the visit.
+	if doc.is_new() or doc.has_value_changed("customer"):
+		validate_profile_customer_group(profile, doc.customer)
 	restaurant = profile.vunapos_restaurant
 	require_restaurant_context(restaurant, profile.company, profile.vunapos_branch)
 	if (doc.restaurant, doc.branch, doc.company) != (restaurant, profile.vunapos_branch, profile.company):
@@ -189,7 +195,9 @@ def session_to_dict(doc):
 		"pos_profile": doc.pos_profile,
 		"service_type": doc.service_type,
 		"customer": doc.customer,
-		"customer_name": frappe.db.get_value("Customer", doc.customer, "customer_name"),
+		"customer_name": frappe.get_cached_value("Customer", doc.customer, "customer_name"),
+		"customer_is_walkin": bool(frappe.get_cached_value("Customer", doc.customer, "is_walkin")),
+		"receipt_kra_pin": doc.get("receipt_kra_pin"),
 		"waiter": doc.waiter,
 		"available_waiters": available_waiters,
 		"waiter_name": waiter_name(doc.waiter),
@@ -337,8 +345,29 @@ def list_sessions(pos_profile):
 	return rows
 
 
+def _receipt_pin(profile, customer, value):
+	import re
+
+	token = str(value or "").strip().upper()
+	if not token:
+		return None
+	if not (
+		profile.get("vunapos_ask_walkin_kra_pin")
+		and frappe.get_cached_value("Customer", customer, "is_walkin")
+		and re.fullmatch(r"[A-Z][0-9]{9}[A-Z]", token)
+	):
+		_fail("INVALID_RECEIPT_PIN", _("Choose a walk-in customer and enter a valid receipt KRA PIN."))
+	return token
+
+
 def update_session(
-	session, tables=None, guest_count=None, customer=None, waiter=None, expected_modified=None
+	session,
+	tables=None,
+	guest_count=None,
+	customer=None,
+	waiter=None,
+	expected_modified=None,
+	receipt_kra_pin=None,
 ):
 	doc = _load(session, for_update=True)
 	doc.check_permission("write")
@@ -353,14 +382,26 @@ def update_session(
 	if customer is not None and customer != doc.customer:
 		if frappe.db.exists("Sales Order", {"vunapos_restaurant_session": doc.name, "docstatus": ["!=", 2]}):
 			_fail("SESSION_CUSTOMER_LOCKED", _("The customer cannot change after a round is submitted."))
-		doc.customer = customer
 		from vunapos.services.invoice_service import _build_sales_order_doc
+		from vunapos.services.price_list_service import get_default_price_list
+		from vunapos.services.service_type_service import get_service_type_pricing
 
+		profile = resolve_pos_profile(doc.pos_profile)
+		old_default = get_service_type_pricing(profile, doc.service_type)[
+			"price_list"
+		] or get_default_price_list(doc.customer, profile)
+		override = doc.selling_price_list if doc.selling_price_list != old_default else None
+		doc.customer = customer
+		doc.receipt_kra_pin = None
 		priced, _profile = _build_sales_order_doc(
-			doc.pos_profile, customer=customer, service_type=doc.service_type
+			doc.pos_profile, customer=customer, service_type=doc.service_type, price_list=override
 		)
 		doc.selling_price_list = priced.selling_price_list
 		doc.currency = priced.currency
+	if receipt_kra_pin is not None:
+		doc.receipt_kra_pin = _receipt_pin(
+			resolve_pos_profile(doc.pos_profile), doc.customer, receipt_kra_pin
+		)
 	if guest_count is not None:
 		doc.guest_count = cint(guest_count)
 	if waiter is not None and waiter != doc.waiter:
@@ -403,14 +444,41 @@ def update_session(
 	return session_to_dict(doc)
 
 
-def open_session(pos_profile, idempotency_key, tables=None, service_type=None, customer=None, guest_count=0):
+def open_session(
+	pos_profile,
+	idempotency_key,
+	tables=None,
+	service_type=None,
+	customer=None,
+	guest_count=0,
+	price_list=None,
+	receipt_kra_pin=None,
+):
 	return session_to_dict(
-		open_session_doc(pos_profile, idempotency_key, tables, service_type, customer, guest_count)
+		open_session_doc(
+			pos_profile,
+			idempotency_key,
+			tables,
+			service_type,
+			customer,
+			guest_count,
+			price_list=price_list,
+			receipt_kra_pin=receipt_kra_pin,
+		)
 	)
 
 
 def open_session_doc(
-	pos_profile, idempotency_key, tables=None, service_type=None, customer=None, guest_count=0, values=None
+	pos_profile,
+	idempotency_key,
+	tables=None,
+	service_type=None,
+	customer=None,
+	guest_count=0,
+	values=None,
+	*,
+	price_list=None,
+	receipt_kra_pin=None,
 ):
 	"""Open a visit, or return the one opened with this key. `values` sets extra fields, e.g. kiosk ones."""
 	idempotency_key = requests.request_key(idempotency_key)
@@ -427,6 +495,10 @@ def open_session_doc(
 		"customer": customer or "",
 		"guest_count": cint(guest_count),
 	}
+	if receipt_kra_pin:
+		payload["receipt_kra_pin"] = _receipt_pin(profile, customer or profile.customer, receipt_kra_pin)
+	if price_list:
+		payload["price_list"] = price_list
 	previous = requests.replay("Open Session", idempotency_key, profile.name, payload)
 	if previous:
 		return _load(previous, for_update=True)
@@ -453,8 +525,13 @@ def open_session_doc(
 	lock_tables(tables, restaurant, branch=profile.vunapos_branch)
 	from vunapos.services.invoice_service import _build_sales_order_doc
 
+	if price_list:
+		from vunapos.services.price_list_service import get_permitted_price_lists
+
+		if price_list not in {row["name"] for row in get_permitted_price_lists(profile)}:
+			frappe.throw(_("This price list is not available for this POS Profile."), frappe.PermissionError)
 	priced, _profile = _build_sales_order_doc(
-		profile.name, customer=customer or profile.customer, service_type=service_type
+		profile.name, customer=customer or profile.customer, service_type=service_type, price_list=price_list
 	)
 	doc = frappe.get_doc(
 		{
@@ -477,6 +554,7 @@ def open_session_doc(
 				for table in tables
 			],
 			"order_source": SOURCE_WAITER,
+			"receipt_kra_pin": payload.get("receipt_kra_pin"),
 			**(values or {}),
 		}
 	)

@@ -129,6 +129,19 @@ class TestRestaurantPayments(IntegrationTestCase):
 		self.assertFalse(response["ok"], response)
 		self.assertEqual(response["errors"][0]["code"], "WALKOUT_NOT_UNPAID")
 
+	def test_walkout_links_confirmed_collection_to_entry_and_keeps_unpaid_balance(self):
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_checkout_payment_entries", 1)
+		link = self._paid(self.total / 2)
+		result = restaurant.record_walkout(
+			self.session, self.profile.name, self.quote["fingerprint"], "Guests left"
+		)
+		self.assertTrue(result["ok"], result)
+		self.assertAlmostEqual(result["data"]["invoice"]["totals"]["outstanding_amount"], self.total / 2)
+		link.reload()
+		self.assertEqual(link.consumed_by_doctype, "Payment Entry")
+		entry = frappe.get_doc("Payment Entry", link.consumed_by_name)
+		self.assertEqual(entry.references[0].reference_name, result["data"]["invoice"]["name"])
+
 	def test_attempt_commits_before_dispatch_and_reload_reuses_it_despite_new_browser_key(self):
 		first, second = self._start(), self._start()
 		self.assertTrue(first["ok"], first)
@@ -156,7 +169,13 @@ class TestRestaurantPayments(IntegrationTestCase):
 		self.assertEqual(self._preview()["gateway_links"][0]["name"], link.name)
 		self.assertEqual(frappe.db.get_value(payments.LINK, link.name, "consumed"), 0)
 
-	def test_partial_gateway_receipt_recovers_and_bills_with_cash_remainder(self):
+	@patch("frappe.enqueue")
+	def test_partial_gateway_receipt_recovers_and_bills_with_cash_remainder(self, enqueue):
+		from vunapos.services.checkout_queue_service import process_queued_invoice
+
+		frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_enable_background_submission", 1)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
 		link = self._paid(self.total / 2)
 		quote = self._preview()
 		self.assertEqual(quote["gateway_links"][0]["amount"], self.total / 2)
@@ -168,6 +187,15 @@ class TestRestaurantPayments(IntegrationTestCase):
 			],
 		)
 		self.assertTrue(response["ok"], response)
+		invoice = response["data"]["invoice"]
+		self.assertEqual(invoice["docstatus"], 0)
+		self.assertEqual(
+			frappe.db.get_value(payments.LINK, link.name, "consumed_by_doctype"), "VunaPOS Checkout"
+		)
+		with patch("frappe.db.commit"):
+			result = process_queued_invoice(invoice["doctype"], invoice["name"])
+		self.assertEqual(result["status"], "Submitted", result)
+		self.assertEqual(frappe.db.get_value(payments.LINK, link.name, "consumed_by_name"), invoice["name"])
 		self.assertEqual(frappe.db.get_value(payments.LINK, link.name, "consumed"), 1)
 
 	def test_receipt_cannot_be_spent_on_another_visit_with_same_customer_and_profile(self):

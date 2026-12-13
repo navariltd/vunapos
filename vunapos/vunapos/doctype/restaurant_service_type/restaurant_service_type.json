@@ -11,6 +11,7 @@
   "requires_table",
   "column_break_flags",
   "display_order",
+  "kds_color",
   "description",
   "pricing_section",
   "price_list",
@@ -52,6 +53,11 @@
    "label": "Display Order"
   },
   {
+   "fieldname": "kds_color",
+   "fieldtype": "Color",
+   "label": "Kitchen Ticket Color"
+  },
+  {
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "Description"
@@ -83,7 +89,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-17 07:21:49.167442",
+ "modified": "2026-12-09 14:14:45.011694",
  "modified_by": "Administrator",
  "module": "VunaPOS",
  "name": "Restaurant Service Type",

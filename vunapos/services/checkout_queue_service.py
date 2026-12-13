@@ -97,6 +97,15 @@ def transition_invoice_queue(
 
 	state = queue_state.read(doc)
 	current, target = validate_queue_transition(state.status, target_status)
+	if target == QUEUE_STATUS_CANCELLED:
+		from vunapos.services.checkout_receipt_service import checkout_name
+		from vunapos.services.gateway_payment_service import checkout_gateway_claims
+
+		if checkout_gateway_claims(checkout_name(doc)):
+			_queue_error(
+				"GATEWAY_PAYMENT_ALREADY_RECEIVED",
+				_("Cannot discard a checkout with confirmed funds. Review the payment first."),
+			)
 	if doc.docstatus == 1 and target != QUEUE_STATUS_SUBMITTED:
 		_queue_error(
 			"QUEUE_STATE_INVALID",
@@ -156,6 +165,8 @@ def get_queue_limits(profile) -> dict:
 def find_invoice_by_idempotency_key(
 	idempotency_key: str | None,
 	invoice_doctypes: Iterable[str],
+	*,
+	submitted_only: bool = False,
 ):
 	key = str(idempotency_key or "").strip()
 	if not key:
@@ -167,7 +178,7 @@ def find_invoice_by_idempotency_key(
 		meta = frappe.get_meta(doctype)
 		if not meta.has_field("vunapos_idempotency_key"):
 			continue
-		filters = {"vunapos_idempotency_key": key, "docstatus": ["<", 2]}
+		filters = {"vunapos_idempotency_key": key, "docstatus": 1 if submitted_only else ["<", 2]}
 		if meta.has_field("vunapos_invoice"):
 			filters["vunapos_invoice"] = 1
 		name = frappe.db.get_value(doctype, filters, "name")
@@ -186,7 +197,7 @@ def _queue_job_id(doc) -> str:
 def _enqueue_submission_job(doc) -> None:
 	job_id = _queue_job_id(doc)
 	queue_state.write(doc, queue_job_id=job_id)
-	doc.save(ignore_permissions=True)
+	_save_queue_draft(doc)
 	frappe.enqueue(
 		"vunapos.services.checkout_queue_service.process_queued_invoice",
 		queue="short",
@@ -197,6 +208,14 @@ def _enqueue_submission_job(doc) -> None:
 		invoice_doctype=doc.doctype,
 		invoice_name=doc.name,
 	)
+
+
+def _save_queue_draft(doc) -> None:
+	# Restaurant checkout already saved the reviewed bill before queueing.
+	# Re-saving it for a status change can fail the same validation that we're
+	# trying to report. Only the Checkout record changes until actual submission.
+	if not doc.get("vunapos_restaurant_session"):
+		doc.save(ignore_permissions=True)
 
 
 def _publish_queue_update(doc) -> None:
@@ -252,6 +271,18 @@ def enqueue_invoice_submission(doc) -> None:
 		)
 
 	transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
+	links = [link.name for link in doc.flags.get("vunapos_gateway_payment_links") or []]
+	links.extend(
+		row["gateway_payment_link"]
+		for row in doc.flags.get("vunapos_checkout_tenders") or []
+		if row.get("gateway_payment_link")
+	)
+	if links:
+		from vunapos.services.checkout_receipt_service import checkout_name
+		from vunapos.services.gateway_payment_service import claim_gateway_links
+
+		doc.check_permission("submit")
+		claim_gateway_links(links, checkout_name(doc))
 	_enqueue_submission_job(doc)
 	_publish_queue_update(doc)
 
@@ -295,9 +326,23 @@ def get_checkout_queue(pos_profile: str) -> list[dict]:
 	)
 
 
+def _validate_queue_stock(doc) -> None:
+	if doc.get("vunapos_restaurant_session"):
+		from vunapos.services.restaurant_billing_service import (
+			validate_billing_invoice,
+			validate_billing_stock,
+		)
+
+		validate_billing_invoice(doc)
+		validate_billing_stock(doc, verify_saved_tracking=True)
+		return
+	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
+
+	validate_invoice_stock_reservations(doc)
+
+
 def retry_queued_invoice(pos_profile: str, invoice_name: str) -> dict:
 	from vunapos.dto.invoice import invoice_to_dict
-	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
 
 	doc, profile = _require_owned_queue_invoice(pos_profile, invoice_name)
 	status = normalize_queue_status(queue_state.read(doc).status)
@@ -309,7 +354,7 @@ def retry_queued_invoice(pos_profile: str, invoice_name: str) -> dict:
 			"QUEUE_MAX_ATTEMPTS_REACHED",
 			_("This invoice has reached its maximum submission attempts and requires operator review"),
 		)
-	validate_invoice_stock_reservations(doc)
+	_validate_queue_stock(doc)
 	transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
 	doc.add_comment("Info", _("Background submission retried by {0}").format(frappe.session.user))
 	_enqueue_submission_job(doc)
@@ -339,7 +384,7 @@ def recover_stale_checkout_jobs() -> None:
 		transition_invoice_queue(doc, QUEUE_STATUS_FAILED, error_message=message)
 		if cint(queue_state.read(doc).attempts) >= limits["max_attempts"]:
 			transition_invoice_queue(doc, QUEUE_STATUS_REQUIRES_REVIEW, error_message=message)
-			doc.save(ignore_permissions=True)
+			_save_queue_draft(doc)
 			_publish_queue_update(doc)
 			continue
 		transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
@@ -353,13 +398,11 @@ def audit_checkout_queue_integrity() -> dict:
 		cancel_stock_reservation_entries,
 	)
 
-	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
-
 	result = {"active_checked": 0, "integrity_errors": [], "terminal_reservations_released": []}
 	for row in queue_state.active_rows(ACTIVE_QUEUE_STATUSES):
 		result["active_checked"] += 1
 		try:
-			validate_invoice_stock_reservations(frappe.get_doc("Sales Invoice", row.name))
+			_validate_queue_stock(frappe.get_doc("Sales Invoice", row.name))
 		except Exception:
 			result["integrity_errors"].append(row.name)
 			frappe.log_error(
@@ -400,7 +443,10 @@ def audit_checkout_queue_integrity() -> dict:
 def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	"""Submit one already validated and reserved draft invoice."""
 	from vunapos.services.checkout_receipt_service import checkout_name
-	from vunapos.services.stock_reservation_service import validate_invoice_stock_reservations
+	from vunapos.services.gateway_payment_service import (
+		checkout_gateway_claims,
+		consume_gateway_payment_links,
+	)
 
 	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
 	if doc.docstatus == 1:
@@ -415,7 +461,8 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	limits = get_queue_limits(profile)
 	checkout_tax_id = doc.get("tax_id")
 	transition_invoice_queue(doc, QUEUE_STATUS_PROCESSING)
-	doc.save(ignore_permissions=True)
+	_save_queue_draft(doc)
+	attempt = queue_state.read(doc).attempts
 	_publish_queue_update(doc)
 	# Commit the processing state before reacquiring the invoice lock so a worker
 	# crash cannot leave the queue looking perpetually Queued.  # nosemgrep
@@ -423,9 +470,20 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 
 	try:
 		doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
-		validate_invoice_stock_reservations(doc)
+		state = queue_state.read(doc)
+		if doc.docstatus != 0 or state.status != QUEUE_STATUS_PROCESSING or state.attempts != attempt:
+			return {"doctype": doc.doctype, "name": doc.name, "status": state.status}
+		if doc.get("vunapos_restaurant_session"):
+			from vunapos.services.profile_service import require_open_pos_session
+
+			if (
+				frappe.session.user != doc.vunapos_session_cashier
+				or require_open_pos_session(profile.name).name != doc.vunapos_opening_entry
+			):
+				frappe.throw(_("Retry this restaurant bill as the original cashier in the original shift."))
+		_validate_queue_stock(doc)
 		transition_invoice_queue(doc, QUEUE_STATUS_SUBMITTED)
-		doc.save(ignore_permissions=True)
+		_save_queue_draft(doc)
 		if checkout_tax_id and frappe.get_meta(doc.doctype).has_field("tax_id"):
 			doc.set("tax_id", checkout_tax_id)
 			doc.db_set("tax_id", checkout_tax_id, update_modified=False)
@@ -442,9 +500,16 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 			):
 				frappe.throw(_("Retry checkout as the original cashier in the original shift."))
 			post_invoice_and_checkout_entries(
-				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True)
+				doc, profile, frappe.get_doc("VunaPOS Checkout", name, for_update=True), from_queue=True
 			)
 		else:
+			name = checkout_name(doc)
+			claims = checkout_gateway_claims(name)
+			if claims:
+				amounts = {row.mode_of_payment: row.amount for row in doc.payments}
+				if any(amounts.get(link.mode_of_payment) != link.amount for link in claims):
+					frappe.throw(_("Confirmed gateway amounts do not match the queued invoice."))
+				consume_gateway_payment_links(claims, doc, claimed_checkout=name)
 			doc.flags.vunapos_queue_worker = True
 			doc.submit()
 		_publish_queue_update(doc)
@@ -455,15 +520,21 @@ def process_queued_invoice(invoice_doctype: str, invoice_name: str) -> dict:
 	except Exception as exc:
 		frappe.db.rollback()
 		failed = frappe.get_doc(invoice_doctype, invoice_name, for_update=True)
-		if failed.docstatus == 0 and queue_state.read(failed).status == QUEUE_STATUS_PROCESSING:
-			transition_invoice_queue(failed, QUEUE_STATUS_FAILED, error_message=str(exc))
+		state = queue_state.read(failed)
+		if failed.docstatus == 0 and state.status == QUEUE_STATUS_PROCESSING and state.attempts == attempt:
+			message = str(exc)
+			if checkout_gateway_claims(checkout_name(failed)):
+				message = _(
+					"Payment already confirmed. Retry posting this checkout; do not charge again. {0}"
+				).format(message)
+			transition_invoice_queue(failed, QUEUE_STATUS_FAILED, error_message=message)
 			if cint(queue_state.read(failed).attempts) >= limits["max_attempts"]:
 				transition_invoice_queue(
 					failed,
 					QUEUE_STATUS_REQUIRES_REVIEW,
-					error_message=str(exc),
+					error_message=message,
 				)
-			failed.save(ignore_permissions=True)
+			_save_queue_draft(failed)
 			_publish_queue_update(failed)
 			# Persist the terminal failure state before the worker returns so the
 			# cashier/operator can retry or review it safely.  # nosemgrep

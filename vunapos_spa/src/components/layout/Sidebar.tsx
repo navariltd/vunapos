@@ -47,7 +47,7 @@ export function Sidebar({
   const navItems = sidebarItems(features, mode);
   const footerItems = sidebarFooterItems(features, mode);
   const [isCollapsed, setIsCollapsed] = useState(() => {
-    return window.localStorage.getItem("vunapos_sidebar_collapsed") === "true";
+    return window.localStorage.getItem("vunapos_sidebar_collapsed") !== "false";
   });
 
   useEffect(() => {
@@ -97,6 +97,7 @@ export function Sidebar({
             isCollapsed && "justify-center px-0"
           )}
           title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!isCollapsed}
           onClick={() => setIsCollapsed((current) => !current)}
         >
           {isCollapsed ? (

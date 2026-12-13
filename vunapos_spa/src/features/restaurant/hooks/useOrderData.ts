@@ -98,6 +98,7 @@ export function useMenu(
         "Restaurant Modifier Group",
         "Item",
         "Item Price",
+        "Selling Settings",
         "Pricing Rule",
         "Price List",
       ].includes(event.doctype || "")

@@ -35,6 +35,7 @@ from vunapos.dto.restaurant import (
 	waiter_name,
 )
 from vunapos.services import restaurant_request_service as requests
+from vunapos.services.customer_group_service import validate_profile_customer_group
 from vunapos.services.floor_plan_service import (
 	TABLE_DOCTYPE,
 	is_floor_plan_manager,
@@ -273,6 +274,12 @@ def _new_lines(items, existing_line_ids=()):
 			_throw(
 				"INVALID_QTY", _("Quantity must be greater than zero"), {"item_code": item.get("item_code")}
 			)
+		if any(item.get(key) for key in ("pricing_override", "batch_allocations", "serial_allocations")):
+			from vunapos.services.profile_service import is_qr_request, require_restaurant_staff
+
+			if is_qr_request():
+				frappe.throw(_("Selling controls are only available to staff."), frappe.PermissionError)
+			require_restaurant_staff()
 		new_id = requested_id or str(uuid4())
 		seen.add(new_id)
 		# Same default as checkout: the item's Sales UOM, else its Stock UOM.
@@ -285,6 +292,9 @@ def _new_lines(items, existing_line_ids=()):
 				uom=uom,
 				note=_clean_note(item.get("note"), _("Item note")),
 				modifiers=item.get("modifiers"),
+				pricing_override=item.get("pricing_override"),
+				batch_allocations=item.get("batch_allocations"),
+				serial_allocations=item.get("serial_allocations"),
 			)
 		)
 	return lines
@@ -530,6 +540,7 @@ def _change_header(doc, profile, customer=None, service_type_changed=False):
 	previous_customer = doc.customer
 	customer_changed = bool(customer) and customer != doc.customer
 	if customer_changed:
+		validate_profile_customer_group(profile, customer)
 		_set_customer(doc, customer)
 	reprice = customer_changed or service_type_changed
 	if reprice:
@@ -621,6 +632,8 @@ def create_order(
 		if table and table not in [row.table for row in session.tables if not row.released_at]:
 			_throw("SESSION_CONTEXT_MISMATCH", _("Table is not assigned to this session."))
 		_validate_table_kitchens(profile, [row.table for row in session.tables if not row.released_at])
+	else:
+		validate_profile_customer_group(profile, customer or profile.customer)
 	table = _validate_table(profile, service_type_row, table or None, restaurant_session=restaurant_session)
 	# A Sales Order cannot be submitted without lines.
 	from vunapos.services.restaurant_availability_service import lock_branch
@@ -631,6 +644,11 @@ def create_order(
 	if not lines:
 		_throw("ITEMS_REQUIRED", _("Add at least one item"))
 	_validate_lines(profile, service_type, table, lines, price_list=price_list, customer=customer)
+	tracking = {}
+	if any(line.get("batch_allocations") or line.get("serial_allocations") for line in lines) and (
+		draft or not restaurant_session
+	):
+		_throw("SESSION_REQUIRED", _("Select tracked stock on a staff restaurant round."))
 	if restaurant_session:
 		from vunapos.services.kitchen_service import route_lines
 		from vunapos.services.restaurant_stock_service import plan_stock
@@ -642,7 +660,10 @@ def create_order(
 			branch=profile.vunapos_branch,
 			floor=resolve_table_floor(profile.name, table),
 		)
+		from vunapos.services.restaurant_stock_service import selected_tracking
+
 		plan_stock(profile, lines)
+		tracking = selected_tracking(profile, lines)
 
 	doc, profile = _build_sales_order_doc(
 		pos_profile=profile.name, customer=customer or None, service_type=service_type, price_list=price_list
@@ -666,10 +687,7 @@ def create_order(
 	_append_cart_items(
 		doc,
 		profile,
-		[
-			{"item_code": line.item_code, "qty": line.qty, "uom": line.uom, "item_note": line.note}
-			for line in lines
-		],
+		[{**line, "item_note": line.note} for line in lines],
 	)
 	for row, line in zip(doc.get("items"), lines, strict=False):
 		row.update(
@@ -706,6 +724,7 @@ def create_order(
 	finally:
 		frappe.flags.vunapos_inserting_session_round = previous_insert
 	if not draft:
+		doc.flags.restaurant_tracking = tracking
 		submit_session_round(doc, restaurant_session, kitchen_routing)
 	if legacy_payload is not None:
 		requests.record(

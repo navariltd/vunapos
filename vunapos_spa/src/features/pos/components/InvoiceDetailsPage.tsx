@@ -340,7 +340,7 @@ export function InvoiceDetailsPage({
               target="_blank"
               rel="noreferrer"
             >
-              <Button variant="ghost">Open in ERPNext</Button>
+              <Button variant="ghost">Open in Desk</Button>
             </a>
           </div>
         </div>

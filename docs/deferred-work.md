@@ -466,3 +466,10 @@ previous result while loading the next one, including switches within one floor.
   expose another context's items or reuse incorrect prices and restrictions.
 - Test concurrent sales, missed realtime events, refresh failures and recovery;
   stale cache data cannot bypass server-side permissions or stock validation.
+
+## DEF-018 — Verify catalogue list layout on small screens
+
+- **Status:** Deferred to production testing
+- **Recorded:** 2026-12-11
+- **Current behavior:** Long item names wrap in list view. The build and component tests passed; phone and tablet layouts have not been visually verified.
+- **Completion check:** On a phone and tablet, confirm a long name is fully readable without horizontal scrolling and that price, stock and the Add button remain visible without overlap.

@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { searchCatalogue } from "../catalogueSearch";
 import type { CachedItem } from "../types";
 
 function isUnavailable(item: CachedItem): boolean {
@@ -30,13 +31,8 @@ export const itemRepository = {
 	},
 
 	async search(query: string, limit = 50, options?: { hideUnavailable?: boolean }): Promise<CachedItem[]> {
-		const needle = query.trim().toLowerCase();
 		const items = (await db.items.toArray()).filter((item) => !options?.hideUnavailable || !isUnavailable(item));
-		if (!needle) return items.slice(0, limit);
-		return items
-			.filter((item) => item.item_code.toLowerCase().includes(needle) || item.item_name.toLowerCase().includes(needle))
-			.sort((a, b) => Number(b.item_code.toLowerCase().startsWith(needle)) - Number(a.item_code.toLowerCase().startsWith(needle)))
-			.slice(0, limit);
+		return searchCatalogue(items, query).slice(0, limit);
 	},
 
 	async getByBarcode(barcode: string): Promise<CachedItem | undefined> {

@@ -78,6 +78,16 @@ describe("hydrate", () => {
 });
 
 describe("applyDelta", () => {
+	it("replaces the old catalogue when the profile restricts sales to a group with no items", async () => {
+		const initial = makeBootstrap();
+		const restricted = makeBootstrap({pos_profile: {...initial.pos_profile, item_groups: ["Ghee"]}, items: []});
+		vi.spyOn(apiClient, "fetchBootstrap").mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce({...restricted, mode: "delta"}).mockResolvedValueOnce(restricted);
+		await hydrate("Test Profile");
+		await applyDelta("Test Profile");
+		expect(await db.items.count()).toBe(0);
+		expect(await metaRepository.get(META_KEYS.catalogueItemGroups)).toEqual(["Ghee"]);
+	});
 	it("shares a concurrent refresh for the same POS Profile", async () => {
 		vi.spyOn(apiClient, "fetchBootstrap").mockResolvedValueOnce(makeBootstrap());
 		await hydrate("Test Profile");

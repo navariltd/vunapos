@@ -1,6 +1,18 @@
 {
  "custom_fields": [
   {
+   "dt": "POS Profile",
+   "fieldname": "vunapos_ask_walkin_kra_pin",
+   "fieldtype": "Check",
+   "label": "Ask for KRA PIN Before Walk-in Checkout",
+   "name": "POS Profile-vunapos_ask_walkin_kra_pin",
+   "module": "VunaPOS",
+   "insert_after": "vunapos_new_item_position",
+   "default": "1",
+   "creation": "2026-12-11 13:51:20.102136",
+   "modified": "2026-12-11 14:20:10.885018"
+  },
+  {
    "_assign": null,
    "_comments": null,
    "_liked_by": null,
@@ -1809,7 +1821,7 @@
    "collapsible_depends_on": null,
    "columns": 0,
    "creation": "2026-09-09 11:16:27.925877",
-   "default": "Bottom",
+   "default": "Top",
    "depends_on": null,
    "description": "Choose where newly added cart items appear.",
    "docstatus": 0,
@@ -1843,7 +1855,7 @@
    "name": "POS Profile-vunapos_new_item_position",
    "no_copy": 0,
    "non_negative": 0,
-   "options": "Bottom\nTop",
+   "options": "Top\nBottom",
    "owner": "Administrator",
    "permlevel": 0,
    "placeholder": null,

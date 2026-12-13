@@ -102,8 +102,19 @@ class TestQZSigning(TestCase):
 		self.access.assert_not_called()
 		resolve.assert_called_with("Till 1")
 		resolve.return_value["vunapos_pos_mode"] = "Restaurant"
-		with self.assertRaises(frappe.PermissionError):
+		with (
+			patch("frappe.get_roles", return_value=["VunaPOS Waiter"]),
+			self.assertRaises(frappe.PermissionError),
+		):
 			signing.certificate("Till 1", "retail")
+		with patch("frappe.get_roles", return_value=["VunaPOS Cashier"]):
+			self.assertTrue(signing.sign(json.dumps(payload), "Till 1", "retail"))
+			payload["params"]["printer"]["name"] = "epos"  # Authorized for KOTs, not for receipts.
+			with self.assertRaises(frappe.PermissionError):
+				signing.sign(json.dumps(payload), "Till 1", "retail")
+			resolve.return_value["vunapos_retail_receipt_printer"] = ""
+			with self.assertRaises(frappe.PermissionError):
+				signing.certificate("Till 1", "retail")
 
 	def test_rejects_dangerous_print_payloads(self):
 		for change in (

@@ -134,6 +134,9 @@ def invoice_to_dict(doc):
 		"is_credit_sale": bool(_value(doc, "vunapos_credit_sale", 0)),
 		"customer": _value(doc, "customer"),
 		"customer_name": _value(doc, "customer_name"),
+		"customer_is_walkin": bool(
+			doc.get("customer") and frappe.get_cached_value("Customer", doc.customer, "is_walkin")
+		),
 		"tax_id": _value(doc, "tax_id"),
 		"shipping_address_name": _value(doc, "shipping_address_name"),
 		"restaurant": _value(doc, "vunapos_restaurant"),

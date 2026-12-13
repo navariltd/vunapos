@@ -38,7 +38,7 @@ describe('PosPaymentEntryDetailsScreen', () => {
     expect(screen.getByText('Cash')).toBeTruthy();
     expect(screen.getByText('Applied to invoice')).toBeTruthy();
     expect(screen.getAllByText('KES 150.00')).toHaveLength(1);
-    expect(screen.getByLabelText('Open in ERPNext')).toBeTruthy();
+    expect(screen.getByLabelText('Open in Desk')).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText('Back to invoice'));
 

@@ -393,6 +393,7 @@ class TestCheckoutQueueRealtime(IntegrationTestCase):
 			vunapos_queue_status="Failed",
 			vunapos_queue_attempts=2,
 			vunapos_queue_error="Insufficient stock",
+			items=[frappe._dict(item_code=code) for code in ("Tea", "Milk", "Tea")],
 		)
 
 		with (
@@ -414,6 +415,7 @@ class TestCheckoutQueueRealtime(IntegrationTestCase):
 				"status": "Failed",
 				"attempts": 2,
 				"error": "Insufficient stock",
+				"item_codes": ["Milk", "Tea"],
 			},
 			user="cashier@example.com",
 			after_commit=True,

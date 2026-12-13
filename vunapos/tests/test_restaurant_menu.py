@@ -331,7 +331,10 @@ class TestRestaurantMenu(IntegrationTestCase):
 		frappe.db.set_value("Restaurant", self.profile.vunapos_restaurant, "default_menu", None)
 		frappe.clear_document_cache("Restaurant", self.profile.vunapos_restaurant)
 		self.assertEqual(assigned_groups(self.main)[0].name, self.group.name)
-		self.assertIn(self.main, get_menu(self.profile.name, self.service)["modifier_groups"])
+		# An unrestricted restaurant can have more items than the first catalogue page.
+		self.assertIn(
+			self.main, get_menu(self.profile.name, self.service, query=self.main)["modifier_groups"]
+		)
 		self.assertFalse(self._round([])["ok"])
 
 	def test_legacy_menu_groups_migrate_once_without_losing_archive(self):

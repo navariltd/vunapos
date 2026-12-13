@@ -55,6 +55,25 @@ class TestRestaurantAvailability(IntegrationTestCase):
 		self.assertTrue(item["is_qsr"])
 		self.assertIn("Equipment unavailable", item["availability_reason"])
 
+	def test_menu_recipe_badge_uses_unreserved_ingredients_not_finished_stock(self):
+		from vunapos.services.menu_service import get_menu
+
+		service = frappe.db.get_value("Restaurant Session", self.session, "service_type")
+
+		def dish():
+			menu = get_menu(self.profile.name, service_type=service, query=self.item)
+			return next(row for row in menu["items"] if row["item_code"] == self.item)
+
+		self.assertTrue(dish()["recipe_available"])
+		bin_row = frappe.db.get_value(
+			"Bin",
+			{"item_code": self.ingredient, "warehouse": self.profile.warehouse},
+			["name", "actual_qty"],
+			as_dict=True,
+		)
+		frappe.db.set_value("Bin", bin_row.name, "reserved_stock", bin_row.actual_qty)
+		self.assertFalse(dish()["recipe_available"])
+
 	def test_reason_expiry_and_station_location_are_validated(self):
 		with self.assertRaises(frappe.ValidationError):
 			self._pause(reason="   ")

@@ -9,11 +9,13 @@ import { useConnectivityStore } from "../../lib/stores/connectivityStore";
 import { applyDelta } from "../../lib/cacheEngine";
 import { unwrapVunaResponse } from "../../services/vunaApi";
 import { StockResultNotice } from "./RequestPage";
+import { StockItemCode } from "./StockItemCode";
 import {
   navigateToStock,
   navigateToRequestEdit,
   stockPath,
   type StockView,
+  navigateToSubmittedRequests,
 } from "./navigation";
 import { StockStatus } from "./stockUi";
 import { stockDate, stockQty } from "./stockFormatting";
@@ -295,7 +297,7 @@ export function StockTransactionDetails({
               aria-label="Back to stock transactions"
               disabled={busy}
               className="mt-1 cursor-pointer"
-              onClick={() => navigateToStock(view)}
+              onClick={() => view === "requests" && request?.result.docstatus === 1 ? navigateToSubmittedRequests() : navigateToStock(view)}
             >
               <ArrowLeft className="size-5" />
             </button>
@@ -470,10 +472,12 @@ export function StockTransactionDetails({
                           className="border-t border-outline-variant"
                         >
                           <td className="p-3">
-                            <p className="font-medium">{row.item_name}</p>
-                            <p className="text-xs text-on-surface-variant">
-                              {row.item_code}
-                            </p>
+                            <span className="block font-medium leading-5 [overflow-wrap:anywhere]">
+                              {row.item_name || row.item_code}
+                            </span>
+                            <div className="flex min-h-7 items-center text-xs text-on-surface-variant">
+                              <StockItemCode code={row.item_code} />
+                            </div>
                           </td>
                           <td className="p-3">
                             {stockQty(row.qty)} {row.uom}
