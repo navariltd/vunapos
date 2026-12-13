@@ -4,7 +4,13 @@ import math
 
 import frappe
 from frappe import _
-from frappe.model.workflow import get_workflow_name
+from frappe.model.workflow import (
+	apply_workflow,
+	get_transitions,
+	get_workflow,
+	get_workflow_name,
+	has_approval_access,
+)
 from frappe.utils import flt
 
 from vunapos.services.item_group_service import profile_item_groups
@@ -23,9 +29,14 @@ LAYOUTS = {
 }
 
 
-def context(profile):
+def _read_context(profile):
 	profile = profile_context(profile, "vunapos_allow_stock_entry_creation")
 	require_read("Stock Entry")
+	return profile
+
+
+def context(profile):
+	profile = _read_context(profile)
 	require_create("Stock Entry")
 	return profile
 
@@ -104,8 +115,16 @@ def fields(doctype, *, layout=False):
 	return result
 
 
-def form(pos_profile):
-	profile = context(pos_profile)
+def _editor_context(pos_profile, name):
+	if not name:
+		return context(pos_profile)
+	profile = _read_context(pos_profile)
+	_editable_doc(profile, name)
+	return profile
+
+
+def form(pos_profile, name=None):
+	profile = _editor_context(pos_profile, name)
 	types = frappe.get_list(
 		"Stock Entry Type", fields=["name", "purpose", "add_to_transit"], order_by="name", limit_page_length=0
 	)
@@ -144,8 +163,8 @@ def checked(data, schema):
 	return data
 
 
-def search_items(pos_profile, warehouse, query):
-	profile = context(pos_profile)
+def search_items(pos_profile, warehouse, query, name=None):
+	profile = _editor_context(pos_profile, name)
 	check_warehouses(profile, {profile.warehouse, warehouse})
 	filters = [
 		["Item", field, "=", value]
@@ -187,8 +206,25 @@ def search_items(pos_profile, warehouse, query):
 		limit_page_length=20,
 	)
 	rates = warehouse_valuation_rates(warehouse, [i.name for i in items])
+	units = {}
+	if items:
+		for unit in frappe.get_all(
+			"UOM Conversion Detail",
+			filters={
+				"parenttype": "Item",
+				"parent": ["in", [i.name for i in items]],
+				"conversion_factor": [">", 0],
+			},
+			fields=["parent", "uom", "conversion_factor"],
+			order_by="idx",
+		):
+			units.setdefault(unit.parent, {})[unit.uom] = unit.conversion_factor
 	for item in items:
 		item.rate = rates.get(item.name)
+		item.uoms = [
+			{"uom": key, "conversion_factor": value}
+			for key, value in {**units.get(item.name, {}), item.stock_uom: 1}.items()
+		]
 	return items
 
 
@@ -223,8 +259,13 @@ def check_warehouses(profile, warehouses):
 				frappe.throw(_("Choose an enabled warehouse in this company."))
 
 
-def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs, values):
-	profile = context(pos_profile)
+def create_entry(
+	pos_profile, stock_entry_type, source, target, inputs, outputs, values, *, name=None, modified=None
+):
+	profile = _read_context(pos_profile) if name else context(pos_profile)
+	doc = _editable_doc(profile, name, lock=True) if name else frappe.new_doc("Stock Entry")
+	if name and (str(doc.modified) != modified or doc.stock_entry_type != stock_entry_type):
+		frappe.throw(_("The draft changed. Reopen it before saving edits."))
 	header = checked({**values, "stock_entry_type": stock_entry_type}, fields("Stock Entry"))
 	entry_type = frappe.get_doc("Stock Entry Type", stock_entry_type)
 	purpose = entry_type.purpose
@@ -240,7 +281,6 @@ def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs,
 		frappe.throw(_("Choose items for each required table (maximum 101 rows)."))
 	if purpose == "Manufacture" and len(outputs) != 1:
 		frappe.throw(_("Choose one finished item for Manufacture."))
-	doc = frappe.new_doc("Stock Entry")
 	doc.update(header)
 	doc.company = profile.company
 	doc.purpose = purpose
@@ -248,6 +288,8 @@ def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs,
 	doc.to_warehouse = target
 	doc.vunapos_created_in_pos = 1
 	schema = fields("Stock Entry Detail")
+	previous = {r.item_code: r for r in doc.items}
+	doc.set("items", [])
 	seen = set()
 	groups = profile_item_groups(profile)
 	for finished, data in [(False, i) for i in inputs] + [(True, o) for o in outputs]:
@@ -269,6 +311,7 @@ def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs,
 			frappe.throw(
 				_("Enter a valuation rate for each finished item when repacking into multiple outputs.")
 			)
+		selected_unit = data.pop("uom", None)
 		row = checked(data, schema)
 		code = row.get("item_code")
 		if not code or code in seen:
@@ -286,34 +329,45 @@ def create_entry(pos_profile, stock_entry_type, source, target, inputs, outputs,
 		):
 			frappe.throw(_("Choose an enabled stock item without batch or serial tracking."))
 		qty = flt(row.get("qty"))
+		unit = selected_unit or item.stock_uom
+		factor = (
+			1
+			if unit == item.stock_uom
+			else next((flt(d.conversion_factor) for d in item.uoms if d.uom == unit), 0)
+		)
+		if not math.isfinite(factor) or factor <= 0:
+			frappe.throw(_("Choose a UOM configured on the stock item."))
 		if not math.isfinite(qty) or qty <= 0:
 			frappe.throw(_("Enter a positive quantity for each item."))
-		doc.append(
-			"items",
-			{
-				**row,
-				"qty": qty,
-				"uom": item.stock_uom,
-				"stock_uom": item.stock_uom,
-				"conversion_factor": 1,
-				"is_finished_item": int(finished),
-				**({"basic_rate": rate, "set_basic_rate_manually": 1} if rate is not None else {}),
-				"s_warehouse": source if not finished else None,
-				"t_warehouse": target if finished or layout in ("transfer", "receipt") else None,
-			},
-		)
-	doc.insert()
+		line = {
+			**row,
+			"qty": qty,
+			"uom": unit,
+			"stock_uom": item.stock_uom,
+			"conversion_factor": factor,
+			"is_finished_item": int(finished),
+			**({"basic_rate": rate / factor, "set_basic_rate_manually": 1} if rate is not None else {}),
+			"s_warehouse": source if not finished else None,
+			"t_warehouse": target if finished or layout in ("transfer", "receipt") else None,
+		}
+		if existing := previous.get(code):
+			existing.update(line)
+			if rate is None and manual:
+				existing.set_basic_rate_manually = 0
+			existing.idx = 0
+			doc.append("items", existing)
+		else:
+			doc.append("items", line)
+	if name:
+		doc.save()
+	else:
+		doc.insert()
 	return result(doc)
 
 
-def submit(pos_profile, name, modified):
-	profile = context(pos_profile)
-	doc = frappe.get_doc("Stock Entry", name, for_update=True)
-	doc.check_permission("read")
-	doc.check_permission("submit")
+def _check_scope(doc, profile):
 	if (
 		not doc.vunapos_created_in_pos
-		or doc.owner != frappe.session.user
 		or doc.purpose not in LAYOUTS
 		or doc.company != profile.company
 		or not doc.items
@@ -322,16 +376,163 @@ def submit(pos_profile, name, modified):
 			and doc.purpose not in ("Manufacture", "Repack")
 		)
 	):
-		frappe.throw(_("This is not your POS stock entry for this warehouse."), frappe.PermissionError)
+		frappe.throw(_("This is not a POS stock entry for this warehouse."), frappe.PermissionError)
 	check_warehouses(profile, {wh for row in doc.items for wh in (row.s_warehouse, row.t_warehouse) if wh})
-	if doc.docstatus == 1:
+
+
+def list_entries(pos_profile, start=0, docstatus=0):
+	profile = _read_context(pos_profile)
+	if docstatus not in (0, 1):
+		frappe.throw(_("Choose draft or submitted stock entries."))
+	return frappe.get_list(
+		"Stock Entry",
+		filters={
+			"docstatus": docstatus,
+			"company": profile.company,
+			"vunapos_created_in_pos": 1,
+			"purpose": ["in", list(LAYOUTS)],
+		},
+		or_filters=[
+			["Stock Entry Detail", "s_warehouse", "=", profile.warehouse],
+			["Stock Entry Detail", "t_warehouse", "=", profile.warehouse],
+		],
+		fields=["name", "stock_entry_type", "docstatus", "posting_date", "posting_time", "owner"],
+		order_by="posting_date desc, name desc",
+		start=max(0, start),
+		limit=21,
+		distinct=True,
+	)
+
+
+def details(pos_profile, name):
+	profile = _read_context(pos_profile)
+	doc = frappe.get_doc("Stock Entry", name)
+	doc.check_permission("read")
+	_check_scope(doc, profile)
+	state = result(doc)
+	state["workflow"] = _entry_workflow(doc)
+	editable = _can_edit(doc)
+	doc.apply_fieldlevel_read_permissions()
+	return {
+		**state,
+		"editor": _editor_values(doc) if editable else None,
+		"stock_entry_type": doc.stock_entry_type,
+		"remarks": doc.remarks,
+		"items": [
+			{k: row.get(k) for k in ("item_code", "item_name", "qty", "uom", "s_warehouse", "t_warehouse")}
+			for row in doc.items
+		],
+	}
+
+
+def _can_edit(doc):
+	if doc.docstatus or not doc.has_permission("write") or doc.work_order or doc.add_to_transit:
+		return False
+	if len({r.item_code for r in doc.items}) != len(doc.items) or any(
+		len({r.get(field) for r in doc.items if r.get(field)}) > 1 for field in ("s_warehouse", "t_warehouse")
+	):
+		return False
+	if any(r.material_request or r.serial_and_batch_bundle or r.batch_no or r.serial_no for r in doc.items):
+		return False
+	if get_workflow_name(doc.doctype):
+		workflow = get_workflow(doc.doctype)
+		return any(
+			s.state == doc.get(workflow.workflow_state_field) and s.allow_edit in frappe.get_roles()
+			for s in workflow.get("states") or []
+		)
+	return True
+
+
+def _editable_doc(profile, name, lock=False):
+	doc = frappe.get_doc("Stock Entry", name, for_update=lock)
+	doc.check_permission("read")
+	_check_scope(doc, profile)
+	if not _can_edit(doc):
+		frappe.throw(_("You cannot edit this stock entry in its current state."), frappe.PermissionError)
+	return doc
+
+
+def _editor_values(doc):
+	rows = {"inputs": [], "outputs": []}
+	extras = [f["name"] for f in fields("Stock Entry Detail") if f["name"] not in ("item_code", "qty")]
+	for r in doc.items:
+		units = frappe.get_cached_doc("Item", r.item_code).get("uoms")
+		rows["outputs" if r.is_finished_item else "inputs"].append(
+			{
+				"name": r.item_code,
+				"item_name": r.item_name,
+				"stock_uom": r.stock_uom,
+				"uom": r.uom,
+				"uoms": [
+					{"uom": u, "conversion_factor": v}
+					for u, v in {
+						**{x.uom: x.conversion_factor for x in units},
+						r.stock_uom: 1,
+						r.uom: r.conversion_factor,
+					}.items()
+				],
+				"qty": str(r.qty),
+				"warehouse": r.s_warehouse or r.t_warehouse,
+				"rate": r.basic_rate,
+				"manual": str(r.basic_rate * r.conversion_factor)
+				if r.set_basic_rate_manually and r.basic_rate is not None
+				else None,
+				"extra": {k: str(r.get(k)) for k in extras if r.get(k) is not None},
+			}
+		)
+	return {
+		**rows,
+		"name": doc.name,
+		"modified": str(doc.modified),
+		"type": doc.stock_entry_type,
+		"source": next((r.s_warehouse for r in doc.items if r.s_warehouse), ""),
+		"target": next((r.t_warehouse for r in doc.items if r.t_warehouse), ""),
+		"values": {"remarks": doc.remarks} if doc.remarks else {},
+	}
+
+
+def _entry_workflow(doc):
+	if not get_workflow_name(doc.doctype):
+		return None
+	definition = get_workflow(doc.doctype)
+	state = doc.get(definition.workflow_state_field)
+	return {
+		"name": definition.name,
+		"state": state,
+		"actions": [
+			{"action": t.action, "next_state": t.next_state}
+			for t in get_transitions(doc, workflow=definition)
+			if has_approval_access(frappe.session.user, doc, t)
+		]
+		if doc.docstatus == 0 and state
+		else [],
+	}
+
+
+def submit(pos_profile, name, modified, *, action=None):
+	profile = _read_context(pos_profile)
+	doc = frappe.get_doc("Stock Entry", name, for_update=True)
+	doc.check_permission("read")
+	_check_scope(doc, profile)
+	if action is None:
+		doc.check_permission("submit")
+	if doc.docstatus == 1 and action is None:
 		return result(doc)
 	groups = profile_item_groups(profile)
 	if groups is not None and any(
 		frappe.get_cached_value("Item", row.item_code, "item_group") not in groups for row in doc.items
 	):
 		frappe.throw(_("This entry contains items outside the Item Groups for this POS Profile."))
-	if doc.docstatus or str(doc.modified) != modified or get_workflow_name("Stock Entry"):
-		frappe.throw(_("This draft changed or requires a workflow. Review it in Desk."))
-	doc.submit()
+	if doc.docstatus or str(doc.modified) != modified:
+		frappe.throw(_("This draft changed. Refresh it before continuing."))
+	if action is not None:
+		workflow = _entry_workflow(doc)
+		if not workflow or action not in {t["action"] for t in workflow["actions"]}:
+			frappe.throw(_("This workflow action is not available."), frappe.PermissionError)
+		apply_workflow(doc, action)
+		doc.reload()
+	elif get_workflow_name("Stock Entry"):
+		frappe.throw(_("Use an available workflow action for this stock entry."))
+	else:
+		doc.submit()
 	return result(doc)
