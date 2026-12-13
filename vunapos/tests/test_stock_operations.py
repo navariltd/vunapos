@@ -168,6 +168,117 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertEqual((doc.docstatus, doc.items[0].qty, doc.items[0].name), (0, 5, original.items[0].name))
 		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
 
+	def test_tracked_pos_stock_entries(self):
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+
+		def tracked(suffix, serial=False):
+			item = ensure_test_batch_item(f"POS-{self.token}-{suffix}", has_serial_no=int(serial))
+			batch = frappe.get_doc(
+				{"doctype": "Batch", "batch_id": f"B-{self.token}-{suffix}", "item": item}
+			).insert()
+			return {"item_code": item, "qty": 1, "tracking": [{"batch_no": batch.name, "qty": 1}]}
+
+		row = tracked("input")
+		item = row["item_code"]
+		self.assertTrue(
+			any(i.name == item for i in stock.stock_entry_items(self.profile.name, self.target, item)["data"])
+		)
+		for purpose, source, target, qty, outputs in [
+			("Material Receipt", "", self.target, 8, []),
+			("Material Issue", self.target, "", 1, []),
+			("Material Transfer", self.target, self.source, 1, []),
+			("Repack", self.target, self.target, 1, [tracked("repack")]),
+			("Manufacture", self.target, self.target, 1, [tracked("manufacture")]),
+		]:
+			row["qty"] = row["tracking"][0]["qty"] = qty
+			inputs = [{**row, **({"manual_rate": 10} if not source else {})}]
+			args = (purpose, source, target, inputs, outputs, {})
+			created = stock.create_stock_entry(self.profile.name, *args)
+			self.assertTrue(created["ok"], (purpose, created))
+			name = created["data"]["name"]
+			editor = stock.pos_stock_entry_details(self.profile.name, name)["data"]["editor"]
+			self.assertEqual(editor["inputs"][0]["tracking"][0]["batch_no"], row["tracking"][0]["batch_no"])
+			bundle = frappe.db.get_value(
+				"Stock Entry Detail", {"parent": name, "item_code": item}, "serial_and_batch_bundle"
+			)
+			self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
+			edited = stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)
+			self.assertTrue(edited["ok"], (purpose, edited))
+			self.assertEqual(
+				bundle,
+				frappe.db.get_value(
+					"Stock Entry Detail", {"parent": name, "item_code": item}, "serial_and_batch_bundle"
+				),
+			)
+			posted = stock.submit_stock_entry(self.profile.name, name, edited["data"]["modified"])
+			self.assertTrue(posted["ok"], (purpose, posted))
+
+	def test_manual_serial_transfer_keeps_identity(self):
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		code = ensure_test_batch_item(f"POS-SN-{self.token}", has_serial_no=1)
+		serial = f"SN-{self.token}"
+		row = {
+			"item_code": code,
+			"qty": 1,
+			"tracking": [{"qty": 1, "serial_no": serial, "batch_no": f"SNB-{self.token}"}],
+		}
+		receipt = stock.create_stock_entry(
+			self.profile.name, "Material Receipt", "", self.target, [{**row, "manual_rate": 10}], [], {}
+		)
+		self.assertTrue(receipt["ok"], receipt)
+		posted = stock.submit_stock_entry(
+			self.profile.name, receipt["data"]["name"], receipt["data"]["modified"]
+		)
+		self.assertTrue(posted["ok"], posted)
+		args = (self.profile.name, "Material Transfer", self.target, self.source, [row], [], {})
+		del row["tracking"][0]["batch_no"]  # the outward picker only needs the serial identity
+		row["qty"] = 2
+		self.assertFalse(stock.create_stock_entry(*args)["ok"])
+		row["qty"] = 1
+		draft = stock.create_stock_entry(*args)
+		self.assertTrue(draft["ok"], draft)
+		posted = stock.submit_stock_entry(self.profile.name, draft["data"]["name"], draft["data"]["modified"])
+		self.assertTrue(posted["ok"], posted)
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "warehouse"), self.source)
+
+	def test_competing_batch_drafts_do_not_reallocate_at_submit(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		code = ensure_test_batch_item(f"POS-RACE-{self.token}")
+		uom = f"Carton-{self.token}"
+		frappe.get_doc({"doctype": "UOM", "uom_name": uom}).insert()
+		item = frappe.get_doc("Item", code)
+		item.append("uoms", {"uom": uom, "conversion_factor": 24})
+		item.save()
+		batches = []
+		for suffix in ("A", "B"):
+			b = frappe.get_doc(
+				{"doctype": "Batch", "item": code, "batch_id": f"R-{self.token}-{suffix}"}
+			).insert()
+			make_stock_entry(item_code=code, to_warehouse=self.target, qty=30, rate=10, batch_no=b.name)
+			batches.append(b.name)
+		row = {
+			"item_code": code,
+			"qty": 2,
+			"uom": uom,
+			"tracking": [{"qty": 30, "batch_no": batches[0]}, {"qty": 18, "batch_no": batches[1]}],
+		}
+		args = (self.profile.name, "Material Issue", self.target, "", [row], [], {})
+		first, second = (stock.create_stock_entry(*args)["data"] for _ in range(2))
+		self.assertTrue(stock.submit_stock_entry(self.profile.name, first["name"], first["modified"])["ok"])
+		self.assertFalse(
+			stock.submit_stock_entry(self.profile.name, second["name"], second["modified"])["ok"]
+		)
+		self.assertEqual(frappe.db.get_value("Stock Entry", second["name"], "docstatus"), 0)
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": second["name"]}))
+
 	def test_manual_stock_entry_layouts(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 

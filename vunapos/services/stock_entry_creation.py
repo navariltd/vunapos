@@ -3,6 +3,10 @@
 import math
 
 import frappe
+from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+	add_serial_batch_ledgers,
+	is_serial_batch_no_exists,
+)
 from frappe import _
 from frappe.model.workflow import (
 	apply_workflow,
@@ -168,14 +172,12 @@ def search_items(pos_profile, warehouse, query, name=None):
 	check_warehouses(profile, {profile.warehouse, warehouse})
 	filters = [
 		["Item", field, "=", value]
-		for field, value in dict(
-			disabled=0, is_stock_item=1, has_variants=0, has_batch_no=0, has_serial_no=0
-		).items()
+		for field, value in dict(disabled=0, is_stock_item=1, has_variants=0).items()
 	]
 	groups = profile_item_groups(profile)
 	if groups is not None:
 		filters.append(["Item", "item_group", "in", sorted(groups) or [""]])
-	columns = ["name", "item_name", "item_group", "stock_uom"]
+	columns = ["name", "item_name", "item_group", "stock_uom", "has_batch_no", "has_serial_no"]
 	query = (query or "").strip()[:140]
 	# Resolve an exact barcode first. This editor operates in stock UOM only.
 	match = (
@@ -312,22 +314,18 @@ def create_entry(
 				_("Enter a valuation rate for each finished item when repacking into multiple outputs.")
 			)
 		selected_unit = data.pop("uom", None)
+		tracking = data.pop("tracking", [])
 		row = checked(data, schema)
 		code = row.get("item_code")
 		if not code or code in seen:
 			frappe.throw(_("Choose a different stock item for each row."))
 		seen.add(code)
 		item = frappe.get_doc("Item", code)
+		item.check_permission("read")
 		if groups is not None and item.item_group not in groups:
 			frappe.throw(_("Item {0} is outside the Item Groups for this POS Profile.").format(code))
-		if (
-			item.disabled
-			or not item.is_stock_item
-			or item.has_variants
-			or item.has_batch_no
-			or item.has_serial_no
-		):
-			frappe.throw(_("Choose an enabled stock item without batch or serial tracking."))
+		if item.disabled or not item.is_stock_item or item.has_variants:
+			frappe.throw(_("Choose an enabled stock item."))
 		qty = flt(row.get("qty"))
 		unit = selected_unit or item.stock_uom
 		factor = (
@@ -355,14 +353,84 @@ def create_entry(
 			if rate is None and manual:
 				existing.set_basic_rate_manually = 0
 			existing.idx = 0
-			doc.append("items", existing)
+			detail = doc.append("items", existing)
 		else:
-			doc.append("items", line)
+			detail = doc.append("items", line)
+		_set_tracking(doc, detail, item, tracking, qty * factor)
+	removed = [
+		r.serial_and_batch_bundle
+		for code, r in previous.items()
+		if code not in seen and r.serial_and_batch_bundle
+	]
 	if name:
 		doc.save()
 	else:
 		doc.insert()
+	for bundle in removed:
+		frappe.delete_doc("Serial and Batch Bundle", bundle)
 	return result(doc)
+
+
+def _set_tracking(doc, row, item, entries, required):
+	if not (item.has_batch_no or item.has_serial_no):
+		if entries:
+			frappe.throw(_("This item does not use batch or serial tracking."))
+		return
+	if not isinstance(entries, list) or not entries:
+		frappe.throw(_("Select batches or serial numbers for {0}.").format(item.name))
+	normalized = []
+	seen = set()
+	for part in entries:
+		if not isinstance(part, dict):
+			frappe.throw(_("Invalid tracking selection."))
+		batch, serial, qty = part.get("batch_no"), part.get("serial_no"), flt(part.get("qty"))
+		key = serial if item.has_serial_no else batch
+		if any(
+			v is not None and (not isinstance(v, str) or len(v) > 140 or not v.strip())
+			for v in (batch, serial)
+		):
+			frappe.throw(_("Enter a valid batch or serial number."))
+		if not batch and row.s_warehouse and serial and item.has_serial_no and item.has_batch_no:
+			batch = frappe.db.get_value(
+				"Serial No",
+				{"name": serial, "item_code": item.name, "warehouse": row.s_warehouse},
+				"batch_no",
+			)
+		if (
+			not key
+			or key in seen
+			or bool(batch) != bool(item.has_batch_no)
+			or bool(serial) != bool(item.has_serial_no)
+			or not math.isfinite(qty)
+			or qty <= 0
+			or (serial and qty != 1)
+		):
+			frappe.throw(_("Choose distinct batches or serials with valid stock quantities."))
+		seen.add(key)
+		normalized.append(dict(batch_no=batch, serial_no=serial, qty=qty))
+	if not math.isclose(sum(p["qty"] for p in normalized), required, rel_tol=0, abs_tol=1e-8):
+		frappe.throw(_("Tracking quantities must total {0} {1}.").format(required, item.stock_uom))
+	if not row.s_warehouse:
+		for part in normalized:
+			is_serial_batch_no_exists(
+				item.name, "Inward", serial_no=part["serial_no"], batch_no=part["batch_no"]
+			)
+	if row.serial_and_batch_bundle:
+		bundle = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+		bundle.check_permission("write")
+		if (
+			bundle.docstatus
+			or bundle.item_code != item.name
+			or bundle.voucher_no not in (None, "", doc.name)
+			or bundle.voucher_detail_no not in (None, "", row.name)
+			or bundle.type_of_transaction != ("Outward" if row.s_warehouse else "Inward")
+		):
+			frappe.throw(_("This tracking bundle cannot be changed on this row."))
+	bundle = add_serial_batch_ledgers(
+		normalized, row.as_dict(), doc.as_dict(), row.s_warehouse or row.t_warehouse
+	)
+	row.serial_and_batch_bundle = bundle.name
+	row.use_serial_batch_fields = 0
 
 
 def _check_scope(doc, profile):
@@ -419,7 +487,21 @@ def details(pos_profile, name):
 		"stock_entry_type": doc.stock_entry_type,
 		"remarks": doc.remarks,
 		"items": [
-			{k: row.get(k) for k in ("item_code", "item_name", "qty", "uom", "s_warehouse", "t_warehouse")}
+			{
+				**{
+					k: row.get(k)
+					for k in (
+						"item_code",
+						"item_name",
+						"qty",
+						"uom",
+						"stock_uom",
+						"s_warehouse",
+						"t_warehouse",
+					)
+				},
+				"tracking": _read_tracking(row),
+			}
 			for row in doc.items
 		],
 	}
@@ -432,7 +514,13 @@ def _can_edit(doc):
 		len({r.get(field) for r in doc.items if r.get(field)}) > 1 for field in ("s_warehouse", "t_warehouse")
 	):
 		return False
-	if any(r.material_request or r.serial_and_batch_bundle or r.batch_no or r.serial_no for r in doc.items):
+	if any(r.material_request or r.batch_no or r.serial_no for r in doc.items):
+		return False
+	if any(
+		r.serial_and_batch_bundle
+		and not frappe.get_doc("Serial and Batch Bundle", r.serial_and_batch_bundle).has_permission("read")
+		for r in doc.items
+	):
 		return False
 	if get_workflow_name(doc.doctype):
 		workflow = get_workflow(doc.doctype)
@@ -452,14 +540,32 @@ def _editable_doc(profile, name, lock=False):
 	return doc
 
 
+def _read_tracking(row):
+	if not row.serial_and_batch_bundle:
+		return []
+	bundle = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
+	if not bundle.has_permission("read"):
+		return []
+	bundle.apply_fieldlevel_read_permissions()
+	return [
+		dict(batch_no=e.batch_no, serial_no=e.serial_no, qty=abs(e.qty))
+		for e in bundle.entries or []
+		if e.qty
+	]
+
+
 def _editor_values(doc):
 	rows = {"inputs": [], "outputs": []}
 	extras = [f["name"] for f in fields("Stock Entry Detail") if f["name"] not in ("item_code", "qty")]
 	for r in doc.items:
-		units = frappe.get_cached_doc("Item", r.item_code).get("uoms")
+		item = frappe.get_cached_doc("Item", r.item_code)
+		units = item.get("uoms")
 		rows["outputs" if r.is_finished_item else "inputs"].append(
 			{
 				"name": r.item_code,
+				"has_serial_no": item.has_serial_no,
+				"has_batch_no": item.has_batch_no,
+				"tracking": _read_tracking(r),
 				"item_name": r.item_name,
 				"stock_uom": r.stock_uom,
 				"uom": r.uom,
