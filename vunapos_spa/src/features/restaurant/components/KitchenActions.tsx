@@ -619,7 +619,7 @@ export function KitchenActions({
         isOpen={confirm && !pinOpen}
         danger
         title="Cancel the whole placed order?"
-        description={`This cancels ${ticket.sales_order} across all kitchen stations, not just this ticket. Production or WIP movements must be explicitly reversed in ERPNext first. The session/table stays open.`}
+        description={`This cancels ${ticket.sales_order} across all kitchen stations, not just this ticket. Production or WIP movements must be explicitly reversed in Desk first. The session/table stays open.`}
         confirmLabel="Cancel placed order"
         confirmDisabled={!reason.trim() || busy}
         loading={busy}
