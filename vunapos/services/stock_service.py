@@ -42,9 +42,9 @@ def profile_context(pos_profile, operation=None):
 
 def capabilities(pos_profile):
 	profile = profile_context(pos_profile)
-	can_view_entries = bool(
-		cint(profile.get("vunapos_allow_stock_entry_creation"))
-	) and frappe.has_permission("Stock Entry", "read")
+	can_view_entries = False
+	if cint(profile.get("vunapos_allow_stock_entry_creation")):
+		can_view_entries = frappe.has_permission("Stock Entry", "read")
 	return {
 		"warehouse": profile.warehouse,
 		"can_view_entries": can_view_entries,
