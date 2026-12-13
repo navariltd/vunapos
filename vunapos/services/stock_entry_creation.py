@@ -286,8 +286,10 @@ def create_entry(
 	doc.update(header)
 	doc.company = profile.company
 	doc.purpose = purpose
-	doc.from_warehouse = source
-	doc.to_warehouse = target
+	# Repack inputs are source-only and outputs are target-only. ERPNext copies
+	# changed header defaults onto saved rows, so keep these warehouses on the rows.
+	doc.from_warehouse = None if purpose == "Repack" else source
+	doc.to_warehouse = None if purpose == "Repack" else target
 	doc.vunapos_created_in_pos = 1
 	schema = fields("Stock Entry Detail")
 	previous = {r.item_code: r for r in doc.items}
