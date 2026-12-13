@@ -68,7 +68,7 @@ def _to_item_payload(item_code, profile, barcode=None, price_list=None):
 	if item.get("is_fixed_asset"):
 		frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(item_code))
 	price_list = price_list or get_priority_price_list(customer=profile.customer, pos_profile=profile)
-	uom_rates = _get_uom_rate_map([item_code], price_list, profile.customer)
+	uom_rates = _selling_uom_rates([item], price_list, profile.customer, {item_code: item.uoms})
 	uoms = []
 	for row in item.get("uoms", []):
 		uoms.append(
@@ -344,6 +344,52 @@ def _get_uom_rate_map(item_codes, price_list, customer=None):
 	return rate_map
 
 
+def _fallback_price_list(price_list):
+	if frappe.db.get_single_value("Selling Settings", "fallback_to_default_price_list"):
+		fallback = frappe.db.get_single_value("Selling Settings", "selling_price_list")
+		if fallback != price_list:
+			return fallback
+
+
+def _selling_uom_rates(items, price_list, customer, uoms):
+	"""Resolve the selected list before considering the default, without per-item price queries."""
+	codes = [item.name for item in items]
+	fallback = _fallback_price_list(price_list)
+	if not fallback:
+		return _get_uom_rate_map(codes, price_list, customer)
+
+	codes = list(dict.fromkeys(codes + [item.variant_of for item in items if item.variant_of]))
+	selected = _get_uom_rate_map(codes, price_list, customer)
+	default = _get_uom_rate_map(codes, fallback, customer)
+
+	def list_rate(rates, item, uom, factor, flat):
+		for code in (item.name, item.variant_of):
+			prices = rates.get(code, {})
+			if uom in prices:
+				return prices[uom]
+			for base in (item.stock_uom, None, ""):
+				if base in prices:
+					return prices[base] * (1 if flat else factor)
+		return None
+
+	selected_flat = frappe.get_cached_value("Price List", price_list, "price_not_uom_dependent")
+	default_flat = frappe.get_cached_value("Price List", fallback, "price_not_uom_dependent")
+	result = {}
+	for item in items:
+		factors = {row.uom: flt(row.conversion_factor) or 1 for row in uoms.get(item.name, [])}
+		factors[item.stock_uom] = 1
+		result[item.name] = {}
+		for uom, factor in factors.items():
+			rate = list_rate(selected, item, uom, factor, selected_flat)
+			if not rate:
+				default_rate = list_rate(default, item, uom, factor, default_flat)
+				if default_rate is not None:
+					rate = default_rate
+			if rate is not None:
+				result[item.name][uom] = rate
+	return result
+
+
 def _to_item_payload_from_row(
 	item,
 	rate_map,
@@ -572,7 +618,7 @@ def _get_catalogue_pricing_rule_map(
 	return pricing_rule_map
 
 
-def _get_uom_map(item_codes, uom_rate_map=None):
+def _get_uom_map(item_codes):
 	result = {item_code: [] for item_code in item_codes}
 	if not item_codes:
 		return result
@@ -582,7 +628,6 @@ def _get_uom_map(item_codes, uom_rate_map=None):
 		fields=["parent", "uom", "conversion_factor"],
 		order_by="idx asc",
 	):
-		row["rate"] = (uom_rate_map or {}).get(row.parent, {}).get(row.uom)
 		result.setdefault(row.parent, []).append(row)
 	return result
 
@@ -791,10 +836,13 @@ def _search_items_uncached(
 		# separate doctypes and neither bumps the parent Item's modified timestamp.
 		changed_item_codes = set(frappe.get_all("Item", filters={"modified": [">", since]}, pluck="name"))
 		if price_list:
+			price_lists = [price_list]
+			if fallback := _fallback_price_list(price_list):
+				price_lists.append(fallback)
 			changed_item_codes.update(
 				frappe.get_all(
 					"Item Price",
-					filters={"price_list": price_list, "modified": [">", since]},
+					filters={"price_list": ["in", price_lists], "modified": [">", since]},
 					pluck="item_code",
 				)
 			)
@@ -889,7 +937,11 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 	barcodes = _get_barcodes_by_item(item_codes)
 	barcode_map = {code: values[0] for code, values in barcodes.items()}
 	actual_qty_map = _get_actual_qty_map(item_codes, profile.warehouse)
-	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
+	uom_map = _get_uom_map(item_codes)
+	uom_rate_map = _selling_uom_rates(items, price_list, customer, uom_map)
+	for code, rows in uom_map.items():
+		for row in rows:
+			row["rate"] = uom_rate_map.get(code, {}).get(row.uom)
 	rate_map = {}
 	for item in items:
 		item_code = item.name
@@ -905,7 +957,6 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 		prices_include_tax=profile.get("vunapos_item_prices_include_tax"),
 		profile_tax_inclusivity=_get_profile_tax_inclusivity(profile),
 	)
-	uom_map = _get_uom_map(item_codes, uom_rate_map)
 	bundle_map = _get_product_bundle_map(item_codes, profile.warehouse)
 	variant_count_map = _get_variant_count_map(item_codes)
 	pricing_rule_map = _get_catalogue_pricing_rule_map(
@@ -1016,10 +1067,11 @@ def checkout_item_facts(item_codes, pos_profile, customer=None, price_list=None)
 	context.customer = customer or profile.customer
 	price_list = resolve_price_list(profile, customer=context.customer, requested_price_list=price_list)
 	quantities = _stock_quantities(codes, profile)
-	rates = _get_uom_rate_map(codes, price_list, context.customer)
+	items = [frappe.get_cached_doc("Item", code) for code in codes]
+	rates = _selling_uom_rates(items, price_list, context.customer, {item.name: item.uoms for item in items})
 	result = []
-	for code in codes:
-		item = frappe.get_cached_doc("Item", code)
+	for item in items:
+		code = item.name
 		if item.get("is_fixed_asset"):
 			frappe.throw(_("Fixed Asset item {0} cannot be sold through VunaPOS.").format(code))
 		item_rates = rates.get(code, {})
