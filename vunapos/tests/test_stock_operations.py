@@ -180,6 +180,26 @@ class TestPOSStockOperations(IntegrationTestCase):
 			).insert()
 			return {"item_code": item, "qty": 1, "tracking": [{"batch_no": batch.name, "qty": 1}]}
 
+		def assert_conversion_draft(name, inputs, outputs, source, target):
+			doc = frappe.get_doc("Stock Entry", name)
+			expected = [(r["item_code"], source, None, 0) for r in inputs]
+			expected.extend((r["item_code"], None, target, 1) for r in outputs)
+			self.assertEqual(
+				[
+					(r.item_code, r.s_warehouse or None, r.t_warehouse or None, r.is_finished_item)
+					for r in doc.items
+				],
+				expected,
+			)
+			for r in doc.items:
+				self.assertFalse(r.secondary_item_type or r.valuation_type)
+				self.assertEqual(
+					frappe.db.get_value(
+						"Serial and Batch Bundle", r.serial_and_batch_bundle, "type_of_transaction"
+					),
+					"Inward" if r.is_finished_item else "Outward",
+				)
+
 		row = tracked("input")
 		item = row["item_code"]
 		self.assertTrue(
@@ -198,6 +218,8 @@ class TestPOSStockOperations(IntegrationTestCase):
 			created = stock.create_stock_entry(self.profile.name, *args)
 			self.assertTrue(created["ok"], (purpose, created))
 			name = created["data"]["name"]
+			if outputs:
+				assert_conversion_draft(name, inputs, outputs, source, target)
 			editor = stock.pos_stock_entry_details(self.profile.name, name)["data"]["editor"]
 			self.assertEqual(editor["inputs"][0]["tracking"][0]["batch_no"], row["tracking"][0]["batch_no"])
 			bundle = frappe.db.get_value(
@@ -206,6 +228,8 @@ class TestPOSStockOperations(IntegrationTestCase):
 			self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
 			edited = stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)
 			self.assertTrue(edited["ok"], (purpose, edited))
+			if outputs:
+				assert_conversion_draft(name, inputs, outputs, source, target)
 			self.assertEqual(
 				bundle,
 				frappe.db.get_value(
