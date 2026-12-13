@@ -77,12 +77,13 @@ export function StockResultNotice({
         </div>
       ) : result.docstatus === 0 ? (
         <p>
-          Complete approval or submission in Desk.{" "}
+          {result.doctype === "Material Request" ? "Review the available actions in POS." : "Complete approval or submission in Desk."}{" "}
           {result.doctype === "Stock Entry"
             ? "Stock has not yet been received."
             : "The request is not yet ready for fulfillment."}
         </p>
       ) : null}
+      {result.doctype === "Material Request" && <Button onClick={() => navigateToStock("requests", result.name)}>View request in POS</Button>}{" "}
       <a
         className="mt-1 inline-block underline"
         href={`/desk/${
@@ -288,7 +289,7 @@ export function RequestPage({
       setResult(saved);
       const cleared = newRequestDraft();
       setDraft(cleared);
-      if (requestName) {
+      if (requestName || fromStock) {
         saveRequestDraft(scope, cleared);
         navigateToStock("requests", saved.name);
       }

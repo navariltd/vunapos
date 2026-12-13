@@ -122,7 +122,7 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   const { stock, loading: loadingStock, stockScope } = useStockAccess(bootstrap.data, !kitchenOnly);
   const waitingForStock = activePage === "End Transit" && loadingStock;
   const features = {
-    allowStockReceiving: Boolean(stock?.can_receive || stock?.can_view_requests || stock?.can_create_entry),
+    allowStockReceiving: Boolean(stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry),
     canTakePayment,
     canManageShift,
     kitchenOnly,
@@ -207,6 +207,7 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
           <StockOperationsPage key={stockScope} profile={profile} warehouse={stock.warehouse}
             canReceive={stock.can_receive} canViewRequests={stock.can_view_requests}
             canCreateEntry={stock.can_create_entry}
+            canViewEntries={stock.can_view_entries}
             canStartRequest={stock.can_request} workflow={stock.request_workflow}
             user={user} atTop={bootstrap.data?.new_item_position !== "Bottom"}
             backToPOS={() => {

@@ -17,8 +17,9 @@ const field = (name: string, label: string, required = false) => ({
   in_list_view: true,
   column: 0,
 });
+const { update } = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("frappe-react-sdk", () => ({
-  useFrappePostCall: () => ({ call: vi.fn() }),
+  useFrappePostCall: (method: string) => ({ call: method.endsWith("update_stock_entry") ? update : vi.fn() }),
   useFrappeGetCall: (method: string) =>
     method.endsWith("stock_entry_form")
       ? {
@@ -34,6 +35,7 @@ vi.mock("frappe-react-sdk", () => ({
                 warehouses: ["Depot"],
                 warehouse: "Depot",
                 header: [
+                  field("remarks", "Remarks"),
                   {
                     ...field("items", "Materials"),
                     type: "Table",
@@ -63,6 +65,7 @@ vi.mock("frappe-react-sdk", () => ({
                   item_name: "Dairy Joy 200ml",
                   item_group: "Fresh Milk",
                   stock_uom: "Pcs",
+                  uoms: [{uom:"Pcs", conversion_factor:1}, {uom:"Box", conversion_factor:24}],
                   rate: 25,
                 },
               ],
@@ -92,12 +95,46 @@ it("waits for an explicit type selection and shows Desk-style item suggestions",
     expect(host.querySelectorAll("table")).toHaveLength(2);
     expect(host.textContent).toContain("Items consumed");
     expect(host.textContent).toContain("Items produced");
+    expect(host.textContent).toContain("Remarks");
+    expect(host.textContent).not.toContain("Additional details");
+    expect(host.textContent).not.toContain("Breakdown reason");
     await act(() =>
       host.querySelector<HTMLInputElement>('input[role="combobox"]')!.focus(),
     );
     const option = host.querySelector('[role="option"]')!;
     expect(option.children[0].textContent).toBe("F61");
     expect(option.children[1].textContent).toBe("Dairy Joy 200ml · Fresh Milk");
+    await act(() => (option as HTMLButtonElement).click());
+    const unit = host.querySelector<HTMLSelectElement>('select[aria-label="UOM for F61"]')!;
+    await act(() => {
+      unit.value = "Box";
+      unit.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(unit.closest("tr")!.textContent).toContain("600.00");
+  } finally {
+    await act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("prefills a draft and saves against the reviewed name and version", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const saved = vi.fn();
+  const line = {name:"F61", item_name:"Milk", uom:"Pcs", stock_uom:"Pcs", qty:"3", warehouse:"Depot", rate:25, extra:{}};
+  try {
+    update.mockResolvedValue({message:{ok:true, data:{name:"STE-1"}}});
+    await act(() => root.render(<StockEntryForm profile="P" close={vi.fn()} onSaved={saved}
+      draft={{name:"STE-1", modified:"v1", type:"Repack", source:"Depot", target:"Depot",
+        inputs:[line], outputs:[{...line, name:"PACK"}], values:{remarks:"Rebag"}}} />));
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Quantity for F61"]')?.value).toBe("3");
+    const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.textContent).toBe("Save changes");
+    await act(() => save.click());
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({name:"STE-1", modified:"v1", values:{remarks:"Rebag"}}));
+    expect(saved).toHaveBeenCalledOnce();
   } finally {
     await act(() => root.unmount());
     host.remove();

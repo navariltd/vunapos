@@ -14,6 +14,7 @@ import {
   navigateToRequestEdit,
   stockPath,
   type StockView,
+  navigateToSubmittedRequests,
 } from "./navigation";
 import { StockStatus } from "./stockUi";
 import { stockDate, stockQty } from "./stockFormatting";
@@ -295,7 +296,7 @@ export function StockTransactionDetails({
               aria-label="Back to stock transactions"
               disabled={busy}
               className="mt-1 cursor-pointer"
-              onClick={() => navigateToStock(view)}
+              onClick={() => view === "requests" && request?.result.docstatus === 1 ? navigateToSubmittedRequests() : navigateToStock(view)}
             >
               <ArrowLeft className="size-5" />
             </button>
