@@ -1,6 +1,17 @@
 import { useNavigationStore } from "../../lib/stores/navigationStore";
 
 export type StockView = "requests" | "transfers";
+export const entriesPath = "/vunapos/stock-transfers/entries";
+export const submittedRequestsPath = "/vunapos/stock-transfers/submitted-requests";
+export function navigateToSubmittedRequests() {
+  window.history.pushState({ vunaposPage: "End Transit" }, "", submittedRequestsPath);
+  useNavigationStore.getState().setActivePage("End Transit");
+}
+export const submittedEntriesPath = "/vunapos/stock-transfers/submitted-entries";
+export function navigateToEntries(name?: string, submitted = false) {
+  window.history.pushState({ vunaposPage: "End Transit" }, "", (submitted ? submittedEntriesPath : entriesPath) + (name ? "/" + encodeURIComponent(name) : ""));
+  useNavigationStore.getState().setActivePage("End Transit");
+}
 export const newRequestPath = "/vunapos/stock-transfers/new-request";
 export function navigateToNewRequest() {
   window.history.pushState({ vunaposPage: "End Transit" }, "", newRequestPath);
@@ -21,6 +32,7 @@ export function stockRoute(path: string): {
   receipt?: string;
   editing?: boolean;
 } {
+  if (path.replace(/\/$/, "") === submittedRequestsPath) return { view: "requests" };
   const editMatch = path.match(
     /^\/vunapos\/stock-transfers\/requests\/([^/]+)\/edit\/?$/
   );

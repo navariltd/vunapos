@@ -42,10 +42,13 @@ def profile_context(pos_profile, operation=None):
 
 def capabilities(pos_profile):
 	profile = profile_context(pos_profile)
+	can_view_entries = False
+	if cint(profile.get("vunapos_allow_stock_entry_creation")):
+		can_view_entries = frappe.has_permission("Stock Entry", "read")
 	return {
 		"warehouse": profile.warehouse,
-		"can_create_entry": bool(cint(profile.get("vunapos_allow_stock_entry_creation")))
-		and _can_create_entry(),
+		"can_view_entries": can_view_entries,
+		"can_create_entry": can_view_entries and frappe.has_permission("Stock Entry", "create"),
 		"request_workflow": _request_workflow_name(profile),
 		"can_view_requests": bool(
 			(
@@ -67,19 +70,8 @@ def capabilities(pos_profile):
 	}
 
 
-def _can_create_entry():
-	if not frappe.has_permission("Stock Entry", "read"):
-		return False
-	return frappe.has_permission("Stock Entry", "create")
-
-
 def _request_workflow_name(profile):
-	if profile and any(
-		row.get("transaction_doctype") == "Material Request" and cint(row.get("apply_workflow"))
-		for row in profile.get("vunapos_workflow_configuration") or []
-	):
-		return get_workflow_name("Material Request") or None
-	return None
+	return get_workflow_name("Material Request") if profile else None
 
 
 def _request_read_context(pos_profile):

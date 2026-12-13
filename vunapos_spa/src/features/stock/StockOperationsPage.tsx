@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import {
@@ -11,7 +11,10 @@ import { StockTransactionDetails } from "./StockTransactionDetails";
 import { StockReceiptDetails } from "./StockReceiptDetails";
 import { RequestPage } from "./RequestPage";
 import { StockEntryForm } from "./StockEntryForm";
+import { ManualStockEntries } from "./ManualStockEntries";
+import { entriesPath, submittedEntriesPath, navigateToEntries, submittedRequestsPath, navigateToSubmittedRequests } from "./navigation";
 import { StockStatus } from "./stockUi";
+import { rememberStockList, resolveStockPath } from "./stockTabPreference";
 import { stockDate, stockFieldClass } from "./stockFormatting";
 import {
   stockMethods,
@@ -54,6 +57,7 @@ export function StockOperationsPage({
   warehouse,
   canReceive,
   canCreateEntry = false,
+  canViewEntries = canCreateEntry,
   canViewRequests,
   canStartRequest = false,
   workflow,
@@ -65,6 +69,7 @@ export function StockOperationsPage({
   warehouse: string;
   canReceive: boolean;
   canCreateEntry?: boolean;
+  canViewEntries?: boolean;
   canViewRequests: boolean;
   canStartRequest?: boolean;
   workflow?: string | null;
@@ -72,9 +77,21 @@ export function StockOperationsPage({
   user?: string;
   atTop?: boolean;
 }) {
-  const path = useNavigationStore((state) => state.currentPath);
+  const currentPath = useNavigationStore((state) => state.currentPath).replace(/\/$/, "");
+  const tabKey = "vunapos:stock-tab:" + JSON.stringify([user, profile]);
+  const path = useMemo(() => resolveStockPath(currentPath, tabKey, {
+    canReceive, canViewEntries, canViewRequests,
+  }), [currentPath, tabKey, canReceive, canViewEntries, canViewRequests]);
+  useEffect(() => {
+    rememberStockList(currentPath, tabKey, { canReceive, canViewEntries, canViewRequests });
+  }, [currentPath, tabKey, canReceive, canViewEntries, canViewRequests]);
   const [newEntry, setNewEntry] = useState(false);
   const route = stockRoute(path);
+  const submitted = path === submittedEntriesPath || path.startsWith(submittedEntriesPath + "/");
+  const entryPath = submitted ? submittedEntriesPath : entriesPath;
+  const manual = submitted || path === entriesPath || path.startsWith(entriesPath + "/") || (!route.view && !canReceive && !canViewRequests && canViewEntries);
+  const submittedRequests = path.replace(/\/$/, "") === submittedRequestsPath;
+  const activeTab = manual ? (submitted ? "submitted" : "drafts") : submittedRequests ? "submittedRequests" : route.view || (canReceive ? "transfers" : "requests");
   const creating = path.replace(/\/$/, "") === newRequestPath;
   const view: StockView = route.view || (canReceive ? "transfers" : "requests");
   const permitted = view === "requests" ? canViewRequests : canReceive;
@@ -90,7 +107,7 @@ export function StockOperationsPage({
   const [rows, setRows] = useState<Array<MaterialRequestRow | TransitRow>>([]);
   const [fetching, setLoading] = useState(true);
   const [loadedKey, setLoadedKey] = useState("");
-  const queryKey = JSON.stringify([profile, view, start, filters]);
+  const queryKey = JSON.stringify([profile, activeTab, start, filters]);
   const loading = fetching || loadedKey !== queryKey;
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -105,7 +122,7 @@ export function StockOperationsPage({
     }
   }, [profile, view, filters]);
   useEffect(() => {
-    if (!permitted || route.name || creating) return;
+    if (!permitted || route.name || creating || manual) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -118,7 +135,7 @@ export function StockOperationsPage({
         from_date: filters.from_date || undefined,
         to_date: filters.to_date || undefined,
         ...(view === "requests"
-          ? { docstatus: filters.status }
+          ? { docstatus: submittedRequests ? "1" : "0" }
           : { progress: filters.status, transit_warehouse: filters.warehouse }),
       })
         .then((value) => {
@@ -158,8 +175,10 @@ export function StockOperationsPage({
     permitted,
     route.name,
     creating,
+    manual,
     revision,
     queryKey,
+    submittedRequests,
   ]);
   const update = (field: keyof Filters, value: string) => {
     setFilters((current) => ({
@@ -173,6 +192,10 @@ export function StockOperationsPage({
     setPages((current) => ({ ...current, [view]: 0 }));
   };
   const visible = rows.slice(0, 20);
+  if (canViewEntries && path.startsWith(entryPath + "/") && path.length > entryPath.length + 1) {
+    const name = decodeURIComponent(path.slice(entryPath.length + 1));
+    return <ManualStockEntries key={profile + ":" + name} profile={profile} name={name} submitted={submitted} />;
+  }
   if (newEntry && canCreateEntry)
     return <StockEntryForm key={profile} profile={profile} close={() => setNewEntry(false)} />;
   if (creating)
@@ -216,17 +239,14 @@ export function StockOperationsPage({
   return (
     <section className="h-full min-h-0 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+        <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h1 className="text-lg font-semibold">Stock Transactions</h1>
             <p className="text-sm text-on-surface-variant">
-              {!permitted && canCreateEntry ? "Create stock entries" : view === "requests"
-                ? "Review Material Requests"
-                : "Review incoming stock and POS receipt history"}{" "}
-              for {warehouse}.
+              {warehouse}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {canCreateEntry && <Button onClick={() => setNewEntry(true)}>Create stock entry</Button>}
             {canStartRequest && <Button onClick={navigateToNewRequest}>New material request</Button>}
             <Button variant="secondary" onClick={backToPOS}>Back to POS</Button>
@@ -239,8 +259,11 @@ export function StockOperationsPage({
         >
           {(
             [
-              ["requests", "Material Requests", canViewRequests],
-              ["transfers", "Stock Entries", canReceive],
+              ["requests", "Draft requests", canViewRequests],
+              ["submittedRequests", "Submitted requests", canViewRequests],
+              ["transfers", "Incoming transfers", canReceive],
+              ["drafts", "Draft stock entries", canViewEntries],
+              ["submitted", "Submitted stock entries", canViewEntries],
             ] as const
           ).map(([key, label, allowed]) =>
             allowed ? (
@@ -248,21 +271,28 @@ export function StockOperationsPage({
                 key={key}
                 type="button"
                 role="tab"
-                aria-selected={view === key}
+                aria-selected={activeTab === key}
                 className={`cursor-pointer whitespace-nowrap px-5 py-3 text-sm font-medium transition-colors hover:text-primary ${
-                  view === key
+                  activeTab === key
                     ? "border-b-2 border-primary text-primary"
                     : "text-on-surface-variant"
                 }`}
-                onClick={() => navigateToStock(key)}
+                onClick={() => {
+                  if (key === "drafts" || key === "submitted") navigateToEntries(undefined, key === "submitted");
+                  else if (key === "requests" || key === "submittedRequests") {
+                    setPages(p => ({...p, requests: 0}));
+                    if (key === "submittedRequests") navigateToSubmittedRequests();
+                    else navigateToStock("requests");
+                  } else navigateToStock(key);
+                }}
               >
                 {label}
               </button>
             ) : null
           )}
         </div>
-        {!permitted ? (
-          !canCreateEntry && <p role="alert">You do not have access to this stock view.</p>
+        {manual && canViewEntries ? <ManualStockEntries key={profile + ":" + activeTab} profile={profile} submitted={submitted} /> : !permitted || manual ? (
+          <p role="alert">You do not have access to this stock view.</p>
         ) : (
           <>
             <div className="grid items-end gap-3 rounded-lg border border-outline-variant p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -295,33 +325,19 @@ export function StockOperationsPage({
                   className={stockFieldClass}
                 />
               </label>
-              <select
-                aria-label={
-                  view === "requests" ? "Document status" : "Receipt status"
-                }
+              {view === "transfers" && <select
+                aria-label="Receipt status"
                 value={filters.status}
                 onChange={(event) => update("status", event.target.value)}
                 className={stockFieldClass}
               >
                 <option value="">
-                  {view === "requests"
-                    ? "All document statuses"
-                    : "All receipt statuses"}
+                  All receipt statuses
                 </option>
-                {view === "requests" ? (
-                  <>
-                    <option value="0">Draft</option>
-                    <option value="1">Submitted</option>
-                    <option value="2">Cancelled</option>
-                  </>
-                ) : (
-                  <>
                     <option value="unreceived">Not received</option>
                     <option value="partial">Partially received</option>
                     <option value="received">Received</option>
-                  </>
-                )}
-              </select>
+              </select>}
               {view === "transfers" ? (
                 <input
                   aria-label="Transit warehouse"
@@ -406,9 +422,9 @@ export function StockOperationsPage({
                 ))}
               </div>
             ) : null}
-            <div className="overflow-x-auto rounded-lg border border-outline-variant">
+            <div className="max-h-[32rem] overflow-auto rounded-lg border border-outline-variant">
               <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="bg-surface-container-low text-xs text-on-surface-variant">
+                <thead className="sticky top-0 z-10 bg-surface-container-low text-xs text-on-surface-variant">
                   <tr>
                     <th className="px-3 py-3">
                       {view === "requests" ? "Request" : "Stock Entry"}

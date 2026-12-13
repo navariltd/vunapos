@@ -1,10 +1,13 @@
 import { Fragment, useId, useRef, useState, type ReactNode } from "react";
+import {TrackingPicker, type Allocation} from "./StockTrackingPicker";
+import { StockItemCode } from "./StockItemCode";
 import { ArrowLeft, X } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import { SearchSelect } from "../../components/ui/SearchSelect";
 import { unwrapVunaResponse } from "../../services/vunaApi";
 import { stockFieldClass } from "./stockFormatting";
+import { navigateToEntries } from "./navigation";
 
 type Field = {
   name: string;
@@ -66,14 +69,12 @@ function Link({
               disabled: 0,
               is_stock_item: 1,
               has_variants: 0,
-              has_batch_no: 0,
-              has_serial_no: 0,
             }
-          : {},
+          : {}
       ),
     },
     query === null ? null : ["repack-link", child, f.name, f.options, query],
-    { keepPreviousData: false },
+    { keepPreviousData: false }
   );
   return (
     <div className="min-w-0 text-sm">
@@ -162,8 +163,8 @@ function Control({
             f.type === "Date"
               ? "date"
               : ["Int", "Float"].includes(f.type)
-                ? "number"
-                : "text"
+              ? "number"
+              : "text"
           }
           step={f.type === "Int" ? 1 : "any"}
         />
@@ -216,18 +217,28 @@ type EntrySchema = Schema & {
   currency: string;
 };
 type Item = {
+  has_batch_no?: number;
+  has_serial_no?: number;
   name: string;
   item_name: string;
   item_group?: string;
   stock_uom: string;
+  uoms?: { uom: string; conversion_factor: number }[];
   rate: number | null;
 };
 type Line = Item & {
+  autoTrack?: boolean;
+  tracking?: Allocation[];
+  uom: string;
   warehouse: string;
   qty: string;
   manual?: string;
   extra: Values;
 };
+const factor = (r: Line) => r.uoms?.find(u => u.uom === r.uom)?.conversion_factor ?? 1;
+export type EntryDraft = {name:string; modified:string; type:string; source:string; target:string; inputs:Line[]; outputs:Line[]; values:Values};
+const unitRate = (r: Line) => r.rate == null ? null : r.rate * factor(r);
+
 
 function ItemTable({
   title,
@@ -236,31 +247,35 @@ function ItemTable({
   update,
   profile,
   currency,
+  entryName,
   single,
   derived,
   fields,
   manual = false,
+  inward = false,
 }: {
   title: string;
   warehouse: string;
   rows: Line[];
-  update: (rows: Line[]) => void;
+  update: React.Dispatch<React.SetStateAction<Line[]>>;
   profile: string;
   currency: string;
+  entryName?: string;
   single?: boolean;
   derived?: number | null;
   fields: Field[];
   manual?: boolean;
+  inward?: boolean;
 }) {
   const [query, search] = useState<string | null>(null);
   const id = useId();
   const { data, error, mutate } = useFrappeGetCall(
     prefix + "stock_entry_items",
-    { pos_profile: profile, warehouse, query: query || "" },
+    { pos_profile: profile, warehouse, query: query || "", name: entryName },
     query !== null && warehouse
-      ? ["stock-entry-items", profile, warehouse, query]
+      ? ["stock-entry-items", profile, warehouse, query, entryName]
       : null,
-    { keepPreviousData: false },
+    { keepPreviousData: false }
   );
   let items: Item[] = [],
     problem = error?.message;
@@ -275,9 +290,9 @@ function ItemTable({
     update(
       rows.some((r) => r.name === item.name)
         ? rows.map((r) =>
-            r.name === item.name ? { ...r, qty: String(Number(r.qty) + 1) } : r,
+            r.name === item.name ? { ...r, qty: String(Number(r.qty) + 1) } : r
           )
-        : [...rows, { ...item, warehouse, qty: "1", extra: {} }],
+        : [...rows, { ...item, autoTrack:!inward, uom: item.stock_uom, warehouse, qty: "1", extra: {} }]
     );
     search("");
     lookup.current++;
@@ -294,10 +309,10 @@ function ItemTable({
     manual && r.manual
       ? Number(r.manual) * Number(r.qty)
       : derived !== undefined
-        ? derived
-        : r.rate == null || r.warehouse !== warehouse
-          ? null
-          : r.rate * Number(r.qty),
+      ? derived
+      : r.rate == null || r.warehouse !== warehouse
+      ? null
+      : r.rate * factor(r) * Number(r.qty)
   );
   const total = amounts.every((n): n is number => n != null)
     ? amounts.reduce((a, b) => a + b, 0)
@@ -325,7 +340,7 @@ function ItemTable({
                   >
                     {s}
                   </th>
-                ),
+                )
               )}
             </tr>
           </thead>
@@ -334,10 +349,13 @@ function ItemTable({
               <Fragment key={r.name}>
                 <tr className="border-b border-outline-variant">
                   <th scope="row" className="py-2 pr-3 font-medium">
-                    {r.item_name}
-                    {r.name !== r.item_name && (
-                      <small className="block font-normal">{r.name}</small>
-                    )}
+                    <span className="block leading-5 [overflow-wrap:anywhere]">{r.item_name}</span>
+                    <div className="flex min-h-7 items-center gap-x-1.5 whitespace-nowrap text-xs font-normal text-on-surface-variant">
+                      <StockItemCode code={r.name} />
+                      {!!(r.has_batch_no || r.has_serial_no) && <TrackingPicker key={warehouse + ":" + r.qty + ":" + r.uom}
+                        row={r} required={Number(r.qty)*factor(r)} warehouse={warehouse} inward={inward}
+                        change={(tracking, automatic)=>update(current=>current.map(x=>x.name===r.name && (!automatic || x.autoTrack) ? {...x,tracking,autoTrack:automatic} : x))} />}
+                    </div>
                   </th>
                   <td>
                     <input
@@ -351,13 +369,16 @@ function ItemTable({
                       onChange={(e) =>
                         update(
                           rows.map((x, j) =>
-                            i === j ? { ...x, qty: e.target.value } : x,
-                          ),
+                            i === j ? { ...x, qty: e.target.value } : x
+                          )
                         )
                       }
                     />
                   </td>
-                  <td>{r.stock_uom}</td>
+                  <td><select className={stockFieldClass} aria-label={"UOM for " + r.name} value={r.uom}
+                    onChange={e => update(rows.map((x,j) => i === j ? {...x, uom:e.target.value, manual:undefined} : x))}>
+                    {(r.uoms ?? [{uom:r.stock_uom}]).map(u => <option key={u.uom}>{u.uom}</option>)}
+                  </select></td>
                   <td className="pr-3 text-right">
                     {manual ? (
                       <input
@@ -368,14 +389,14 @@ function ItemTable({
                         step="any"
                         required={derived !== undefined}
                         placeholder={
-                          r.warehouse === warehouse ? format(r.rate) : "—"
+                          r.warehouse === warehouse ? format(unitRate(r)) : "—"
                         }
                         value={r.manual ?? ""}
                         onChange={(e) =>
                           update(
                             rows.map((x, j) =>
-                              i === j ? { ...x, manual: e.target.value } : x,
-                            ),
+                              i === j ? { ...x, manual: e.target.value } : x
+                            )
                           )
                         }
                       />
@@ -386,8 +407,8 @@ function ItemTable({
                             ? derived / Number(r.qty)
                             : null
                           : r.warehouse === warehouse
-                            ? r.rate
-                            : null,
+                          ? unitRate(r)
+                          : null
                       )
                     )}
                   </td>
@@ -396,6 +417,8 @@ function ItemTable({
                     <button
                       type="button"
                       aria-label={"Remove " + r.name}
+                      title={"Remove " + r.name}
+                      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-error transition-colors hover:bg-error-container hover:text-on-error-container focus-visible:outline-2 focus-visible:outline-error"
                       onClick={() => update(rows.filter((_, j) => j !== i))}
                     >
                       <X size={16} />
@@ -419,8 +442,8 @@ function ItemTable({
                               update={(extra) =>
                                 update(
                                   rows.map((x, j) =>
-                                    i === j ? { ...x, extra } : x,
-                                  ),
+                                    i === j ? { ...x, extra } : x
+                                  )
                                 )
                               }
                             />
@@ -483,9 +506,9 @@ function ItemTable({
                           0,
                           Math.min(
                             items.length - 1,
-                            i + (e.key === "ArrowDown" ? 1 : -1),
-                          ),
-                        ),
+                            i + (e.key === "ArrowDown" ? 1 : -1)
+                          )
+                        )
                       );
                   }
                   if (e.key === "Enter") {
@@ -551,8 +574,8 @@ function ItemTable({
                       {problem
                         ? "Lookup failed"
                         : data
-                          ? "No matching stock items."
-                          : "Searching…"}
+                        ? "No matching stock items."
+                        : "Searching…"}
                     </span>
                   )}
                 </div>
@@ -581,26 +604,28 @@ function ItemTable({
 export function StockEntryForm({
   profile,
   close,
+  draft,
+  onSaved,
 }: {
   profile: string;
   close: () => void;
+  draft?: EntryDraft;
+  onSaved?: () => void;
 }) {
   const { data, error, mutate } = useFrappeGetCall(
     prefix + "stock_entry_form",
-    { pos_profile: profile },
-    ["stock-entry-form", profile],
+    { pos_profile: profile, name: draft?.name },
+    ["stock-entry-form", profile, draft?.name]
   );
-  const { call: create } = useFrappePostCall(prefix + "create_stock_entry");
+  const { call: create } = useFrappePostCall(prefix + (draft ? "update_stock_entry" : "create_stock_entry"));
   const typeId = useId();
-  const { call: submit } = useFrappePostCall(prefix + "submit_stock_entry");
-  const [selected, choose] = useState(""),
-    [source, setSource] = useState<string>(),
-    [target, setTarget] = useState<string>();
-  const [inputs, setInputs] = useState<Line[]>([]),
-    [outputs, setOutputs] = useState<Line[]>([]),
-    [values, setValues] = useState<Values>({});
-  const [saved, setSaved] = useState<Saved>(),
-    [message, setMessage] = useState(""),
+  const [selected, choose] = useState(draft?.type ?? ""),
+    [source, setSource] = useState<string | undefined>(draft?.source),
+    [target, setTarget] = useState<string | undefined>(draft?.target);
+  const [inputs, setInputs] = useState<Line[]>(draft?.inputs ?? []),
+    [outputs, setOutputs] = useState<Line[]>(draft?.outputs ?? []),
+    [values, setValues] = useState<Values>(draft?.values ?? {});
+  const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   const lock = useRef(false);
   let schema: EntrySchema | undefined,
@@ -613,20 +638,21 @@ export function StockEntryForm({
   const choice = schema?.choices.find((t) => t.name === selected);
   const layout = choice?.layout,
     from = source ?? schema?.warehouse ?? "",
-    to = target ?? (layout === "transfer" ? "" : (schema?.warehouse ?? ""));
-  const extraHeader =
-    schema?.header.filter(
-      (f) => !["items", "stock_entry_type"].includes(f.name),
-    ) || [];
+    to = target ?? (layout === "transfer" ? "" : schema?.warehouse ?? "");
+  const remarks = schema?.header.find((f) => f.name === "remarks");
+  const needsDesk = schema?.header.some(
+    (f) =>
+      f.required && !["remarks", "stock_entry_type", "items"].includes(f.name)
+  );
   const extraRow =
     schema?.row.filter(
       (f) =>
-        !["item_code", "qty", "s_warehouse", "t_warehouse"].includes(f.name),
+        !["item_code", "qty", "s_warehouse", "t_warehouse"].includes(f.name)
     ) || [];
   const warehouseSelect = (
     label: string,
     value: string,
-    change: (v: string) => void,
+    change: (v: string) => void
   ) => (
     <label className="grid gap-1 text-sm">
       {label}
@@ -646,14 +672,17 @@ export function StockEntryForm({
   async function save() {
     if (!choice || lock.current) return;
     if (
-      !saved &&
-      (!inputs.length ||
-        (layout === "conversion" && !outputs.length) ||
-        [...inputs, ...outputs].some((r) => !(Number(r.qty) > 0)))
+      !inputs.length ||
+      (layout === "conversion" && !outputs.length) ||
+      [...inputs, ...outputs].some((r) => !(Number(r.qty) > 0))
     ) {
       setMessage("Add a stock item with a positive quantity to each table.");
       return;
     }
+    const incomplete = [...inputs,...outputs].find(r => (r.has_batch_no || r.has_serial_no) &&
+      (!r.tracking?.length || r.tracking.some(p => !(p.qty>0) || (r.has_batch_no && (!r.has_serial_no || layout === "receipt" || outputs.includes(r)) && !p.batch_no?.trim()) || (r.has_serial_no && !p.serial_no?.trim())) ||
+       Math.abs(r.tracking.reduce((s,p)=>s+p.qty,0) - Number(r.qty)*factor(r)) > 1e-8));
+    if (incomplete) { setMessage(`Complete the batch or serial selection for ${incomplete.item_name}: ${Number(incomplete.qty)*factor(incomplete)} ${incomplete.stock_uom} required.`); return; }
     lock.current = true;
     setBusy(true);
     setMessage("");
@@ -662,28 +691,26 @@ export function StockEntryForm({
         ...r.extra,
         item_code: r.name,
         qty: Number(r.qty),
+        uom: r.uom,
+        ...(r.has_serial_no || r.has_batch_no ? {tracking:r.tracking ?? []} : {}),
         ...(manual && r.manual ? { manual_rate: Number(r.manual) } : {}),
       }));
     try {
-      setSaved(
-        unwrapVunaResponse<Saved>(
-          saved
-            ? await submit({
-                pos_profile: profile,
-                name: saved.name,
-                modified: saved.modified,
-              })
-            : await create({
-                pos_profile: profile,
-                stock_entry_type: choice.name,
-                source: layout === "receipt" ? "" : from,
-                target: layout === "issue" ? "" : to,
-                inputs: lines(inputs, layout === "receipt"),
-                outputs: lines(outputs, outputs.length > 1),
-                values,
-              }),
-        ),
+      const saved = unwrapVunaResponse<Saved>(
+        await create({
+          pos_profile: profile,
+          ...(draft && { name: draft.name, modified: draft.modified }),
+          stock_entry_type: choice.name,
+          source: layout === "receipt" ? "" : from,
+          target: layout === "issue" ? "" : to,
+          inputs: lines(inputs, layout === "receipt"),
+          outputs: lines(outputs, outputs.length > 1),
+          values,
+        })
       );
+      if (draft) { onSaved?.(); return; }
+      close();
+      navigateToEntries(saved.name);
     } catch (e) {
       setMessage((e as Error).message || "Could not save stock entry.");
     } finally {
@@ -701,34 +728,22 @@ export function StockEntryForm({
         onClick={close}
         className="flex items-center gap-2 text-sm"
       >
-        <ArrowLeft size={16} /> Back to stock
+        <ArrowLeft size={16} /> {draft ? "Back to entry" : "Back to stock"}
       </button>
-      <h1 className="text-xl font-semibold">
-        {saved ? saved.name : "New stock entry"}
-      </h1>
+      <h1 className="text-xl font-semibold">{draft ? "Edit " + draft.name : "New stock entry"}</h1>
       {problem ? (
         <p role="alert">
           {problem} <button onClick={() => void mutate()}>Retry</button>
         </p>
       ) : !schema ? (
         <p>Loading stock entry…</p>
-      ) : saved ? (
-        <div className="space-y-4">
-          <p>
-            {saved.docstatus ? "Submitted" : "Draft saved"} · {choice?.name}
-          </p>
-          <a
-            className="underline"
-            href={"/desk/stock-entry/" + encodeURIComponent(saved.name)}
-          >
-            Review in Desk
-          </a>{" "}
-          {saved.can_submit && (
-            <Button disabled={busy} onClick={() => void save()}>
-              Submit stock entry
-            </Button>
-          )}
-        </div>
+      ) : needsDesk && !draft ? (
+        <p>
+          This site requires additional stock entry fields.{" "}
+          <a className="underline" href="/desk/stock-entry/new">
+            Create in Desk
+          </a>
+        </p>
       ) : (
         <form
           onSubmit={(e) => {
@@ -745,7 +760,7 @@ export function StockEntryForm({
                 searchLabel="Search stock entry types"
                 listLabel="Stock entry types"
                 emptyLabel="No matching stock entry types."
-                disabled={!schema.choices.length}
+                disabled={!!draft || !schema.choices.length}
                 options={schema.choices.map((c) => ({ value: c.name }))}
                 value={selected}
                 onSelect={(name) => {
@@ -755,7 +770,7 @@ export function StockEntryForm({
                       outputs.length ||
                       Object.keys(values).length) &&
                     !window.confirm(
-                      "Change stock entry type and discard the current rows and details?",
+                      "Change stock entry type and discard the current rows and details?"
                     )
                   )
                     return;
@@ -784,25 +799,27 @@ export function StockEntryForm({
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {layout !== "receipt" &&
-                    warehouseSelect("Source warehouse", from, setSource)}
+                    warehouseSelect("Source warehouse", from, v=>{setSource(v); setInputs(rs=>rs.map(r=>({...r,tracking:[],autoTrack:true})));})}
                   {layout !== "issue" &&
-                    warehouseSelect("Target warehouse", to, setTarget)}
+                    warehouseSelect("Target warehouse", to, v=>{setTarget(v); if(layout==="receipt") setInputs(rs=>rs.map(r=>({...r,tracking:[]}))); setOutputs(rs=>rs.map(r=>({...r,tracking:[]})));})}
                 </div>
                 <ItemTable
                   title={
                     layout === "conversion"
                       ? "Items consumed"
                       : layout === "issue"
-                        ? "Items to issue"
-                        : layout === "receipt"
-                          ? "Items to receive"
-                          : "Items to transfer"
+                      ? "Items to issue"
+                      : layout === "receipt"
+                      ? "Items to receive"
+                      : "Items to transfer"
                   }
                   warehouse={layout === "receipt" ? to : from}
                   rows={inputs}
+                  entryName={draft?.name}
                   update={setInputs}
                   profile={profile}
                   manual={layout === "receipt"}
+                  inward={layout === "receipt"}
                   fields={extraRow}
                   currency={schema.currency}
                 />
@@ -811,18 +828,20 @@ export function StockEntryForm({
                     title="Items produced"
                     warehouse={to}
                     rows={outputs}
+                    entryName={draft?.name}
                     update={setOutputs}
                     single={choice.purpose === "Manufacture"}
                     manual={outputs.length > 1}
+                    inward
                     derived={
                       outputs.length === 1 &&
                       inputs.length &&
                       inputs.every(
-                        (r) => r.rate != null && r.warehouse === from,
+                        (r) => r.rate != null && r.warehouse === from
                       )
                         ? inputs.reduce(
-                            (sum, r) => sum + Number(r.qty) * r.rate!,
-                            0,
+                            (sum, r) => sum + Number(r.qty) * r.rate! * factor(r),
+                            0
                           )
                         : null
                     }
@@ -831,22 +850,12 @@ export function StockEntryForm({
                     currency={schema.currency}
                   />
                 )}
-                {extraHeader.length > 0 && (
-                  <details
-                    open={extraHeader.some((f) => f.required) || undefined}
-                  >
-                    <summary>Additional details</summary>
-                    <MetaSections
-                      fields={extraHeader}
-                      render={(f) => (
-                        <Control f={f} values={values} update={setValues} />
-                      )}
-                    />
-                  </details>
+                {remarks && (
+                  <Control f={remarks} values={values} update={setValues} />
                 )}
                 <div className="flex justify-end border-t border-outline-variant pt-4">
                   <Button type="submit" disabled={busy}>
-                    {busy ? "Saving…" : "Save draft"}
+                    {busy ? "Saving…" : draft ? "Save changes" : "Save draft"}
                   </Button>
                 </div>
               </>

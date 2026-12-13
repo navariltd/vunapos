@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
 
-type Option = { value: string; label?: string };
+type Option = { value: string; label?: string; description?: string };
 export function SearchSelect({
   id,
   options,
@@ -187,9 +187,9 @@ export function SearchSelect({
                 <span className="block font-medium">
                   {person.label || person.value}
                 </span>
-                {person.label && person.label !== person.value ? (
+                {person.description || (person.label && person.label !== person.value) ? (
                   <span className="block text-xs text-on-surface-variant">
-                    {person.value}
+                    {person.description || person.value}
                   </span>
                 ) : null}
               </button>

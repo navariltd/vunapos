@@ -2,6 +2,7 @@ from functools import wraps
 from uuid import uuid4
 
 import frappe
+from frappe import _
 
 from vunapos.services import inspection_service, stock_entry_creation, stock_service
 from vunapos.utils.response import failure, success
@@ -32,14 +33,26 @@ def capabilities(pos_profile: str):
 
 @frappe.whitelist()
 @endpoint
-def stock_entry_form(pos_profile: str):
-	return stock_entry_creation.form(pos_profile)
+def stock_entry_form(pos_profile: str, name: str | None = None):
+	return stock_entry_creation.form(pos_profile, name)
 
 
 @frappe.whitelist()
 @endpoint
-def stock_entry_items(pos_profile: str, warehouse: str, query: str = ""):
-	return stock_entry_creation.search_items(pos_profile, warehouse, query)
+def pos_stock_entries(pos_profile: str, start: int = 0, docstatus: int = 0):
+	return stock_entry_creation.list_entries(pos_profile, start, docstatus)
+
+
+@frappe.whitelist()
+@endpoint
+def pos_stock_entry_details(pos_profile: str, name: str):
+	return stock_entry_creation.details(pos_profile, name)
+
+
+@frappe.whitelist()
+@endpoint
+def stock_entry_items(pos_profile: str, warehouse: str, query: str = "", name: str | None = None):
+	return stock_entry_creation.search_items(pos_profile, warehouse, query, name)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -60,8 +73,34 @@ def create_stock_entry(
 
 @frappe.whitelist(methods=["POST"])
 @endpoint
+def update_stock_entry(
+	pos_profile: str,
+	name: str,
+	modified: str,
+	stock_entry_type: str,
+	source: str,
+	target: str,
+	inputs: list,
+	outputs: list,
+	values: dict,
+):
+	if not name or set(values) - {"remarks"}:
+		frappe.throw(_("Invalid draft or unsupported edit fields."))
+	return stock_entry_creation.create_entry(
+		pos_profile, stock_entry_type, source, target, inputs, outputs, values, name=name, modified=modified
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
 def submit_stock_entry(pos_profile: str, name: str, modified: str):
 	return stock_entry_creation.submit(pos_profile, name, modified)
+
+
+@frappe.whitelist(methods=["POST"])
+@endpoint
+def stock_entry_workflow_action(pos_profile: str, name: str, action: str, modified: str):
+	return stock_entry_creation.submit(pos_profile, name, modified, action=action)
 
 
 @frappe.whitelist(methods=["POST"])

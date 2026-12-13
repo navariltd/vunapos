@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
-import { CreditCard, Search } from "lucide-react";
+import { CreditCard } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
 import { navigateToPosPage } from "../../lib/stores/navigationStore";
 import { unwrapVunaResponse, vunaMethods } from "../../services/vunaApi";
-import { useCustomerSearch } from "../pos/hooks/useCustomerSearch";
+import { CustomerSelector } from "../pos/components/CustomerSelector";
 import { useGatewayPaymentRealtime } from "../pos/hooks/useGatewayPaymentRealtime";
 import type {
   CustomerDetailsDTO,
+  CustomerDTO,
   GatewayPaymentLinkDTO,
   ModeOfPaymentDTO,
 } from "../pos/types";
@@ -34,6 +35,7 @@ type Candidates = { payments: Candidate[]; invoices: Candidate[] };
 type Allocation = {
   payment_entry: string;
   invoice: string;
+  outstanding_amount?: number;
   allocated_amount: number;
   currency?: string;
 };
@@ -125,12 +127,12 @@ export function PaymentsPage({
   useEffect(() => {
     window.localStorage.setItem(PAYMENT_TAB_STORAGE_KEY, activeTab);
   }, [activeTab]);
-  const [receiveCustomer, setReceiveCustomer] = useState(
-    initial.get("customer") || "",
-  );
+  const [receiveParty, setReceiveParty] = useState<CustomerDTO | null>(() => {
+    const customer = initial.get("customer");
+    return customer ? { customer, customer_name: customer } : null;
+  });
+  const receiveCustomer = receiveParty?.customer || "";
   const [invoice, setInvoice] = useState(initial.get("invoice") || "");
-  const [query, setQuery] = useState("");
-  const search = useCustomerSearch(query);
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState(
     paymentModes.find((row) => row.default)?.mode_of_payment ||
@@ -155,9 +157,22 @@ export function PaymentsPage({
     "stk" | "c2b" | "status" | "cancel" | null
   >(null);
 
-  const [reconcileCustomer, setReconcileCustomer] = useState("");
+  const [reconcileParty, setReconcileParty] = useState<CustomerDTO | null>(null);
+  const reconcileCustomer = reconcileParty?.customer || "";
   const [selectedPayments, setSelectedPayments] = useState<string[]>([]);
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([]);
+  const selectionVersion = useRef(0);
+  function invalidateAllocation() {
+    selectionVersion.current++;
+    setAllocationPreview([]);
+  }
+  function changeReconciliationCustomer(value: CustomerDTO | null) {
+    if (value?.customer === reconcileParty?.customer) return;
+    setReconcileParty(value);
+    setSelectedPayments([]);
+    setSelectedInvoices([]);
+    invalidateAllocation();
+  }
   const [allocationPreview, setAllocationPreview] = useState<Allocation[]>([]);
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(readPaymentHistoryFilters);
   useEffect(() => {
@@ -333,6 +348,7 @@ export function PaymentsPage({
   }
 
   async function allocate() {
+    const version = selectionVersion.current;
     setError(null);
     setMessage(null);
     setAllocationPreview([]);
@@ -360,7 +376,7 @@ export function PaymentsPage({
       const preview = unwrapVunaResponse<{ allocations: Allocation[] }>(
         response,
       );
-      setAllocationPreview(preview.allocations);
+      if (version === selectionVersion.current) setAllocationPreview(preview.allocations);
     } catch (err) {
       setError(errorText(err));
     }
@@ -453,18 +469,16 @@ export function PaymentsPage({
         ) : activeTab === "receive" && allowReceive ? (
           <div className="grid gap-4 rounded-lg border border-outline-variant p-4 md:grid-cols-2">
             <div className="md:col-span-2">
-              <CustomerPicker
-                selected={
-                  receiveCustomer && details
-                    ? details.customer.customer_name
-                    : ""
-                }
-                query={query}
-                setQuery={setQuery}
-                customers={search.customers}
-                onSelect={setReceiveCustomer}
+              <CustomerSelector
+                posProfile={posProfile}
+                allowCreate={false}
+                selectedCustomer={details?.customer.customer === receiveCustomer ? details.customer : receiveParty}
+                onSelect={(customer) => {
+                  if (customer.customer !== receiveCustomer) setInvoice("");
+                  setReceiveParty(customer);
+                }}
                 onClear={() => {
-                  setReceiveCustomer("");
+                  setReceiveParty(null);
                   setInvoice("");
                 }}
               />
@@ -655,40 +669,36 @@ export function PaymentsPage({
           </div>
         ) : activeTab === "reconcile" && allowReconciliation ? (
           <div className="space-y-4">
-            <div className="rounded-lg border border-outline-variant p-4">
-              <CustomerPicker
-                selected={reconcileCustomer ? reconcileCustomer : ""}
-                query={query}
-                setQuery={setQuery}
-                customers={search.customers}
-                onSelect={(value) => {
-                  setReconcileCustomer(value);
-                  setSelectedPayments([]);
-                  setSelectedInvoices([]);
-                  setAllocationPreview([]);
-                }}
-                onClear={() => setReconcileCustomer("")}
+            <div className="w-full max-w-lg">
+              <CustomerSelector
+                posProfile={posProfile}
+                allowCreate={false}
+                selectedCustomer={reconcileParty}
+                onSelect={changeReconciliationCustomer}
+                onClear={() => changeReconciliationCustomer(null)}
               />
             </div>
             <div className="grid gap-4 lg:grid-cols-2">
               <SelectionList
+                key={"payments:" + reconcileCustomer}
                 title="Unallocated payments"
                 empty="No unallocated payments for this customer."
                 rows={candidates.payments}
                 selected={selectedPayments}
-                onToggle={(name) => {
-                  toggle(name, selectedPayments, setSelectedPayments);
-                  setAllocationPreview([]);
+                onChange={(names) => {
+                  setSelectedPayments(names);
+                  invalidateAllocation();
                 }}
               />
               <SelectionList
+                key={"invoices:" + reconcileCustomer}
                 title="Outstanding invoices"
                 empty="No outstanding invoices for this customer."
                 rows={candidates.invoices}
                 selected={selectedInvoices}
-                onToggle={(name) => {
-                  toggle(name, selectedInvoices, setSelectedInvoices);
-                  setAllocationPreview([]);
+                onChange={(names) => {
+                  setSelectedInvoices(names);
+                  invalidateAllocation();
                 }}
                 invoices
               />
@@ -711,18 +721,28 @@ export function PaymentsPage({
                 <div className="bg-surface-container-low px-4 py-3 font-semibold">
                   Allocation preview
                 </div>
-                {allocationPreview.map((row, index) => (
-                  <div
-                    key={`${row.payment_entry}-${row.invoice}-${index}`}
-                    className="grid gap-1 border-t border-outline-variant px-4 py-3 text-sm sm:grid-cols-[1fr_auto_1fr]"
-                  >
-                    <span>{row.payment_entry}</span>
-                    <strong>
-                      {money(row.allocated_amount, row.currency || currency)} →
-                    </strong>
-                    <span>{row.invoice}</span>
-                  </div>
-                ))}
+                <div className="overflow-x-auto">
+                  <table aria-label="Allocation preview" className="w-full whitespace-nowrap text-left text-sm">
+                    <thead className="border-t border-outline-variant text-xs text-on-surface-variant">
+                      <tr>
+                        <th scope="col" className="px-4 py-2">Reference Name</th>
+                        <th scope="col" className="px-4 py-2">Invoice No.</th>
+                        <th scope="col" className="px-4 py-2 text-right" title="Invoice balance before this reconciliation">Outstanding</th>
+                        <th scope="col" className="px-4 py-2 text-right">Allocated</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {allocationPreview.map((row, index) => (
+                        <tr key={`${row.payment_entry}-${row.invoice}-${index}`} className="border-t border-outline-variant">
+                          <td className="px-4 py-3">{row.payment_entry}</td>
+                          <td className="px-4 py-3">{row.invoice}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">{row.outstanding_amount == null ? "—" : money(row.outstanding_amount, row.currency || currency)}</td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums">{money(row.allocated_amount, row.currency || currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <div className="flex justify-end border-t border-outline-variant p-4">
                   <Button disabled={reconcileCall.loading} onClick={reconcile}>
                     {reconcileCall.loading ? "Reconciling..." : "Reconcile"}
@@ -1053,122 +1073,49 @@ function PaymentHistory({
   );
 }
 
-function CustomerPicker({
-  selected,
-  query,
-  setQuery,
-  customers,
-  onSelect,
-  onClear,
-}: {
-  selected: string;
-  query: string;
-  setQuery: (value: string) => void;
-  customers: Array<{
-    customer: string;
-    customer_name: string;
-    mobile_no?: string | null;
-  }>;
-  onSelect: (value: string) => void;
-  onClear: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const closeWhenOutside = (event: MouseEvent) => {
-      if (!pickerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", closeWhenOutside);
-    return () => document.removeEventListener("mousedown", closeWhenOutside);
-  }, []);
-  if (selected)
-    return (
-      <div
-        ref={pickerRef}
-        className="flex items-center justify-between rounded-md bg-surface-container-low p-3"
-      >
-        <strong>{selected}</strong>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setOpen(true);
-            onClear();
-          }}
-        >
-          Change
-        </Button>
-      </div>
-    );
-  return (
-    <div ref={pickerRef} className="relative">
-      <label className="flex items-center gap-2 rounded-md border border-outline-variant px-3">
-        <Search className="size-4" />
-        <input
-          className="flex-1 bg-transparent py-2 outline-none"
-          value={query}
-          onFocus={() => setOpen(true)}
-          onClick={() => setOpen(true)}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOpen(true);
-          }}
-          placeholder="Search customer"
-          aria-expanded={open}
-          aria-autocomplete="list"
-        />
-      </label>
-      {open ? (
-        <div className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-outline-variant bg-surface shadow-lg">
-          {customers.length ? (
-            customers.map((row) => (
-              <button
-                key={row.customer}
-                type="button"
-                className="block w-full border-t border-outline-variant px-3 py-2 text-left text-sm first:border-t-0 hover:bg-surface-container-low"
-                onClick={() => {
-                  onSelect(row.customer);
-                  setQuery("");
-                  setOpen(false);
-                }}
-              >
-                {row.customer_name}
-                <span className="ml-2 text-xs text-on-surface-variant">
-                  {row.mobile_no || row.customer}
-                </span>
-              </button>
-            ))
-          ) : (
-            <p className="px-3 py-2 text-sm text-on-surface-variant">
-              No customers found.
-            </p>
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function SelectionList({
   title,
   empty,
   rows,
   selected,
-  onToggle,
+  onChange,
   invoices = false,
 }: {
   title: string;
   empty: string;
   rows: Candidate[];
   selected: string[];
-  onToggle: (name: string) => void;
+  onChange: (names: string[]) => void;
   invoices?: boolean;
 }) {
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const visible = rows.filter((row) => row.name.toLowerCase().includes(term));
+  const visibleNames = new Set(visible.map((row) => row.name));
+  const picked = selected.filter((name) => visibleNames.has(name)).length;
+  const all = picked > 0 && picked === visibleNames.size;
+  const noun = invoices ? "invoices" : "payments";
+  const searchLabel = invoices ? "Search by invoice number" : "Search by payment number";
   return (
     <div>
       <h3 className="mb-2 font-semibold">{title}</h3>
+      <input type="search" className={fieldClass} aria-label={searchLabel} placeholder={searchLabel}
+        value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="flex items-center justify-between gap-2 py-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={all} disabled={!visible.length}
+            ref={(input) => { if (input) input.indeterminate = picked > 0 && !all; }}
+            onChange={() => onChange(all
+              ? selected.filter((name) => !visibleNames.has(name))
+              : [...new Set([...selected, ...visibleNames])])} />
+          Select all {term ? "matching " : ""}{noun} ({visible.length})
+        </label>
+        <span className="text-xs text-on-surface-variant">{selected.length} selected</span>
+      </div>
       <div className="max-h-80 overflow-y-auto rounded-lg border border-outline-variant">
-        {rows.length ? (
-          rows.map((row) => (
+        {visible.length ? (
+          visible.map((row) => (
             <label
               key={row.name}
               className="flex cursor-pointer gap-3 border-t border-outline-variant p-3 first:border-t-0 hover:bg-surface-container-low"
@@ -1176,7 +1123,7 @@ function SelectionList({
               <input
                 type="checkbox"
                 checked={selected.includes(row.name)}
-                onChange={() => onToggle(row.name)}
+                onChange={() => toggle(row.name, selected, onChange)}
               />
               <span className="text-sm">
                 <strong>{row.name}</strong>
@@ -1192,7 +1139,7 @@ function SelectionList({
             </label>
           ))
         ) : (
-          <p className="p-4 text-sm text-on-surface-variant">{empty}</p>
+          <p className="p-4 text-sm text-on-surface-variant">{rows.length ? `No matching ${noun} in this list.` : empty}</p>
         )}
       </div>
     </div>
