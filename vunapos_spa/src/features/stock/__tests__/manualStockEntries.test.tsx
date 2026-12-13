@@ -22,7 +22,8 @@ vi.mock("frappe-react-sdk", () => ({
           modified: "v1",
           remarks: "Rebagged",
           items: [
-            { item_code: "F61", qty: 2, uom: "Pcs", s_warehouse: "Depot" },
+            { item_code: "F61", item_name: "Dairy Joy", qty: 2, uom: "Pcs", stock_uom: "Pcs", s_warehouse: "Depot",
+              tracking: [{batch_no:"B1",qty:1},{batch_no:"B2",qty:1}] },
           ],
         },
       },
@@ -46,6 +47,9 @@ it("reviews the saved rows and confirms before posting the reviewed version", as
     expect(host.querySelector('button[aria-label="Back to stock entries"] svg')).not.toBeNull();
     expect(host.textContent).not.toContain("Open in Desk");
     expect(host.textContent).toContain("F61");
+    await act(() => host.querySelector<HTMLButtonElement>('td button[aria-haspopup="dialog"]')!.click());
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("B2");
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
     const click = (text: string) =>
       Array.from(document.querySelectorAll("button"))
         .find((b) => b.textContent === text)!

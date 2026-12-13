@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
-import { Trash2 } from "lucide-react";
+import { X } from "lucide-react";
+import { StockItemCode } from "./StockItemCode";
 import { stockFieldClass } from "./stockFormatting";
 import { ItemSearch } from "../pos/components/ItemSearch";
 import { BarcodeScannerDialog } from "../pos/components/BarcodeScannerDialog";
@@ -578,12 +579,12 @@ export function RequestPage({
                           className="border-b border-outline-variant"
                         >
                           <th scope="row" className="py-2 pr-3 font-medium">
-                            {item.item_name}
-                            {item.item_name !== item.item_code && (
-                              <small className="block font-normal text-on-surface-variant">
-                                {item.item_code}
-                              </small>
-                            )}
+                            <span className="block leading-5 [overflow-wrap:anywhere]">
+                              {item.item_name || item.item_code}
+                            </span>
+                            <div className="flex min-h-7 items-center text-xs font-normal text-on-surface-variant">
+                              <StockItemCode code={item.item_code} />
+                            </div>
                           </th>
                           <td>
                             <input
@@ -616,7 +617,10 @@ export function RequestPage({
                           </td>
                           <td>
                             <button
+                              type="button"
                               aria-label={"Remove " + item.item_name}
+                              title={"Remove " + item.item_name}
+                              className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-error transition-colors hover:bg-error-container hover:text-on-error-container focus-visible:outline-2 focus-visible:outline-error"
                               onClick={() =>
                                 setDraft((current) => ({
                                   ...current,
@@ -626,7 +630,7 @@ export function RequestPage({
                                 }))
                               }
                             >
-                              <Trash2 className="size-4" />
+                              <X size={16} />
                             </button>
                           </td>
                         </tr>

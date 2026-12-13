@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronDown } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
@@ -7,6 +7,8 @@ import { unwrapVunaResponse } from "../../services/vunaApi";
 import { navigateToEntries } from "./navigation";
 import { StockStatus } from "./stockUi";
 import { stockDate } from "./stockFormatting";
+import { Sheet } from "../../components/ui/Sheet";
+import { StockItemCode } from "./StockItemCode";
 import { StockEntryForm, type EntryDraft } from "./StockEntryForm";
 
 type Row = {
@@ -28,12 +30,19 @@ type Details = Row & {
     item_name: string;
     qty: number;
     uom: string;
+    stock_uom?: string;
+    tracking?: {batch_no?:string; serial_no?:string; qty:number}[];
     s_warehouse?: string;
     t_warehouse?: string;
   }[];
 };
 const prefix = "vunapos.api.stock.";
 const status = (n: number) => ["Draft", "Submitted", "Cancelled"][n];
+type EntryItem = Details["items"][number];
+function trackingLabel(parts: NonNullable<EntryItem["tracking"]>) {
+  if (parts.some(p => p.serial_no)) return parts.length === 1 ? "Serial " + parts[0].serial_no : parts.length + " serials";
+  return parts.length === 1 ? "Batch " + parts[0].batch_no : parts.length + " batches";
+}
 
 export function ManualStockEntries({
   profile,
@@ -45,6 +54,7 @@ export function ManualStockEntries({
   submitted?: boolean;
 }) {
   const [start, page] = useState(0);
+  const [review, setReview] = useState<EntryItem | null>(null);
   const [editing, setEditing] = useState<EntryDraft | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [action, setAction] = useState<{action: string; next_state: string} | null>(null);
@@ -167,12 +177,14 @@ export function ManualStockEntries({
                   {entry.items.map((r, i) => (
                     <tr className="border-t" key={i}>
                       <td className="p-2">
-                        {r.item_name || r.item_code}
-                        {r.item_name && r.item_name !== r.item_code && (
-                          <small className="block text-on-surface-variant">
-                            {r.item_code}
-                          </small>
-                        )}
+                        <span className="block font-medium leading-5 [overflow-wrap:anywhere]">{r.item_name || r.item_code}</span>
+                        <div className="flex min-h-7 items-center gap-x-1.5 whitespace-nowrap text-xs text-on-surface-variant">
+                          <StockItemCode code={r.item_code} />
+                          {!!r.tracking?.length && <button type="button" aria-haspopup="dialog" onClick={() => setReview(r)}
+                            className="inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded px-1 hover:bg-surface-container-high hover:text-on-surface">
+                            {trackingLabel(r.tracking)} <ChevronDown size={13} aria-hidden="true" />
+                          </button>}
+                        </div>
                       </td>
                       <td>
                         {r.qty} {r.uom}
@@ -187,6 +199,12 @@ export function ManualStockEntries({
             {entry.remarks && (
               <p className="whitespace-pre-wrap">Remarks: {entry.remarks}</p>
             )}
+            <Sheet isOpen={!!review} title={"Batch / serial details · " + (review?.item_name || review?.item_code || "")}
+              description={review?.item_code} onClose={() => setReview(null)}>
+              {review?.tracking?.map((p,j) => <div key={j} className="flex justify-between gap-4 border-b border-outline-variant py-2 text-sm">
+                <span>{[p.batch_no,p.serial_no].filter(Boolean).join(" · ")}</span><span>{p.qty.toLocaleString()} {review.stock_uom}</span>
+              </div>)}
+            </Sheet>
             <ConfirmDialog
               isOpen={confirm}
               title={action ? action.action + "?" : "Submit stock entry?"}

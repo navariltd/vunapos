@@ -1,4 +1,6 @@
 import { Fragment, useId, useRef, useState, type ReactNode } from "react";
+import {TrackingPicker, type Allocation} from "./StockTrackingPicker";
+import { StockItemCode } from "./StockItemCode";
 import { ArrowLeft, X } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
@@ -67,8 +69,6 @@ function Link({
               disabled: 0,
               is_stock_item: 1,
               has_variants: 0,
-              has_batch_no: 0,
-              has_serial_no: 0,
             }
           : {}
       ),
@@ -217,6 +217,8 @@ type EntrySchema = Schema & {
   currency: string;
 };
 type Item = {
+  has_batch_no?: number;
+  has_serial_no?: number;
   name: string;
   item_name: string;
   item_group?: string;
@@ -225,6 +227,8 @@ type Item = {
   rate: number | null;
 };
 type Line = Item & {
+  autoTrack?: boolean;
+  tracking?: Allocation[];
   uom: string;
   warehouse: string;
   qty: string;
@@ -234,6 +238,7 @@ type Line = Item & {
 const factor = (r: Line) => r.uoms?.find(u => u.uom === r.uom)?.conversion_factor ?? 1;
 export type EntryDraft = {name:string; modified:string; type:string; source:string; target:string; inputs:Line[]; outputs:Line[]; values:Values};
 const unitRate = (r: Line) => r.rate == null ? null : r.rate * factor(r);
+
 
 function ItemTable({
   title,
@@ -247,11 +252,12 @@ function ItemTable({
   derived,
   fields,
   manual = false,
+  inward = false,
 }: {
   title: string;
   warehouse: string;
   rows: Line[];
-  update: (rows: Line[]) => void;
+  update: React.Dispatch<React.SetStateAction<Line[]>>;
   profile: string;
   currency: string;
   entryName?: string;
@@ -259,6 +265,7 @@ function ItemTable({
   derived?: number | null;
   fields: Field[];
   manual?: boolean;
+  inward?: boolean;
 }) {
   const [query, search] = useState<string | null>(null);
   const id = useId();
@@ -285,7 +292,7 @@ function ItemTable({
         ? rows.map((r) =>
             r.name === item.name ? { ...r, qty: String(Number(r.qty) + 1) } : r
           )
-        : [...rows, { ...item, uom: item.stock_uom, warehouse, qty: "1", extra: {} }]
+        : [...rows, { ...item, autoTrack:!inward, uom: item.stock_uom, warehouse, qty: "1", extra: {} }]
     );
     search("");
     lookup.current++;
@@ -342,10 +349,13 @@ function ItemTable({
               <Fragment key={r.name}>
                 <tr className="border-b border-outline-variant">
                   <th scope="row" className="py-2 pr-3 font-medium">
-                    {r.item_name}
-                    {r.name !== r.item_name && (
-                      <small className="block font-normal">{r.name}</small>
-                    )}
+                    <span className="block leading-5 [overflow-wrap:anywhere]">{r.item_name}</span>
+                    <div className="flex min-h-7 items-center gap-x-1.5 whitespace-nowrap text-xs font-normal text-on-surface-variant">
+                      <StockItemCode code={r.name} />
+                      {!!(r.has_batch_no || r.has_serial_no) && <TrackingPicker key={warehouse + ":" + r.qty + ":" + r.uom}
+                        row={r} required={Number(r.qty)*factor(r)} warehouse={warehouse} inward={inward}
+                        change={(tracking, automatic)=>update(current=>current.map(x=>x.name===r.name && (!automatic || x.autoTrack) ? {...x,tracking,autoTrack:automatic} : x))} />}
+                    </div>
                   </th>
                   <td>
                     <input
@@ -407,6 +417,8 @@ function ItemTable({
                     <button
                       type="button"
                       aria-label={"Remove " + r.name}
+                      title={"Remove " + r.name}
+                      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-error transition-colors hover:bg-error-container hover:text-on-error-container focus-visible:outline-2 focus-visible:outline-error"
                       onClick={() => update(rows.filter((_, j) => j !== i))}
                     >
                       <X size={16} />
@@ -667,6 +679,10 @@ export function StockEntryForm({
       setMessage("Add a stock item with a positive quantity to each table.");
       return;
     }
+    const incomplete = [...inputs,...outputs].find(r => (r.has_batch_no || r.has_serial_no) &&
+      (!r.tracking?.length || r.tracking.some(p => !(p.qty>0) || (r.has_batch_no && (!r.has_serial_no || layout === "receipt" || outputs.includes(r)) && !p.batch_no?.trim()) || (r.has_serial_no && !p.serial_no?.trim())) ||
+       Math.abs(r.tracking.reduce((s,p)=>s+p.qty,0) - Number(r.qty)*factor(r)) > 1e-8));
+    if (incomplete) { setMessage(`Complete the batch or serial selection for ${incomplete.item_name}: ${Number(incomplete.qty)*factor(incomplete)} ${incomplete.stock_uom} required.`); return; }
     lock.current = true;
     setBusy(true);
     setMessage("");
@@ -676,6 +692,7 @@ export function StockEntryForm({
         item_code: r.name,
         qty: Number(r.qty),
         uom: r.uom,
+        ...(r.has_serial_no || r.has_batch_no ? {tracking:r.tracking ?? []} : {}),
         ...(manual && r.manual ? { manual_rate: Number(r.manual) } : {}),
       }));
     try {
@@ -782,9 +799,9 @@ export function StockEntryForm({
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {layout !== "receipt" &&
-                    warehouseSelect("Source warehouse", from, setSource)}
+                    warehouseSelect("Source warehouse", from, v=>{setSource(v); setInputs(rs=>rs.map(r=>({...r,tracking:[],autoTrack:true})));})}
                   {layout !== "issue" &&
-                    warehouseSelect("Target warehouse", to, setTarget)}
+                    warehouseSelect("Target warehouse", to, v=>{setTarget(v); if(layout==="receipt") setInputs(rs=>rs.map(r=>({...r,tracking:[]}))); setOutputs(rs=>rs.map(r=>({...r,tracking:[]})));})}
                 </div>
                 <ItemTable
                   title={
@@ -802,6 +819,7 @@ export function StockEntryForm({
                   update={setInputs}
                   profile={profile}
                   manual={layout === "receipt"}
+                  inward={layout === "receipt"}
                   fields={extraRow}
                   currency={schema.currency}
                 />
@@ -814,6 +832,7 @@ export function StockEntryForm({
                     update={setOutputs}
                     single={choice.purpose === "Manufacture"}
                     manual={outputs.length > 1}
+                    inward
                     derived={
                       outputs.length === 1 &&
                       inputs.length &&
