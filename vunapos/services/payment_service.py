@@ -503,6 +503,7 @@ def allocate_customer_payments(pos_profile=None, customer=None, payment_entries=
 		frappe.throw(_("One or more selected entries are no longer available for reconciliation"))
 	doc.set("payments", selected_payments)
 	doc.set("invoices", selected_invoices)
+	outstanding_by_invoice = {row.invoice_number: flt(row.outstanding_amount) for row in selected_invoices}
 	doc.allocate_entries(
 		frappe._dict(
 			{
@@ -516,6 +517,7 @@ def allocate_customer_payments(pos_profile=None, customer=None, payment_entries=
 			{
 				"payment_entry": row.reference_name,
 				"invoice": row.invoice_number,
+				"outstanding_amount": outstanding_by_invoice[row.invoice_number],
 				"allocated_amount": flt(row.allocated_amount),
 				"currency": row.currency,
 			}
