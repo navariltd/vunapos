@@ -65,7 +65,7 @@ import { useConnectivity } from "./hooks/useConnectivity";
 import { useHeldInvoicesView } from "./hooks/useHeldInvoicesView";
 import { useItemSearch } from "./hooks/useItemSearch";
 import { useGatewayPayments } from "./hooks/useGatewayPayments";
-import { useConfigurationRealtime } from "./hooks/useConfigurationRealtime";
+import { retailConfigurationRefresh, useConfigurationRealtime } from "./hooks/useConfigurationRealtime";
 import { useCheckoutQueueRealtime } from "./hooks/useCheckoutQueueRealtime";
 import { useCustomerLoyalty } from "./hooks/useCustomerLoyalty";
 import { getActiveCustomer, getCartLineId, refreshSoldItemStock, useCartStore } from "./stores/cartStore";
@@ -417,7 +417,9 @@ export function POSHomePage({
   useConfigurationRealtime(async (events) => {
     if (!isReachable || navigator.onLine === false) return;
     try {
-      if (bootstrap.data?.pos_profile && events.every(event => event.doctype === "Mode of Payment")) {
+      const scope = retailConfigurationRefresh(events);
+      if (scope === "none") return;
+      if (bootstrap.data?.pos_profile && scope === "payments") {
         await refreshPaymentModes(bootstrap.data.pos_profile);
         return;
       }

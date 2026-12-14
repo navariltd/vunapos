@@ -21,6 +21,39 @@ from vunapos.services.gateway_payment_service import (
 
 
 class TestConfigurationRealtime(IntegrationTestCase):
+	def test_restaurant_events_keep_item_cache_warm_but_still_notify_tills(self):
+		for doctype in (
+			"Restaurant",
+			"Restaurant Availability",
+			"Restaurant Menu",
+			"Menu Section",
+			"Restaurant Modifier Group",
+			"Kitchen Station",
+			"Pricing Rule",
+		):
+			with (
+				self.subTest(doctype=doctype),
+				patch("vunapos.realtime._configuration_profile_names", return_value=["Counter"]),
+				patch("vunapos.realtime.frappe.get_all", return_value=["cashier@example.com"]),
+				patch("vunapos.realtime.invalidate_catalogue_cache") as invalidate,
+				patch("frappe.publish_realtime") as publish,
+			):
+				doc = frappe._dict(doctype=doctype)
+				publish_configuration_change(doc, "on_update")
+				if doctype == "Pricing Rule":
+					invalidate.assert_called_once_with(doc, "on_update")
+				else:
+					invalidate.assert_not_called()
+				self.assert_dual_events(
+					publish,
+					doctype=doctype,
+					action="on_update",
+					resource="referenceDataChanged"
+					if doctype == "Pricing Rule"
+					else "restaurantConfigurationChanged",
+					users={"cashier@example.com"},
+				)
+
 	def test_spa_and_mobile_use_distinct_event_names(self):
 		self.assertEqual(CONFIGURATION_EVENT, "vunapos_configuration_changed")
 		self.assertEqual(DOMAIN_DATA_CHANGED_EVENT, "vunapos_domain_data_changed")

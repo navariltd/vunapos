@@ -9,6 +9,19 @@ export type ConfigurationChangeEvent = {
 	refresh?: "full";
 };
 
+const restaurantOnly = new Set([
+	"Restaurant", "Restaurant Availability", "Restaurant Menu", "Menu Section",
+	"Restaurant Modifier Group", "Kitchen Station",
+]);
+
+/** Realtime notifications are sent to a user, who can operate tills in both modes. */
+export function retailConfigurationRefresh(events: ConfigurationChangeEvent[]) {
+	const relevant = events.filter(event => !restaurantOnly.has(event.doctype ?? ""));
+	if (!relevant.length && events.length) return "none";
+	if (relevant.length && relevant.every(event => event.doctype === "Mode of Payment")) return "payments";
+	return "full";
+}
+
 export function useConfigurationRealtime(
 	onRefresh: (events: ConfigurationChangeEvent[]) => Promise<void>,
 ) {

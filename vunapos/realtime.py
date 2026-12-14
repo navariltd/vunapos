@@ -9,6 +9,18 @@ DOMAIN_DATA_CHANGED_EVENT = "vunapos_domain_data_changed"
 CONFIGURATION_EVENT = "vunapos_configuration_changed"
 CHECKOUT_QUEUE_EVENT = "vunapos_checkout_queue_changed"
 GATEWAY_PAYMENT_EVENT = "vunapos_gateway_payment_changed"
+# Menu selection, routing, modifiers and availability are applied after the
+# permission-scoped item search, not stored in its cached rows.
+RESTAURANT_CONFIGURATION = frozenset(
+	{
+		"Restaurant",
+		"Restaurant Availability",
+		"Restaurant Menu",
+		"Menu Section",
+		"Restaurant Modifier Group",
+		"Kitchen Station",
+	}
+)
 COMPANY_SCOPED_CONFIGURATION_DOCTYPES = (
 	"Sales Taxes and Charges Template",
 	"Item Tax Template",
@@ -135,8 +147,7 @@ def _configuration_profile_names(doc: Document, method: str | None) -> list[str]
 
 def publish_configuration_change(doc: Document, method: str | None = None) -> None:
 	"""Invalidate VunaPOS reference data after a committed configuration change."""
-	# Payment modes change checkout options, not the cached item search response.
-	if doc.doctype != "Mode of Payment":
+	if doc.doctype != "Mode of Payment" and doc.doctype not in RESTAURANT_CONFIGURATION:
 		invalidate_catalogue_cache(doc, method)
 	if doc.doctype == "POS Profile":
 		flags = getattr(doc, "flags", None)
@@ -164,6 +175,8 @@ def publish_configuration_change(doc: Document, method: str | None = None) -> No
 		)
 	)
 	resource = "paymentModesChanged" if doc.doctype == "Mode of Payment" else "referenceDataChanged"
+	if doc.doctype in RESTAURANT_CONFIGURATION:
+		resource = "restaurantConfigurationChanged"
 	_publish_configuration_events(doc, method, resource, set(users))
 
 

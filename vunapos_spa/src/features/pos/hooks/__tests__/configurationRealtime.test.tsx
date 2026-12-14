@@ -2,10 +2,19 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { useConfigurationRealtime, type ConfigurationChangeEvent } from "../useConfigurationRealtime";
+import { retailConfigurationRefresh, useConfigurationRealtime, type ConfigurationChangeEvent } from "../useConfigurationRealtime";
 
 const { listener } = vi.hoisted(() => ({ listener: vi.fn() }));
 vi.mock("frappe-react-sdk", () => ({ useFrappeEventListener: listener }));
+
+it("keeps restaurant-only changes off retail tills without swallowing pricing or access changes", () => {
+  const kitchen = [{ doctype: "Kitchen Station" }, { doctype: "Restaurant Menu" }];
+  expect(retailConfigurationRefresh(kitchen)).toBe("none");
+  expect(retailConfigurationRefresh([...kitchen, { doctype: "Mode of Payment" }])).toBe("payments");
+  for (const doctype of ["Pricing Rule", "Item Price", "POS Profile", undefined]) {
+    expect(retailConfigurationRefresh([...kitchen, { doctype }])).toBe("full");
+  }
+});
 
 it("keeps distinct changes in each burst, including changes received during a refresh", async () => {
   vi.useFakeTimers();
