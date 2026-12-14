@@ -120,7 +120,8 @@ export function useMenu(
   useEffect(() => {
     if (!key || !posProfile || !serviceType) return undefined;
     let active = true;
-    void getMenu(call.call, {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fetchMenu = (background: boolean) => void getMenu(call.call, {
       pos_profile: posProfile,
       service_type: serviceType,
       table,
@@ -131,7 +132,7 @@ export function useMenu(
         if (active) setResult({ key, menu, error: null, code: null });
       })
       .catch((error: unknown) => {
-        if (!active) return;
+        if (!active || background) return;
         setResult({
           key,
           menu: null,
@@ -141,9 +142,13 @@ export function useMenu(
               : "The menu could not be loaded.",
           code: error instanceof VunaApiError ? error.code || null : null,
         });
+      }).finally(() => {
+        if (active) timer = setTimeout(() => fetchMenu(true), 45000);
       });
+    fetchMenu(false);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [call.call, key, posProfile, serviceType, table, customer, priceList]);
 
