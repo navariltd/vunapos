@@ -109,8 +109,12 @@ def refresh(pos_profile, mapping_revision, pool_ids):
 		frappe.get_list("Item", filters={"name": ["in", m["items"]]}, pluck="name", limit_page_length=0)
 	):
 		_expired()
+	from vunapos.services.stock_change_events import watch
+
+	balances = _read_pool_balances({m["pools"][p]: p for p in pool_ids})
+	watch(mapping_revision, {p: m["pools"][p] for p in balances})
 	return {
 		"mapping_revision": mapping_revision,
 		"expires": int(time() * 1000) + 60000,
-		"balances": _read_pool_balances({m["pools"][p]: p for p in pool_ids}),
+		"balances": balances,
 	}
