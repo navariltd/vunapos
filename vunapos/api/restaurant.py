@@ -665,6 +665,17 @@ def get_menu(
 
 @frappe.whitelist()
 @_staff_only
+def get_menu_stock_balances(pos_profile: str, mapping_revision: str, pool_ids: list[str]):
+	from vunapos.services.restaurant_balance_subscription import refresh
+
+	try:
+		return success(refresh(pos_profile, mapping_revision, pool_ids))
+	except Exception as exc:
+		return _failure_from_exception(exc)
+
+
+@frappe.whitelist()
+@_staff_only
 def get_table_status(pos_profile: str):
 	try:
 		return success(restaurant_order_service.get_table_status(pos_profile=pos_profile))

@@ -95,6 +95,53 @@ class TestRestaurantAvailability(IntegrationTestCase):
 		with patch.object(frappe, "has_permission", return_value=False):
 			self.assertIsNone(menu_stock_snapshot(self.profile, [item], {}, recipes))
 
+	def test_subscribed_recipe_balance_refresh_and_revocation(self):
+		from vunapos.services import restaurant_balance_subscription as subscriptions
+		from vunapos.services.menu_service import get_menu
+		from vunapos.tests.helpers import ensure_test_user
+
+		service = frappe.db.get_value("Restaurant Session", self.session, "service_type")
+		waiter = f"pool-{self.token}@example.com"
+		ensure_test_user(waiter, roles=("VunaPOS Waiter",), pos_profile=self.profile.name)
+		menu = get_menu(self.profile.name, service_type=service, query=self.item)
+		snapshot = menu["stock_snapshot"]
+		revision = snapshot["mapping_revision"]
+		(pool,) = snapshot["items"][self.item]["base"]
+
+		def read(keys):
+			return restaurant.get_menu_stock_balances(self.profile.name, revision, keys)
+
+		with patch("vunapos.services.menu_service.get_menu", side_effect=AssertionError("rebuilt menu")):
+			first = read([pool])
+			self.assertTrue(first["ok"], first)
+			self.assertEqual(first["data"]["balances"], {pool: snapshot["balances"][pool]})
+			row = frappe.db.get_value(
+				"Bin",
+				{"item_code": self.ingredient, "warehouse": self.profile.warehouse},
+				["name", "actual_qty"],
+				as_dict=True,
+			)
+			frappe.db.set_value("Bin", row.name, "reserved_stock", row.actual_qty)
+			self.assertEqual(read([pool])["data"]["balances"], {pool: 0})
+			self.assertEqual(read(["unknown"])["errors"][0]["code"], "MENU_STOCK_MAPPING_EXPIRED")
+			with patch("vunapos.services.restaurant_stock_service._readable_boms", return_value=set()):
+				self.assertFalse(read([pool])["ok"])
+			with patch("vunapos.services.restaurant_stock_service._can_read_balances", return_value=False):
+				self.assertFalse(read([pool])["ok"])
+			frappe.set_user(waiter)
+			try:
+				self.assertFalse(read([pool])["ok"])
+			finally:
+				frappe.set_user("Administrator")
+			with patch.object(type(frappe.db.after_commit), "add") as after_commit:
+				frappe.get_doc("Kitchen Station", self.station).run_method("on_change")
+			self.assertTrue(read([pool])["ok"])
+			self.assertIn(
+				subscriptions._rotate_generation, [args[0] for args, _ in after_commit.call_args_list]
+			)
+			subscriptions._rotate_generation()
+			self.assertFalse(read([pool])["ok"])
+
 	def test_reason_expiry_and_station_location_are_validated(self):
 		with self.assertRaises(frappe.ValidationError):
 			self._pause(reason="   ")

@@ -443,6 +443,37 @@ website_route_rules = [
 # Delivery records commit atomically with their immutable kitchen source events.
 doc_events["Kitchen Order Ticket"] = {"on_submit": "vunapos.services.kitchen_printing.enqueue_ticket"}
 doc_events["Kitchen Ticket Action"] = {"after_insert": "vunapos.services.kitchen_printing.enqueue_action"}
+
+# Invalidate recipe/routing mappings, never on balance movement. The revision
+# changes after commit so a rolled-back configuration edit doesn't evict tills.
+for _doctype in (
+	"BOM",
+	"Item",
+	"UOM",
+	"Item Group",
+	"Kitchen Station",
+	"Restaurant Menu",
+	"Menu Section",
+	"Restaurant",
+	"Restaurant Table",
+	"Restaurant Floor",
+	"Restaurant Service Type",
+	"Restaurant Modifier Group",
+	"Restaurant Availability",
+	"POS Profile",
+	"Item Price",
+	"Product Bundle",
+	"User Permission",
+	"DocShare",
+	"Custom DocPerm",
+	"Property Setter",
+	"User",
+	"Role Profile",
+):
+	for _event in ("on_change", "after_delete", "after_rename"):
+		doc_events.setdefault(_doctype, {})[_event] = (
+			"vunapos.services.restaurant_balance_subscription.invalidate_mapping"
+		)
 permission_query_conditions["Kitchen Print Job"] = "vunapos.restaurant_permissions.print_job_conditions"
 has_permission["Kitchen Print Job"] = "vunapos.restaurant_permissions.related_has_permission"
 scheduler_events["cron"]["* * * * *"] = ["vunapos.services.kitchen_printing.recover"]

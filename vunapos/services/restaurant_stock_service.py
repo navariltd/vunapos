@@ -119,34 +119,46 @@ def annotate_menu_recipe_stock(profile, items, floor):
 	}
 
 
-def menu_stock_snapshot(profile, items, groups, recipes):
-	"""Only export balances and recipes visible to the cashier. Missing facts mean live validation."""
-	from time import time
-
+def _can_read_balances():
 	from frappe.model import get_permitted_fields
 
-	if not frappe.has_permission("Bin", "read"):
-		return None
-	if not {"item_code", "warehouse", "actual_qty", "reserved_stock"}.issubset(get_permitted_fields("Bin")):
-		return None
-	allowed = set()
+	can_read = frappe.has_permission("Bin", "read")
+	return can_read and {"item_code", "warehouse", "actual_qty", "reserved_stock"}.issubset(
+		get_permitted_fields("Bin")
+	)
+
+
+def _readable_boms(names):
+	from frappe.model import get_permitted_fields
+
+	if not names:
+		return set()
 	can_read_bom = frappe.has_permission("BOM", "read")
 	if (
-		recipes
-		and can_read_bom
+		can_read_bom
 		and "quantity" in get_permitted_fields("BOM")
 		and frappe.get_meta("BOM").get_field("exploded_items").permlevel
 		in frappe.get_meta("BOM").get_permlevel_access()
 		and {"item_code", "stock_qty"}.issubset(get_permitted_fields("BOM Explosion Item", parenttype="BOM"))
 	):
-		allowed = set(
+		return set(
 			frappe.get_list(
 				"BOM",
-				filters={"name": ["in", [r[0] for r in recipes.values()]]},
+				filters={"name": ["in", list(names)]},
 				pluck="name",
 				limit_page_length=0,
 			)
 		)
+	return set()
+
+
+def menu_stock_snapshot(profile, items, groups, recipes, *, scope=None):
+	"""Only export balances and recipes visible to the cashier. Missing facts mean live validation."""
+	from time import time
+
+	if not _can_read_balances():
+		return None
+	allowed = _readable_boms({recipe[0] for recipe in recipes.values()})
 	pools = {}
 	specs = {}
 
@@ -203,6 +215,22 @@ def menu_stock_snapshot(profile, items, groups, recipes):
 					)
 				options[group["name"]][option["name"]] = parts
 		specs[code] = {"units": units, "base": base, "options": options, "limits": required}
+	snapshot = {
+		"version": 1,
+		"expires": int(time() * 1000) + 60000,
+		"balances": _read_pool_balances(pools),
+		"items": specs,
+	}
+	if scope and pools:
+		from vunapos.services.restaurant_balance_subscription import subscribe
+
+		revision = subscribe(profile, scope, pools, allowed, list(specs))
+		if revision:
+			snapshot["mapping_revision"] = revision
+	return snapshot
+
+
+def _read_pool_balances(pools):
 	balances = {}
 	if pools:
 		for row in frappe.get_list(
@@ -217,7 +245,7 @@ def menu_stock_snapshot(profile, items, groups, recipes):
 			key = pools.get((row.item_code, row.warehouse))
 			if key is not None and row.actual_qty is not None and row.reserved_stock is not None:
 				balances[key] = max(0, flt(row.actual_qty) - flt(row.reserved_stock))
-	return {"version": 1, "expires": int(time() * 1000) + 60000, "balances": balances, "items": specs}
+	return balances
 
 
 def validate_quantity_unit(qty, uom, item_code, dish=None, bom=None):
