@@ -277,7 +277,10 @@ doc_events["Customer"] = {
 	event: "vunapos.services.catalogue_cache.invalidate_customer_search_cache"
 	for event in ("on_update", "on_trash", "after_rename")
 }
-doc_events["Stock Ledger Entry"] = {"before_insert": "vunapos.services.stock_change_events.capture"}
+doc_events["Stock Ledger Entry"] = {
+	"before_insert": "vunapos.services.stock_change_events.capture",
+	"on_submit": "vunapos.services.stock_change_events.capture_tracking",
+}
 doc_events["Bin"] = {"before_change": "vunapos.services.stock_change_events.capture"}
 doc_events["Product Bundle"] = {
 	event: "vunapos.services.catalogue_cache.invalidate_catalogue_cache"

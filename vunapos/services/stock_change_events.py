@@ -12,6 +12,7 @@ from redis.exceptions import RedisError
 from vunapos.services.restaurant_balance_subscription import MAPPING_SECONDS, PREFIX, mapping_generation
 
 EVENT = "vunapos_menu_stock_changed"
+RETAIL_EVENT = "vunapos_retail_stock_changed"
 WATCHING = PREFIX + "listeners"
 
 
@@ -77,10 +78,25 @@ def _balance(pair):
 
 def _discard():
 	frappe.local.vunapos_pending_stock = None
+	frappe.local.vunapos_tracked_writes = None
+
+
+def capture_tracking(doc, method=None):
+	# A batch substitution can leave total stock unchanged. Keep only ledger
+	# witnesses for watched bins, and verify they survived any savepoint rollback.
+	pending = getattr(frappe.local, "vunapos_pending_stock", None)
+	if not pending or pending.get((doc.item_code, doc.warehouse)) is None:
+		return
+	if doc.get("serial_and_batch_bundle") or doc.get("batch_no") or doc.get("serial_no"):
+		writes = getattr(frappe.local, "vunapos_tracked_writes", None)
+		if writes is None:
+			writes = frappe.local.vunapos_tracked_writes = set()
+		writes.add(doc.name)
 
 
 def _flush():
 	pending = frappe.local.vunapos_pending_stock or {}
+	writes = getattr(frappe.local, "vunapos_tracked_writes", None)
 	_discard()
 	# Savepoint rollbacks don't clear after_commit callbacks. Compare committed
 	# balances to the first observed values so undone work produces no hint.
@@ -88,7 +104,17 @@ def _flush():
 	for (code, warehouse), before in pending.items():
 		if before is not None:
 			by_warehouse[warehouse].append(code)
-	changed = []
+	changed = set()
+	if writes:
+		changed.update(
+			tuple(row)
+			for row in frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"name": ["in", list(writes)], "docstatus": 1},
+				fields=["item_code", "warehouse"],
+				as_list=True,
+			)
+		)
 	for warehouse, codes in by_warehouse.items():
 		current = {
 			code: (actual, reserved)
@@ -99,7 +125,7 @@ def _flush():
 				as_list=True,
 			)
 		}
-		changed.extend(
+		changed.update(
 			(code, warehouse) for code in codes if current.get(code, ()) != pending[code, warehouse]
 		)
 	if not changed:
@@ -118,9 +144,45 @@ def _flush():
 			for pair in pairs:
 				frappe.cache.zrem(_index_key(pair), revision)
 			continue
-		ids = [pool for pool, pair in mapping["pools"].items() if pair in pairs]
+		retail = "dependencies" in mapping
+		ids = (
+			sorted({i for pair in pairs for i in mapping["dependencies"].get(pair, [])})
+			if retail
+			else [pool for pool, pair in mapping["pools"].items() if pair in pairs]
+		)
 		if ids:
 			# An explicit room avoids Frappe routing background submits to the job room.
 			frappe.publish_realtime(
-				EVENT, {"mapping_revision": revision, "pool_ids": ids}, room=get_user_room(mapping["user"])
+				RETAIL_EVENT if retail else EVENT,
+				{"mapping_revision": revision, "pool_ids": ids},
+				room=get_user_room(mapping["user"]),
 			)
+
+
+def subscribe_retail(item_codes, pos_profile):
+	"""Only expose the same balances as the profile-authorized retail stock read."""
+	from vunapos.services.item_service import _get_product_bundle_map, _stock_quantities, _stock_request
+
+	codes, profile = _stock_request(item_codes, pos_profile)
+	generation = mapping_generation()
+	revision = None
+	if profile.warehouse and generation:
+		# Repeated registrations for the same cashier/window reuse a bounded Redis entry.
+		revision = hashlib.sha256(
+			json.dumps([generation.decode(), frappe.session.user, profile.name, codes]).encode()
+		).hexdigest()
+		dependencies = defaultdict(list)
+		bundles = _get_product_bundle_map(codes)
+		for index, code in enumerate(codes):
+			for part in {
+				code,
+				*(row["item_code"] for row in bundles.get(code, {}).get("items", []) if row["is_stock_item"]),
+			}:
+				dependencies[(part, profile.warehouse)].append(str(index))
+		frappe.cache.set_value(
+			PREFIX + revision,
+			{"generation": generation, "user": frappe.session.user, "dependencies": dict(dependencies)},
+			expires_in_sec=MAPPING_SECONDS,
+		)
+		watch(revision, dict(enumerate(dependencies)))
+	return {"mapping_revision": revision, "balances": _stock_quantities(codes, profile)}

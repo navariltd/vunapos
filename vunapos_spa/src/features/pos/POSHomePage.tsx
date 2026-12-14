@@ -1,6 +1,7 @@
 import { requiresManualSelection } from "../../lib/catalogueSearch";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useFrappePostCall } from "frappe-react-sdk";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { FrappeContext, useFrappePostCall } from "frappe-react-sdk";
+import { useRetailStockRows } from "./hooks/useRetailStockRows";
 import { Loader2, RefreshCw, ShoppingCart, X } from "lucide-react";
 
 import type {
@@ -25,6 +26,7 @@ import { autoPrintCheckoutReceipt, printCheckoutReceiptInBrowser } from "../../s
 import {
   resolveBarcode,
   getItemDetails,
+  getStockBalances, subscribeStockBalances,
   getCustomerAddresses,
   searchCheckoutLinkOptions,
   getProductBundle,
@@ -203,11 +205,24 @@ export function POSHomePage({
   // the workspace selector so Sales Orders never enter the invoice checkout path.
   const effectiveOrderType: OrderType =
     cartInvoice?.source_invoice_doctype === "Sales Order" ? "Sales Order" : orderType;
-  const items = useItemSearch(
+  const search = useItemSearch(
     itemSearchQuery,
     selectedPriceList,
     effectiveOrderType === "Sales Order",
   );
+  const socket = useContext(FrappeContext)?.socket;
+  const {call: registerRows} = useFrappePostCall(vunaMethods.subscribeStockBalances);
+  const {call: readRows} = useFrappePostCall(vunaMethods.getStockBalances);
+  const stockProfile = bootstrap.data?.pos_profile;
+  const bindStock = useCallback<Parameters<typeof useRetailStockRows>[2]>(fn => socket ? fn(socket) : () => {}, [socket]);
+  const readStock = useCallback((codes:string[],register:boolean) => register
+    ? subscribeStockBalances(registerRows,stockProfile!,codes)
+    : getStockBalances(readRows,stockProfile!,codes).then(balances=>({mapping_revision:null,balances})),
+    [stockProfile,registerRows,readRows]);
+  const liveRows = useRetailStockRows(search.items, activePage === "Home" ? stockProfile ?? "" : "", bindStock, readStock);
+  const items = {...search, items: useMemo(() => effectiveOrderType !== "Sales Order" && bootstrap.data?.hide_unavailable_items
+    ? liveRows.filter(row => !((row.is_stock_item ?? true) && !row.allow_negative_stock && row.actual_qty != null && Number(row.actual_qty) <= 0)).slice(0, 60)
+    : liveRows, [liveRows, effectiveOrderType, bootstrap.data?.hide_unavailable_items])};
   const cartQuantity =
     cartInvoice?.items.reduce(
       (total, item) => total + Number(item.qty || 0),

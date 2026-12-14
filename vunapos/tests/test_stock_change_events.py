@@ -12,6 +12,47 @@ from vunapos.tests.helpers import ensure_test_pos_profile, ensure_test_stock_ite
 
 
 class TestStockChangeEvents(IntegrationTestCase):
+	def test_retail_transfer_and_cancellation_refresh_only_the_subscribed_warehouse(self):
+		profile = frappe.get_doc("POS Profile", ensure_test_pos_profile())
+		code = ensure_test_stock_item("POS-" + uuid4().hex[:8])
+		target = frappe.db.get_value(
+			"Warehouse",
+			{"company": profile.company, "is_group": 0, "disabled": 0, "name": ["!=", profile.warehouse]},
+			"name",
+		)
+		make_stock_entry(
+			item_code=code, qty=3, rate=20, company=profile.company, to_warehouse=profile.warehouse
+		)
+		source = events.subscribe_retail([code], profile.name)
+		self.assertEqual(source["balances"][code], 3)
+		self.addCleanup(frappe.cache.delete_value, PREFIX + source["mapping_revision"])
+		self.addCleanup(frappe.cache.delete_value, events._index_key((code, profile.warehouse)), shared=True)
+		commit = CallbackManager()
+		with (
+			patch.object(frappe.db, "after_commit", commit),
+			patch.object(frappe.db, "after_rollback", CallbackManager()),
+			patch.object(frappe.local, "vunapos_pending_stock", None, create=True),
+			patch.object(frappe, "publish_realtime") as emit,
+		):
+			doc = make_stock_entry(
+				item_code=code,
+				qty=2,
+				company=profile.company,
+				from_warehouse=profile.warehouse,
+				to_warehouse=target,
+			)
+			commit.run()
+			doc.cancel()
+			commit.run()
+			hints = [c for c in emit.call_args_list if c.args and c.args[0] == events.RETAIL_EVENT]
+			self.assertEqual(len(hints), 2)
+			for c in hints:
+				self.assertEqual(
+					c.args[1], {"mapping_revision": source["mapping_revision"], "pool_ids": ["0"]}
+				)
+				self.assertEqual(c.kwargs, {"room": "user:" + frappe.session.user})
+			self.assertEqual(events.subscribe_retail([code], profile.name)["balances"][code], 3)
+
 	def test_no_listeners_skips_per_item_work_and_resets_on_rollback(self):
 		with (
 			patch.object(frappe.db, "after_commit", CallbackManager()),

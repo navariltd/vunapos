@@ -29,6 +29,7 @@ export function useItemSearch(query: string, priceList?: string, includeUnavaila
 		let cancelled = false;
 		void profileRepository.getActive().then(async (profile) => {
 			const localRows = await itemRepository.search(debouncedQuery, 60, {
+				watchUnavailable: true,
 				hideUnavailable: Boolean(profile?.hide_unavailable_items) && !includeUnavailable,
 			});
 			// Normal item/name searches stay entirely in the hydrated catalogue. Use
