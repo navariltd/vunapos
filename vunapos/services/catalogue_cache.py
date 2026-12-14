@@ -25,12 +25,18 @@ def customer_search_key(user, query, limit, customer_groups=None, profile=None):
 	return _key("customers", user, query, limit, sorted(customer_groups or []), profile)
 
 
+def item_structure_key(user, profile, items):
+	# Only enrich rows already selected for this request. A different selection or
+	# a saved change to an Item (including its child tables) must miss this cache.
+	return _key("item-structure", user, profile, sorted((row.name, str(row.modified)) for row in items))
+
+
 def get(key):
 	return frappe.cache.get_value(key)
 
 
-def set(key, value):
-	frappe.cache.set_value(key, value, expires_in_sec=CACHE_TTL_SECONDS)
+def set(key, value, *, ttl=CACHE_TTL_SECONDS):
+	frappe.cache.set_value(key, value, expires_in_sec=ttl)
 
 
 def invalidate_customer_search_cache(*args):

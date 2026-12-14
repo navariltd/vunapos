@@ -15,6 +15,7 @@ from vunapos.services.catalogue_cache import (
 )
 from vunapos.services.catalogue_cache import (
 	item_search_key,
+	item_structure_key,
 )
 from vunapos.services.catalogue_cache import (
 	set as set_catalogue_cache,
@@ -572,7 +573,7 @@ def _get_catalogue_pricing_rule_map(
 	return pricing_rule_map
 
 
-def _get_uom_map(item_codes, uom_rate_map=None):
+def _get_uom_map(item_codes):
 	result = {item_code: [] for item_code in item_codes}
 	if not item_codes:
 		return result
@@ -582,7 +583,6 @@ def _get_uom_map(item_codes, uom_rate_map=None):
 		fields=["parent", "uom", "conversion_factor"],
 		order_by="idx asc",
 	):
-		row["rate"] = (uom_rate_map or {}).get(row.parent, {}).get(row.uom)
 		result.setdefault(row.parent, []).append(row)
 	return result
 
@@ -858,6 +858,7 @@ def _search_items_uncached(
 		price_list,
 		barcode_overrides={barcode_item_code: query} if barcode_item_code else None,
 		metadata_only=metadata_only,
+		reuse_structure=metadata_only and not query and not since,
 	)
 
 
@@ -884,11 +885,25 @@ CATALOGUE_ITEM_FIELDS = [
 ]
 
 
-def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=None, metadata_only=False):
+def _item_structure(items, profile, reuse):
+	key = item_structure_key(frappe.session.user, profile.name, items) if reuse else None
+	if key and (cached := get_catalogue_cache(key)) is not None:
+		return cached
+	codes = [item.name for item in items]
+	# Child-table facts, not computed prices, discounts, tax amounts or availability.
+	structure = (_get_barcodes_by_item(codes), _get_item_tax_template_map(codes), _get_uom_map(codes))
+	if key:
+		set_catalogue_cache(key, structure, ttl=600)
+	return structure
+
+
+def _catalogue_payloads(
+	items, profile, customer, price_list, barcode_overrides=None, metadata_only=False, reuse_structure=False
+):
 	item_codes = [item.name for item in items]
 	if not item_codes:
 		return []
-	barcodes = _get_barcodes_by_item(item_codes)
+	barcodes, item_tax_template_map, units = _item_structure(items, profile, reuse_structure)
 	barcode_map = {code: values[0] for code, values in barcodes.items()}
 	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
 	rate_map = {}
@@ -900,13 +915,15 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 			if price_uom in item_rates:
 				rate_map[item_code] = item_rates[price_uom]
 				break
-	item_tax_template_map = _get_item_tax_template_map(item_codes)
 	item_tax_summary_map = _get_item_tax_summary_map(
 		item_tax_template_map.values(),
 		prices_include_tax=profile.get("vunapos_item_prices_include_tax"),
 		profile_tax_inclusivity=_get_profile_tax_inclusivity(profile),
 	)
-	uom_map = _get_uom_map(item_codes, uom_rate_map)
+	uom_map = {
+		code: [dict(row, rate=uom_rate_map.get(code, {}).get(row["uom"])) for row in rows]
+		for code, rows in units.items()
+	}
 	bundle_map = _get_product_bundle_map(item_codes)
 	variant_count_map = _get_variant_count_map(item_codes)
 	pricing_rule_map = _get_catalogue_pricing_rule_map(

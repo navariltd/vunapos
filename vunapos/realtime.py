@@ -135,7 +135,9 @@ def _configuration_profile_names(doc: Document, method: str | None) -> list[str]
 
 def publish_configuration_change(doc: Document, method: str | None = None) -> None:
 	"""Invalidate VunaPOS reference data after a committed configuration change."""
-	invalidate_catalogue_cache(doc, method)
+	# Payment modes change checkout options, not the cached item search response.
+	if doc.doctype != "Mode of Payment":
+		invalidate_catalogue_cache(doc, method)
 	if doc.doctype == "POS Profile":
 		flags = getattr(doc, "flags", None)
 		previous_users = set(getattr(flags, "vunapos_previous_profile_users", None) or set())
@@ -161,7 +163,8 @@ def publish_configuration_change(doc: Document, method: str | None = None) -> No
 			pluck="user",
 		)
 	)
-	_publish_configuration_events(doc, method, "referenceDataChanged", set(users))
+	resource = "paymentModesChanged" if doc.doctype == "Mode of Payment" else "referenceDataChanged"
+	_publish_configuration_events(doc, method, resource, set(users))
 
 
 def publish_checkout_queue_change(doc: Document) -> None:

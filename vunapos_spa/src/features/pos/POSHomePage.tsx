@@ -70,7 +70,7 @@ import { useCheckoutQueueRealtime } from "./hooks/useCheckoutQueueRealtime";
 import { useCustomerLoyalty } from "./hooks/useCustomerLoyalty";
 import { getActiveCustomer, getCartLineId, refreshSoldItemStock, useCartStore } from "./stores/cartStore";
 import { useUiFeedbackStore } from "./stores/uiFeedbackStore";
-import { hydrate } from "../../lib/cacheEngine";
+import { hydrate, refreshPaymentModes } from "../../lib/cacheEngine";
 import type { OrderType } from "../../components/layout/Header";
 
 type POSHomePageProps = {
@@ -205,10 +205,12 @@ export function POSHomePage({
   // the workspace selector so Sales Orders never enter the invoice checkout path.
   const effectiveOrderType: OrderType =
     cartInvoice?.source_invoice_doctype === "Sales Order" ? "Sales Order" : orderType;
+  const activeCustomer = useCartStore(getActiveCustomer);
   const search = useItemSearch(
     itemSearchQuery,
     selectedPriceList,
     effectiveOrderType === "Sales Order",
+    activeCustomer?.customer,
   );
   const socket = useContext(FrappeContext)?.socket;
   const {call: registerRows} = useFrappePostCall(vunaMethods.subscribeStockBalances);
@@ -228,7 +230,6 @@ export function POSHomePage({
       (total, item) => total + Number(item.qty || 0),
       0,
     ) || 0;
-  const activeCustomer = useCartStore(getActiveCustomer);
   const heldInvoicesView = useHeldInvoicesView();
   const cartIsHeldLoading = useCartStore((s) => s.isHeldLoading);
   const cartError = useCartStore((s) => s.error);
@@ -413,9 +414,13 @@ export function POSHomePage({
 
   const error = pageError || bootstrap.error || items.error;
 
-  useConfigurationRealtime(async () => {
+  useConfigurationRealtime(async (events) => {
     if (!isReachable || navigator.onLine === false) return;
     try {
+      if (bootstrap.data?.pos_profile && events.every(event => event.doctype === "Mode of Payment")) {
+        await refreshPaymentModes(bootstrap.data.pos_profile);
+        return;
+      }
       await hydrate(bootstrap.data?.pos_profile);
       const cartState = useCartStore.getState();
       if (cartState.selectedPriceList) {

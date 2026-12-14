@@ -92,20 +92,10 @@ export function useMenu(
   const { call: balanceCall } = useFrappePostCall(vunaMethods.getMenuStockBalances);
   const socket = useContext(FrappeContext)?.socket;
   const [revision, setRevision] = useState(0);
-  useConfigurationRealtime(async (event) => {
-    if (
-      [
-        "Restaurant Menu",
-        "Menu Section",
-        "Kitchen Station",
-        "Restaurant Availability",
-        "Restaurant Modifier Group",
-        "Item",
-        "Item Price",
-        "Pricing Rule",
-        "Price List",
-      ].includes(event.doctype || "")
-    )
+  useConfigurationRealtime(async (events) => {
+    // Checkout-only changes leave dishes and prices intact. Unknown or mixed
+    // batches must revalidate the menu, including its permissions and routing.
+    if (events.some(event => event.doctype !== "Mode of Payment"))
       setRevision((current) => current + 1);
   });
   const key =

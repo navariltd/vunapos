@@ -10,7 +10,7 @@ import { searchItems } from "../../../services/vunaApi";
 
 // Search the current server-hydrated in-memory catalogue without a request per keypress.
 // Reloading the application starts empty and requires a fresh server bootstrap.
-export function useItemSearch(query: string, priceList?: string, includeUnavailable = false) {
+export function useItemSearch(query: string, priceList?: string, includeUnavailable = false, customer?: string) {
 	const searchCall = useFrappePostCall("vunapos.api.item.search_items");
 	const [debouncedQuery, setDebouncedQuery] = useState(query);
 	const [result, setResult] = useState<{ query: string; items: ItemDTO[] }>();
@@ -43,21 +43,25 @@ export function useItemSearch(query: string, priceList?: string, includeUnavaila
 				const serverRows = await searchItems(searchCall.call, {
 					query: debouncedQuery,
 					pos_profile: profile.name,
+					customer,
 					price_list: priceList,
 					limit: 60,
 				});
-				const visibleServerRows = profile.hide_unavailable_items && !includeUnavailable
-					? serverRows.filter((row) => {
+				// A context-priced server match wins over the same cached item, even
+				// when the current stock means it should disappear from the results.
+				const merged = new Map(
+					[...localRows, ...serverRows].map((row) => [row.item_code, row]),
+				);
+				const matches = Array.from(merged.values());
+				const visible = profile.hide_unavailable_items && !includeUnavailable
+					? matches.filter((row) => {
 						const isUnavailable = Boolean(row.is_stock_item ?? true)
 							&& !row.allow_negative_stock
 							&& Number(row.actual_qty || 0) <= 0;
 						return !isUnavailable;
 					})
-					: serverRows;
-				const merged = new Map(
-					[...visibleServerRows, ...localRows].map((row) => [row.item_code, row]),
-				);
-				return searchCatalogue(Array.from(merged.values()), debouncedQuery, true).slice(0, 60);
+					: matches;
+				return searchCatalogue(visible, debouncedQuery, true).slice(0, 60);
 			} catch {
 				return localRows;
 			}
@@ -65,7 +69,7 @@ export function useItemSearch(query: string, priceList?: string, includeUnavaila
 			if (!cancelled) setResult({ query: debouncedQuery, items: rows as ItemDTO[] });
 		});
 		return () => { cancelled = true; };
-	}, [debouncedQuery, includeUnavailable, priceList, revision, searchCall.call]);
+	}, [customer, debouncedQuery, includeUnavailable, priceList, revision, searchCall.call]);
 
 	return {
 		error: null as string | null,

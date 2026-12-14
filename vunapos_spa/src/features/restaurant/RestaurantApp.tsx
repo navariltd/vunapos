@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { StockOperationsPage } from "../stock/StockOperationsPage";
 import { useStockAccess } from "../stock/useStockAccess";
 import { useCheckoutQueueRealtime } from "../pos/hooks/useCheckoutQueueRealtime";
+import { useConfigurationRealtime } from "../pos/hooks/useConfigurationRealtime";
+import { refreshPaymentModes } from "../../lib/cacheEngine";
 import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
 import { pendingBillMessage } from "./billQueue";
 
@@ -81,6 +83,14 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   );
   const user = bootstrap.data?.current_user;
   const profile = bootstrap.data?.pos_profile;
+  useConfigurationRealtime(async events => {
+    if (!canTakePayment || !profile || !events.some(e => e.doctype === "Mode of Payment")) return;
+    try {
+      await refreshPaymentModes(profile);
+    } catch {
+      useUiFeedbackStore.getState().showToast({ type: "error", message: "Could not refresh checkout payment methods." });
+    }
+  });
   useCheckoutQueueRealtime(event => {
     if (!canTakePayment || !profile || event.pos_profile !== profile) return;
     if (event.opening_entry && bootstrap.data?.session?.opening_entry &&

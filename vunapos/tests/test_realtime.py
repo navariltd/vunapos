@@ -345,16 +345,18 @@ class TestConfigurationRealtime(IntegrationTestCase):
 			return ["cashier-b@example.com"]
 
 		with (
+			patch("vunapos.realtime.invalidate_catalogue_cache") as invalidate_items,
 			patch("vunapos.realtime.frappe.get_all", side_effect=get_all),
 			patch("frappe.publish_realtime") as publish_realtime,
 		):
 			publish_configuration_change(frappe._dict(doctype="Mode of Payment", name="Cash"), "on_update")
 
+		invalidate_items.assert_not_called()
 		self.assert_dual_events(
 			publish_realtime,
 			doctype="Mode of Payment",
 			action="on_update",
-			resource="referenceDataChanged",
+			resource="paymentModesChanged",
 			users={"cashier-b@example.com"},
 		)
 
