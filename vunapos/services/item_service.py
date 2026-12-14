@@ -276,7 +276,7 @@ def _get_product_bundle_map(item_codes, warehouse=None):
 				"qty": flt(row.qty),
 				"uom": row.uom or (component.stock_uom if component else None),
 				"available_qty": flt(stock_map.get(row.item_code))
-				if component and component.is_stock_item
+				if warehouse and component and component.is_stock_item
 				else None,
 				"is_stock_item": bool(component.is_stock_item) if component else False,
 				"has_batch_no": bool(component.has_batch_no) if component else False,
@@ -287,7 +287,7 @@ def _get_product_bundle_map(item_codes, warehouse=None):
 		limits = [
 			flt(row["available_qty"]) / row["qty"]
 			for row in components
-			if row["is_stock_item"] and row["qty"] > 0
+			if row["available_qty"] is not None and row["qty"] > 0
 		]
 		result[bundle_code] = {
 			"items": components,
@@ -728,6 +728,7 @@ def _search_items_uncached(
 	since=None,
 	item_groups=None,
 	item_codes=None,
+	metadata_only=False,
 ):
 	customer = customer or profile.customer
 	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
@@ -856,6 +857,7 @@ def _search_items_uncached(
 		customer,
 		price_list,
 		barcode_overrides={barcode_item_code: query} if barcode_item_code else None,
+		metadata_only=metadata_only,
 	)
 
 
@@ -882,13 +884,12 @@ CATALOGUE_ITEM_FIELDS = [
 ]
 
 
-def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=None):
+def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=None, metadata_only=False):
 	item_codes = [item.name for item in items]
 	if not item_codes:
 		return []
 	barcodes = _get_barcodes_by_item(item_codes)
 	barcode_map = {code: values[0] for code, values in barcodes.items()}
-	actual_qty_map = _get_actual_qty_map(item_codes, profile.warehouse)
 	uom_rate_map = _get_uom_rate_map(item_codes, price_list, customer)
 	rate_map = {}
 	for item in items:
@@ -906,7 +907,7 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 		profile_tax_inclusivity=_get_profile_tax_inclusivity(profile),
 	)
 	uom_map = _get_uom_map(item_codes, uom_rate_map)
-	bundle_map = _get_product_bundle_map(item_codes, profile.warehouse)
+	bundle_map = _get_product_bundle_map(item_codes)
 	variant_count_map = _get_variant_count_map(item_codes)
 	pricing_rule_map = _get_catalogue_pricing_rule_map(
 		items,
@@ -919,11 +920,11 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 	)
 	barcode_map.update(barcode_overrides or {})
 
-	return [
+	rows = [
 		_to_item_payload_from_row(
 			item,
 			rate_map,
-			actual_qty_map,
+			None,
 			barcode_map,
 			item_tax_template_map,
 			item_tax_summary_map,
@@ -935,6 +936,27 @@ def _catalogue_payloads(items, profile, customer, price_list, barcode_overrides=
 		| {"barcodes": barcodes.get(item.name, [])}
 		for item in items
 	]
+	return rows if metadata_only else _with_live_stock(rows, profile.warehouse)
+
+
+def _with_live_stock(rows, warehouse):
+	"""Overlay current stock and reservations without modifying cached metadata."""
+	codes = dict.fromkeys(row["item_code"] for row in rows)
+	for row in rows:
+		codes.update(dict.fromkeys(c["item_code"] for c in row["bundle_items"] if c["is_stock_item"]))
+	stock = _get_actual_qty_map(list(codes), warehouse)
+	result = []
+	for row in rows:
+		components = [
+			c | {"available_qty": (stock or {}).get(c["item_code"], 0) if c["is_stock_item"] else None}
+			for c in row["bundle_items"]
+		]
+		limits = [c["available_qty"] / c["qty"] for c in components if c["is_stock_item"] and c["qty"] > 0]
+		qty = stock.get(row["item_code"], 0) if stock is not None else None
+		result.append(
+			row | {"actual_qty": max(0, int(min(limits))) if limits else qty, "bundle_items": components}
+		)
+	return result
 
 
 def search_items(
@@ -971,13 +993,20 @@ def search_items(
 		item_codes,
 	)
 	cached = get_catalogue_cache(key)
-	if cached is not None:
-		return cached
-	result = _search_items_uncached(
-		query, profile, resolved_customer, resolved_price_list, limit, None, item_groups, item_codes
-	)
-	set_catalogue_cache(key, result)
-	return result
+	if cached is None:
+		cached = _search_items_uncached(
+			query,
+			profile,
+			resolved_customer,
+			resolved_price_list,
+			limit,
+			None,
+			item_groups,
+			item_codes,
+			metadata_only=True,
+		)
+		set_catalogue_cache(key, cached)
+	return _with_live_stock(cached, profile.warehouse)
 
 
 def _stock_request(item_codes, pos_profile):

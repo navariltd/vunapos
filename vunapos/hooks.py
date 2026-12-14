@@ -267,13 +267,20 @@ doc_events["Stock Entry"] = {
 		"vunapos.services.restaurant_stop_service.protect_entry",
 	],
 }
-# Stock and tracking changes do not publish POS configuration events, but they
-# must invalidate cached catalogue balances immediately.
-for _doctype in ("Bin", "Stock Ledger Entry", "Batch", "Serial No", "Serial and Batch Bundle"):
+# Balances are overlaid at read time. Only tracking identifiers change search membership.
+for _doctype in ("Batch", "Serial No"):
 	doc_events[_doctype] = {
-		"on_update": "vunapos.services.catalogue_cache.invalidate_catalogue_cache",
-		"on_trash": "vunapos.services.catalogue_cache.invalidate_catalogue_cache",
+		event: "vunapos.services.catalogue_cache.invalidate_tracked_search_cache"
+		for event in ("on_update", "on_trash", "after_rename")
 	}
+doc_events["Customer"] = {
+	event: "vunapos.services.catalogue_cache.invalidate_customer_search_cache"
+	for event in ("on_update", "on_trash", "after_rename")
+}
+doc_events["Product Bundle"] = {
+	event: "vunapos.services.catalogue_cache.invalidate_catalogue_cache"
+	for event in ("on_update", "on_trash")
+}
 
 doc_events.update(
 	{
