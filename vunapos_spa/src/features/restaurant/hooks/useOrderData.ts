@@ -141,9 +141,9 @@ export function useMenu(
         const snapshot = menu.stock_snapshot;
         const mapping = snapshot?.mapping_revision;
         if (!socket || !snapshot || !mapping || snapshot.version !== 1 || !Object.keys(snapshot.balances).length) return;
-        const apply = (ids: string[], reply: Parameters<typeof updateMenuBalances>[2]) =>
+        const apply = (ids: string[], reply: Parameters<typeof updateMenuBalances>[2], verifiedUntil?: number) =>
           setResult(prev => prev?.key === key && prev.menu?.stock_snapshot?.mapping_revision === mapping
-            ? { ...prev, menu: updateMenuBalances(prev.menu, ids, reply) } : prev);
+            ? { ...prev, menu: updateMenuBalances(prev.menu, ids, reply, verifiedUntil) } : prev);
         unsubscribe = subscribeMenuStock(socket, snapshot,
           ids => getMenuStockBalances(balanceCall, posProfile, mapping, ids), apply,
           (error, ids) => {

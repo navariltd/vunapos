@@ -13,7 +13,8 @@ const event = "vunapos_menu_stock_changed";
 export function updateMenuBalances(
   menu: MenuDTO,
   ids: string[],
-  reply: Reply
+  reply: Reply,
+  verifiedUntil?: number
 ): MenuDTO {
   const s = menu.stock_snapshot;
   if (!s || s.mapping_revision !== reply.mapping_revision) return menu;
@@ -24,7 +25,7 @@ export function updateMenuBalances(
   const requested = new Set(ids);
   const coversSnapshot = Object.keys(s.balances).every(id => requested.has(id)) &&
     ids.length > 0 && ids.every(id => Number.isFinite(reply.balances[id]));
-  const expires = coversSnapshot ? reply.expires : Math.min(s.expires, reply.expires);
+  const expires = verifiedUntil ?? (coversSnapshot ? reply.expires : Math.min(s.expires, reply.expires));
   if (!changed.size && expires === s.expires) return menu;
   for (const id of changed) {
     if (Number.isFinite(reply.balances[id])) balances[id] = reply.balances[id];
@@ -48,11 +49,12 @@ export function subscribeMenuStock(
   socket: Pick<KitchenSocket, "on" | "off">,
   snapshot: StockSnapshot,
   read: (ids: string[]) => Promise<Reply>,
-  apply: (ids: string[], reply: Reply) => void,
+  apply: (ids: string[], reply: Reply, verifiedUntil?: number) => void,
   onError: (error: unknown, ids: string[]) => void
 ) {
   const revision = snapshot.mapping_revision;
   const known = new Set(Object.keys(snapshot.balances));
+  const deadlines = new Map([...known].map(id => [id, snapshot.expires]));
   let active = true,
     running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +74,10 @@ export function subscribeMenuStock(
         for (const id of ids) pending.delete(id);
         try {
           const reply = await read(ids);
-          if (active && reply.mapping_revision === revision) apply(ids, reply);
+          if (active && reply.mapping_revision === revision) {
+            for (const id of ids) deadlines.set(id, Number.isFinite(reply.balances[id]) ? reply.expires : 0);
+            apply(ids, reply, Math.min(...deadlines.values()));
+          }
         } catch (err) {
           if (active) onError(err, ids);
         }

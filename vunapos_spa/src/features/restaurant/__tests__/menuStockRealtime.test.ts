@@ -117,3 +117,22 @@ it("subscribes in batches, coalesces bursts during a read, and discards late rep
   expect(apply).toHaveBeenCalledTimes(2);
   expect(listeners.size).toBe(0);
 });
+
+it("renews a large snapshot only when its last pool has been checked", async () => {
+  vi.useFakeTimers();
+  const balances = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [String(i), 1]));
+  const snapshot = { version: 1, mapping_revision: "r", expires: 100, items: {}, balances };
+  const apply = vi.fn();
+  const read = async (ids: string[]) => ({
+    mapping_revision: "r",
+    expires: ids.length === 200 ? 200 : 220,
+    balances: Object.fromEntries(ids.map(id => [id, 1])),
+  });
+  const stop = subscribeMenuStock({ on: vi.fn(), off: vi.fn() }, snapshot, read, apply, vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(61);
+    expect(apply.mock.calls.map(([ids, , expiry]) => [ids.length, expiry])).toEqual([[200, 100], [1, 200]]);
+  } finally {
+    stop();
+  }
+});
