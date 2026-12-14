@@ -185,6 +185,32 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 
 
 class TestRestaurantConcurrency(RestaurantConcurrencyFixture):
+	def test_last_serving_between_visits_reports_shortage(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		make_stock_entry(item_code=self.ingredient, from_warehouse=self.profile.warehouse, qty=999)
+		service = frappe.db.get_value("Restaurant Session", self.session, "service_type")
+		other = restaurant.open_session(self.profile.name, str(uuid4()), service_type=service)
+		self.assertTrue(other["ok"], other)
+
+		def place(session):
+			return restaurant.create_session_round(
+				session, [{"item_code": self.item, "qty": 1}], str(uuid4())
+			)
+
+		results = self._race(lambda: place(self.session), lambda: place(other["data"]["name"]))
+		self.assertEqual(sum(result["ok"] for result in results), 1, results)
+		rejected = next(result for result in results if not result["ok"])
+		self.assertEqual(rejected["errors"][0]["code"], "RESTAURANT_STOCK_SHORTAGE", rejected)
+		self.assertIn(self.ingredient, rejected["errors"][0]["message"])
+		self.assertEqual(
+			frappe.db.count(
+				"Sales Order",
+				{"vunapos_restaurant_session": ["in", [self.session, other["data"]["name"]]], "docstatus": 1},
+			),
+			1,
+		)
+
 	def test_simultaneous_stop_retries_consume_ingredients_once(self):
 		quote = self._stop_review()
 		key = str(uuid4())
