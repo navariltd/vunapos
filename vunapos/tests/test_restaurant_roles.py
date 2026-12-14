@@ -305,7 +305,9 @@ class TestRestaurantRoles(IntegrationTestCase):
 		frappe.set_user(user)
 		self.assertTrue(get_bootstrap_data(self.profile)["pos_profile"])
 		self._ok(restaurant.get_floor_plan(self.profile))
-		menu = self._ok(restaurant.get_menu(self.profile, service_type=SERVICE_TYPE, table=self.table))
+		menu = self._ok(
+			restaurant.get_menu(self.profile, service_type=SERVICE_TYPE, table=self.table, query=self.item)
+		)
 		self.assertIn(self.item, [item["item_code"] for item in menu["items"]])
 		blocked = restaurant.create_order(
 			self.profile,
