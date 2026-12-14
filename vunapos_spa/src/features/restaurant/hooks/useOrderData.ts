@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useFrappePostCall } from "frappe-react-sdk";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { FrappeContext, useFrappePostCall } from "frappe-react-sdk";
 
 import {
   VunaApiError,
   getMenu,
+  getMenuStockBalances,
   getTableStatus,
   listRestaurantOrders,
   listRestaurantSessions,
@@ -11,6 +12,7 @@ import {
 } from "../../../services/vunaApi";
 import { deriveTableStatuses } from "../tableStatus";
 import type { MenuDTO } from "../types";
+import { subscribeMenuStock, updateMenuBalances } from "../menuStockRealtime";
 import { usePolledData } from "./usePolledData";
 import { useConfigurationRealtime } from "../../pos/hooks/useConfigurationRealtime";
 
@@ -87,6 +89,8 @@ export function useMenu(
   enabled = true
 ) {
   const call = useFrappePostCall(vunaMethods.getMenu);
+  const { call: balanceCall } = useFrappePostCall(vunaMethods.getMenuStockBalances);
+  const socket = useContext(FrappeContext)?.socket;
   const [revision, setRevision] = useState(0);
   useConfigurationRealtime(async (event) => {
     if (
@@ -115,11 +119,13 @@ export function useMenu(
     menu: MenuDTO | null;
     error: string | null;
     code: string | null;
+    loadedAt?: number;
   } | null>(null);
 
   useEffect(() => {
     if (!key || !posProfile || !serviceType) return undefined;
     let active = true;
+    let unsubscribe: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const fetchMenu = (background: boolean) => void getMenu(call.call, {
       pos_profile: posProfile,
@@ -129,7 +135,26 @@ export function useMenu(
       price_list: priceList,
     })
       .then((menu) => {
-        if (active) setResult({ key, menu, error: null, code: null });
+        if (!active) return;
+        unsubscribe?.();
+        setResult({ key, menu, error: null, code: null, loadedAt: Date.now() });
+        const snapshot = menu.stock_snapshot;
+        const mapping = snapshot?.mapping_revision;
+        if (!socket || !snapshot || !mapping || snapshot.version !== 1) return;
+        const apply = (ids: string[], reply: Parameters<typeof updateMenuBalances>[2]) =>
+          setResult(prev => prev?.key === key && prev.menu?.stock_snapshot?.mapping_revision === mapping
+            ? { ...prev, menu: updateMenuBalances(prev.menu, ids, reply) } : prev);
+        unsubscribe = subscribeMenuStock(socket, snapshot,
+          ids => getMenuStockBalances(balanceCall, posProfile, mapping, ids), apply,
+          (error, ids) => {
+            if (error instanceof VunaApiError && error.code === "MENU_STOCK_MAPPING_EXPIRED") {
+              unsubscribe?.();
+              setRevision(value => value + 1);
+            } else {
+              // Unconfirmed balances fall back to the existing server-side cart check.
+              apply(ids, { mapping_revision: mapping, expires: snapshot.expires, balances: {} });
+            }
+          });
       })
       .catch((error: unknown) => {
         if (!active || background) return;
@@ -148,9 +173,10 @@ export function useMenu(
     fetchMenu(false);
     return () => {
       active = false;
+      unsubscribe?.();
       clearTimeout(timer);
     };
-  }, [call.call, key, posProfile, serviceType, table, customer, priceList]);
+  }, [call.call, balanceCall, socket, key, posProfile, serviceType, table, customer, priceList]);
 
   const reload = useCallback(() => setRevision((current) => current + 1), []);
   const current = result?.key === key ? result : null;
@@ -162,7 +188,7 @@ export function useMenu(
       Math.min(expiresAfter * 1000, 2_147_000_000)
     );
     return () => window.clearTimeout(timer);
-  }, [expiresAfter, current?.menu, reload]);
+  }, [expiresAfter, current?.loadedAt, reload]);
   return {
     menu: current?.menu ?? null,
     error: current?.error ?? null,

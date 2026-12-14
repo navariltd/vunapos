@@ -1,7 +1,7 @@
 // Advisory only. Never use a client result to place or reserve an order.
 type Parts = Record<string, number>;
 export type StockSnapshot = {
-  version: number; expires: number; balances: Parts;
+  version: number; mapping_revision?: string; expires: number; balances: Parts;
   items: Record<string, { units: Parts; base: Parts; options: Record<string, Record<string, Parts>>;
     limits: Record<string, [number, number]> }>;
 };

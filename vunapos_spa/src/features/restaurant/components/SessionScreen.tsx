@@ -302,7 +302,9 @@ export function SessionScreen({
   const stockChanged = !!activeDraft && !Object.keys(activeDraft.kitchen_routing ?? {}).length &&
     checkRound(menu.menu?.stock_snapshot, activeDraft.unsent) === "short";
   useEffect(() => {
-    if (stockChanged) setError("Stock changed. Reduce the quantity in this round before placing the order.");
+    const message = "Stock changed. Reduce the quantity in this round before placing the order.";
+    if (stockChanged) setError(message);
+    else setErrorState(current => current === message ? null : current);
   }, [stockChanged, setError]);
   const visibleItems = useMemo(() => {
     return searchCatalogue((menu.menu?.items || []).filter(
