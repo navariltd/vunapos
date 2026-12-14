@@ -140,7 +140,7 @@ export function useMenu(
         setResult({ key, menu, error: null, code: null, loadedAt: Date.now() });
         const snapshot = menu.stock_snapshot;
         const mapping = snapshot?.mapping_revision;
-        if (!socket || !snapshot || !mapping || snapshot.version !== 1) return;
+        if (!socket || !snapshot || !mapping || snapshot.version !== 1 || !Object.keys(snapshot.balances).length) return;
         const apply = (ids: string[], reply: Parameters<typeof updateMenuBalances>[2]) =>
           setResult(prev => prev?.key === key && prev.menu?.stock_snapshot?.mapping_revision === mapping
             ? { ...prev, menu: updateMenuBalances(prev.menu, ids, reply) } : prev);
@@ -168,7 +168,8 @@ export function useMenu(
           code: error instanceof VunaApiError ? error.code || null : null,
         });
       }).finally(() => {
-        if (active) timer = setTimeout(() => fetchMenu(true), 45000);
+        // Legacy menus have no balance subscription and still need their original refresh.
+        if (active && !unsubscribe) timer = setTimeout(() => fetchMenu(true), 45000);
       });
     fetchMenu(false);
     return () => {

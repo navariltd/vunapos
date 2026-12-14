@@ -21,7 +21,10 @@ export function updateMenuBalances(
   const changed = new Set(
     ids.filter((id) => s.balances[id] !== reply.balances[id])
   );
-  const expires = Math.min(s.expires, reply.expires);
+  const requested = new Set(ids);
+  const coversSnapshot = Object.keys(s.balances).every(id => requested.has(id)) &&
+    ids.length > 0 && ids.every(id => Number.isFinite(reply.balances[id]));
+  const expires = coversSnapshot ? reply.expires : Math.min(s.expires, reply.expires);
   if (!changed.size && expires === s.expires) return menu;
   for (const id of changed) {
     if (Number.isFinite(reply.balances[id])) balances[id] = reply.balances[id];
@@ -94,8 +97,13 @@ export function subscribeMenuStock(
   socket.on(event, hint);
   socket.on("connect", catchUp);
   catchUp(); // Register this menu's visible pools and close the initial handoff gap.
+  const catchUpVisible = () => { if (!document.hidden) catchUp(); };
+  const interval = setInterval(catchUpVisible, 45000);
+  document.addEventListener("visibilitychange", catchUpVisible);
   return () => {
     active = false;
+    clearInterval(interval);
+    document.removeEventListener("visibilitychange", catchUpVisible);
     clearTimeout(timer);
     socket.off(event, hint);
     socket.off("connect", catchUp);

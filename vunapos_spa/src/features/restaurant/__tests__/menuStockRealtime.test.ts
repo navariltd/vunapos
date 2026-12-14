@@ -1,9 +1,24 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { subscribeMenuStock, updateMenuBalances } from "../menuStockRealtime";
 import { checkRound, type StockSnapshot } from "../stockSnapshot";
 import type { MenuDTO } from "../types";
 
 afterEach(() => vi.useRealTimers());
+
+it("catches a missed hint with a balance-only read and stops polling on disposal", async () => {
+  vi.useFakeTimers();
+  const reply = { mapping_revision: "r", expires: Date.now() + 60000, balances: { milk: 4 } };
+  const read = vi.fn(async () => reply);
+  const stop = subscribeMenuStock({ on: vi.fn(), off: vi.fn() }, {
+    version: 1, ...reply, items: {},
+  }, read, vi.fn(), vi.fn());
+  await vi.advanceTimersByTimeAsync(45100);
+  expect(read.mock.calls).toEqual([[["milk"]], [["milk"]]]);
+  stop();
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
 
 it("rechecks an existing latte and its badge without replacing the menu or the cart", () => {
   const s: StockSnapshot = {
@@ -34,6 +49,9 @@ it("rechecks an existing latte and its badge without replacing the menu or the c
   expect(updated.items[0].recipe_available).toBe(false);
   expect(updated.items[1]).toBe(menu.items[1]);
   expect(updated.stock_snapshot?.expires).toBe(s.expires);
+  expect(updateMenuBalances(menu, ["milk","other"], {
+    ...reply, balances: {milk: 0, other: 10},
+  }).stock_snapshot?.expires).toBe(reply.expires);
   expect(
     updateMenuBalances(menu, ["milk"], { ...reply, mapping_revision: "old" })
   ).toBe(menu);
