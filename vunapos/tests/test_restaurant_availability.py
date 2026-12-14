@@ -62,7 +62,11 @@ class TestRestaurantAvailability(IntegrationTestCase):
 
 		def dish():
 			menu = get_menu(self.profile.name, service_type=service, query=self.item)
-			return next(row for row in menu["items"] if row["item_code"] == self.item)
+			row = next(row for row in menu["items"] if row["item_code"] == self.item)
+			snapshot = menu["stock_snapshot"]
+			(pool,) = snapshot["items"][self.item]["base"]
+			self.assertEqual(snapshot["balances"][pool] > 0, row["recipe_available"])
+			return row
 
 		self.assertTrue(dish()["recipe_available"])
 		bin_row = frappe.db.get_value(
@@ -73,6 +77,23 @@ class TestRestaurantAvailability(IntegrationTestCase):
 		)
 		frappe.db.set_value("Bin", bin_row.name, "reserved_stock", bin_row.actual_qty)
 		self.assertFalse(dish()["recipe_available"])
+
+	def test_snapshot_omits_recipes_without_bom_permission(self):
+		from vunapos.services.restaurant_stock_service import menu_stock_snapshot
+
+		item = {"item_code": self.item, "is_stock_item": 1, "is_qsr": True}
+		recipes = {self.item: ("private-bom", self.profile.warehouse, {self.ingredient: 1})}
+		has_permission = frappe.has_permission
+		with patch.object(
+			frappe,
+			"has_permission",
+			side_effect=lambda dt, *a, **kw: False if dt == "BOM" else has_permission(dt, *a, **kw),
+		):
+			snapshot = menu_stock_snapshot(self.profile, [item], {}, recipes)
+			self.assertEqual(snapshot["items"], {})
+			self.assertEqual(snapshot["balances"], {})
+		with patch.object(frappe, "has_permission", return_value=False):
+			self.assertIsNone(menu_stock_snapshot(self.profile, [item], {}, recipes))
 
 	def test_reason_expiry_and_station_location_are_validated(self):
 		with self.assertRaises(frappe.ValidationError):

@@ -112,6 +112,112 @@ def annotate_menu_recipe_stock(profile, items, floor):
 			balances.get((code, routed[recipe.item]), 0) + 0.000001 >= qty * factor / recipe.quantity
 			for code, qty in demand[recipe.name].items()
 		)
+	return {
+		r.item: (r.name, routed[r.item], {code: qty / r.quantity for code, qty in demand[r.name].items()})
+		for r in recipes
+		if r.name not in unsupported and demand[r.name] and r.quantity > 0
+	}
+
+
+def menu_stock_snapshot(profile, items, groups, recipes):
+	"""Only export balances and recipes visible to the cashier. Missing facts mean live validation."""
+	from time import time
+
+	from frappe.model import get_permitted_fields
+
+	if not frappe.has_permission("Bin", "read"):
+		return None
+	if not {"item_code", "warehouse", "actual_qty", "reserved_stock"}.issubset(get_permitted_fields("Bin")):
+		return None
+	allowed = set()
+	can_read_bom = frappe.has_permission("BOM", "read")
+	if (
+		recipes
+		and can_read_bom
+		and "quantity" in get_permitted_fields("BOM")
+		and frappe.get_meta("BOM").get_field("exploded_items").permlevel
+		in frappe.get_meta("BOM").get_permlevel_access()
+		and {"item_code", "stock_qty"}.issubset(get_permitted_fields("BOM Explosion Item", parenttype="BOM"))
+	):
+		allowed = set(
+			frappe.get_list(
+				"BOM",
+				filters={"name": ["in", [r[0] for r in recipes.values()]]},
+				pluck="name",
+				limit_page_length=0,
+			)
+		)
+	pools = {}
+	specs = {}
+
+	def pool(code, warehouse):
+		return pools.setdefault((code, warehouse), str(len(pools)))
+
+	for item in items:
+		code = item["item_code"]
+		if (
+			item.get("ordering_paused")
+			or item.get("has_variants")
+			or item.get("is_product_bundle")
+			or item.get("has_batch_no")
+			or item.get("has_serial_no")
+		):
+			continue
+		warehouse = profile.warehouse
+		base = {}
+		if item.get("is_qsr"):
+			recipe = recipes.get(code)
+			if not recipe or recipe[0] not in allowed:
+				continue
+			_, warehouse, parts = recipe
+			base = {pool(material, warehouse): qty for material, qty in parts.items()}
+		elif item.get("is_stock_item") and not item.get("allow_negative_stock"):
+			base[pool(code, warehouse)] = 1
+		units = {
+			row["uom"]: row["conversion_factor"]
+			for row in item.get("uoms") or []
+			if row.get("conversion_factor")
+		}
+		if item.get("stock_uom"):
+			units[item["stock_uom"]] = 1
+		if item.get("uom") and item.get("conversion_factor"):
+			units[item["uom"]] = item["conversion_factor"]
+		options = {}
+		required = {}
+		for group in groups.get(code, []):
+			required[group["name"]] = [group["min_selections"], group["max_selections"]]
+			options[group["name"]] = {}
+			for option in group["options"]:
+				if not option["available"] or option.get("tracked_addon"):
+					continue
+				parts = {}
+				if (
+					option["addon_item"]
+					and option.get("stock_addon")
+					and (item.get("is_qsr") or not option.get("negative_addon"))
+				):
+					if not option.get("stock_factor"):
+						continue
+					parts[pool(option["addon_item"], warehouse)] = (
+						option["addon_qty"] * option["stock_factor"]
+					)
+				options[group["name"]][option["name"]] = parts
+		specs[code] = {"units": units, "base": base, "options": options, "limits": required}
+	balances = {}
+	if pools:
+		for row in frappe.get_list(
+			"Bin",
+			filters={
+				"warehouse": ["in", list({wh for _, wh in pools if wh})],
+				"item_code": ["in", list({code for code, _ in pools})],
+			},
+			fields=["item_code", "warehouse", "actual_qty", "reserved_stock"],
+			limit_page_length=0,
+		):
+			key = pools.get((row.item_code, row.warehouse))
+			if key is not None and row.actual_qty is not None and row.reserved_stock is not None:
+				balances[key] = max(0, flt(row.actual_qty) - flt(row.reserved_stock))
+	return {"version": 1, "expires": int(time() * 1000) + 60000, "balances": balances, "items": specs}
 
 
 def validate_quantity_unit(qty, uom, item_code, dish=None, bom=None):

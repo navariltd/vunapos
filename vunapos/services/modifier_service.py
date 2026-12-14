@@ -254,6 +254,12 @@ def menu_modifier_groups(profile, menu, items, customer=None, price_list=None):
 						"label": option.option_label,
 						"addon_item": option.addon_item,
 						"addon_qty": flt(option.addon_qty) if option.addon_item else 0,
+						"stock_addon": bool(item.get("is_stock_item")),
+						"negative_addon": bool(item.get("allow_negative_stock")),
+						"tracked_addon": bool(item.get("has_batch_no") or item.get("has_serial_no")),
+						"stock_factor": 1
+						if uom == item.get("stock_uom")
+						else uom_row.get("conversion_factor"),
 						"uom": uom,
 						"rate": rate,
 						"item_tax": item.get("item_tax"),
