@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   Award,
   Check,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
+import { CheckoutSection } from "./CheckoutSection";
 import { checkoutShortcut } from "../checkoutShortcuts";
 import { useGatewayPaymentRealtime } from "../hooks/useGatewayPaymentRealtime";
 import { missingBankReference } from "../paymentReferences";
@@ -300,7 +302,7 @@ function CheckoutDialogContent({
   modesOfPayment,
   onClear,
   onApplyDeliveryCharge,
-  onClose,
+  onClose: onRequestClose,
   onConfirm,
   onHold,
   onAttachC2bGatewayPayment,
@@ -604,6 +606,12 @@ function CheckoutDialogContent({
     if (!amountMinor || amountMinor <= 0) return false;
     return !isSuccessfulGatewayLink(gatewayLinks[mode.mode_of_payment]);
   });
+  const exitBlocked = isSubmitting || Object.values(gatewayBusy).some(Boolean) ||
+    Object.values(gatewayLinks).some(link => isPendingGatewayLink(link) || (isSuccessfulGatewayLink(link) && !link?.consumed));
+  const onClose = () => {
+    if (exitBlocked) return;
+    onRequestClose();
+  };
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
@@ -612,12 +620,12 @@ function CheckoutDialogContent({
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
       isLoyaltySelectionValid &&
-      (!isCreditSale || dueDate >= today) &&
+      (!isCreditSale || (dueDate >= today && allocation.allocatedMinor === 0 && !exitBlocked)) &&
       (payableMinor === 0
         ? !allocation.hasInvalidAmount && allocation.allocatedMinor === 0
         : availableModes.length > 0 &&
           (isCreditSale
-            ? !allocation.hasInvalidAmount && !hasNonCashOverpayment
+            ? !allocation.hasInvalidAmount
             : canCompletePaymentAllocation(
                 allocation,
                 payableMinor,
@@ -683,10 +691,12 @@ function CheckoutDialogContent({
   const balanceMinor = Math.abs(allocation.remainingMinor);
   const paymentStatus = allocation.hasInvalidAmount
     ? "Invalid allocation"
+    : hasUnverifiedGatewayPayment
+      ? "Gateway verification required"
     : allocation.remainingMinor < 0
       ? (excessCollection ? "Overallocated" : "Change due")
       : allocation.remainingMinor === 0
-        ? "Fully paid"
+        ? "Fully allocated"
         : isCreditSale && allocation.allocatedMinor > 0
           ? "Deposit + credit"
           : isCreditSale
@@ -730,6 +740,7 @@ function CheckoutDialogContent({
     availableModes.reduce((sum, mode) => sum + (mode.mode_of_payment === name ? 0 :
       gatewayAmountMinor(mode.mode_of_payment)), 0));
   const openGatewayDialog = (mode: ModeOfPaymentDTO) => {
+    if (isCreditSale) return;
     if (!mode.payment_gateway) return;
     const currentLink = gatewayLinks[mode.mode_of_payment];
     const name = mode.mode_of_payment;
@@ -905,6 +916,11 @@ function CheckoutDialogContent({
     ) return;
     if (requiredFieldMissing) {
       showToast({ type: "error", message: `${requiredFieldMissing.label} is required before checkout.` });
+      requestAnimationFrame(() => {
+        const field = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("[aria-label]") || [])
+          .find(element => element.getAttribute("aria-label") === requiredFieldMissing.label);
+        field?.focus();
+      });
       return;
     }
     const missingReference = isSalesOrder && !showSalesOrderPayments ? undefined
@@ -935,7 +951,7 @@ function CheckoutDialogContent({
         }
       }
       await onConfirm(
-        isSalesOrder && !showSalesOrderPayments
+        isCreditSale || (isSalesOrder && !showSalesOrderPayments)
           ? []
           : buildPaymentInputs(availableModes, amounts, precision, referenceNumbers).map(
               (payment) => {
@@ -988,12 +1004,16 @@ function CheckoutDialogContent({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface lg:bg-black/30 lg:p-4">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Checkout" tabIndex={-1}
         onKeyDown={!isSubmitting && !activeGatewayMode ? checkoutShortcut : undefined}
-        inert={Boolean(activeGatewayMode)} className="flex h-[calc(100dvh-1rem)] max-h-[52rem] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-lg outline-none sm:h-[calc(100dvh-2rem)]">
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-outline-variant px-4 py-4 sm:px-6">
-          <div>
+        inert={Boolean(activeGatewayMode)} className="flex h-dvh w-full max-w-7xl flex-col overflow-hidden bg-surface outline-none lg:h-[calc(100dvh-2rem)] lg:max-h-[52rem] lg:rounded-lg lg:border lg:border-outline-variant lg:shadow-lg">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-outline-variant px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:px-6 lg:py-4">
+          <button type="button" onClick={onClose} disabled={exitBlocked} aria-label="Back to cart"
+            className="flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-surface-container disabled:opacity-50 lg:hidden">
+            <ArrowLeft className="size-5" />
+          </button>
+          <div className="min-w-0 flex-1">
             <h2 className="text-lg font-semibold text-on-surface">Checkout</h2>
             <p className="text-sm text-on-surface-variant">
               {isSalesOrder ? "Sales Order" : "Invoice"}{" "}
@@ -1002,26 +1022,28 @@ function CheckoutDialogContent({
           </div>
           <button
             type="button"
-            className="rounded-md p-2 hover:bg-surface-container"
+            className="hidden rounded-md p-2 hover:bg-surface-container lg:block"
             onClick={onClose}
             data-checkout-close aria-label="Close checkout" title="Close checkout (Esc)"
-            disabled={isSubmitting}
+            disabled={exitBlocked}
           >
             <X className="size-5" />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
-          <div className="grid min-h-full lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)] lg:divide-x lg:divide-outline-variant">
-            <section className="flex min-h-0 flex-col overflow-y-auto p-4 sm:p-6">
+          <div className="grid min-h-full content-start lg:h-full lg:min-h-0 lg:content-stretch lg:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)] lg:divide-x lg:divide-outline-variant">
+            <section className="flex min-h-0 flex-col p-4 lg:overflow-y-auto lg:p-6">
               {allowCreditSales && !isSalesOrder ? (
-                <div className="order-3 my-3 flex flex-wrap items-center gap-4 rounded-md bg-surface-container-low px-3 py-2">
+                <div className="order-3 my-1 flex min-h-11 flex-wrap items-center gap-2 py-1">
                   <div className="flex items-center gap-2 text-sm font-medium text-on-surface">
                     <button
                       type="button"
                       role="switch"
                       aria-checked={isCreditSale}
                       aria-label="Enable credit sale"
+                      disabled={isSubmitting || (!isCreditSale && exitBlocked)}
                       onClick={() => {
+                        if (isSubmitting || (!isCreditSale && exitBlocked)) return;
                         const credit = !isCreditSale;
                         setIsCreditSale(credit);
                         setAmounts(
@@ -1039,7 +1061,7 @@ function CheckoutDialogContent({
                               ),
                         );
                       }}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${isCreditSale ? "bg-secondary" : "bg-outline"}`}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${isCreditSale ? "bg-primary" : "bg-outline"}`}
                     >
                       <span
                         className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${isCreditSale ? "translate-x-5" : "translate-x-0.5"}`}
@@ -1078,6 +1100,9 @@ function CheckoutDialogContent({
                   </label>
                 </div>
               ) : null}
+              {(isWalkinCustomer || (allowDeliveryCharges && deliveryChargeItem) || configuredFields.length > 0) && (
+              <CheckoutSection title="Additional invoice details" forceOpen={Boolean(requiredFieldMissing || invalidPin || error)}
+                className="order-4 mb-4 border-b border-outline-variant lg:border-0">
               {isWalkinCustomer || (allowDeliveryCharges && deliveryChargeItem) ? (
                 <div className="order-4 mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {isWalkinCustomer ? (
@@ -1197,6 +1222,7 @@ function CheckoutDialogContent({
                   ))}
                 </div>
               ) : null}
+              </CheckoutSection>)}
               {activeWorkflow ? (
                 <div className="order-4 mb-4 rounded-md bg-primary/10 px-3 py-2 text-sm text-on-surface">
                   Workflow: <strong>{activeWorkflow.name}</strong>
@@ -1328,7 +1354,11 @@ function CheckoutDialogContent({
                   <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-primary">
                     Payment methods
                   </h3>
-                  <div className="mb-3 grid grid-cols-3 gap-2 [&>div]:p-2">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 lg:hidden">
+                    <p className="text-sm text-on-surface-variant">Total payable</p>
+                    <p className="text-xl font-semibold tabular-nums text-on-surface [overflow-wrap:anywhere]">{formatCurrency(payableMinor / scale, currency, precision)}</p>
+                  </div>
+                  <div className="mb-2 grid grid-cols-2 gap-2 lg:grid-cols-3 [&>div]:min-w-0 [&>div]:p-1 lg:[&>div]:p-2 max-lg:[&>div]:bg-transparent max-lg:[&_p]:text-xs">
                     <PaymentSummary
                       label="Allocated"
                       value={formatCurrency(
@@ -1352,14 +1382,15 @@ function CheckoutDialogContent({
                           !isCreditSale)
                       }
                     />
-                    <PaymentSummary
-                      label="Status"
-                      value={paymentStatus}
-                      invalid={!isPayable && !hasUnverifiedGatewayPayment}
-                      compact
-                    />
+                    <div className={`col-span-full lg:col-span-1 ${paymentStatus === "Fully allocated" ? "hidden lg:block" : ""}`}>
+                      {paymentStatus !== "Fully allocated" && <p role="status" className={`text-sm lg:hidden ${hasUnverifiedGatewayPayment ? "text-warning" : "text-on-surface-variant"}`}>{paymentStatus}</p>}
+                      <div className="hidden lg:block"><PaymentSummary
+                        label="Status" value={paymentStatus}
+                        invalid={!isPayable && !hasUnverifiedGatewayPayment} compact
+                      /></div>
+                    </div>
                   </div>
-                  <div className="my-3 h-64 max-h-64 shrink-0 overflow-y-auto rounded-md bg-surface-container-low/70 px-2 shadow-sm lg:h-72 lg:max-h-72">
+                  <fieldset disabled={isCreditSale} className={`my-3 min-w-0 shrink-0 border-0 p-0 lg:h-72 lg:max-h-72 lg:overflow-y-auto lg:rounded-md lg:bg-surface-container-low/70 lg:px-2 ${isCreditSale ? "opacity-50" : ""}`}>
                     <div aria-hidden="true" className={`sticky top-0 z-10 hidden gap-2 bg-surface-container-low px-1 py-2 text-xs font-medium text-on-surface-variant md:grid ${paymentColumns}`}>
                       <span>Amount</span>
                       {showReferenceColumn ? <span>Reference No</span> : null}
@@ -1376,17 +1407,19 @@ function CheckoutDialogContent({
                       return (
                         <div
                           key={mode.mode_of_payment}
-                          className={`grid grid-cols-1 items-start gap-2 border-b border-outline-variant/40 py-2 last:border-b-0 sm:py-3 ${paymentColumns}`}
+                          className={`grid grid-cols-[minmax(0,7fr)_minmax(0,3fr)] items-start gap-2 border-b border-outline-variant/40 py-2 last:border-b-0 sm:py-3 ${paymentColumns}`}
                         >
                           <div className="order-1 relative">
+                            <span className="pointer-events-none absolute -top-2 left-2 max-w-[90%] truncate bg-surface px-1 text-xs text-on-surface-variant">{mode.mode_of_payment}</span>
                             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-on-surface-variant">
                               {currency}
                             </span>
                             <input
                               aria-label={`${mode.mode_of_payment} amount`}
+                              disabled={isCreditSale}
                               data-checkout-payment={!isGatewayControlled ? shortcut : undefined}
                               aria-keyshortcuts={!isGatewayControlled ? shortcut : undefined}
-                              className={`h-touch w-full rounded-md border border-outline-variant bg-surface pl-12 pr-3 text-left text-sm ${isGatewayControlled ? "cursor-pointer" : ""}`}
+                              className={`h-touch w-full rounded-md border border-outline-variant bg-surface pl-12 pr-3 text-right text-sm md:text-left ${isGatewayControlled ? "cursor-pointer" : ""}`}
                               inputMode="decimal"
                               placeholder={minorUnitsToInput(0, precision)}
                               readOnly={isGatewayControlled}
@@ -1434,7 +1467,7 @@ function CheckoutDialogContent({
                           </div>
                           {requireReference && !isGatewayControlled && mode.requires_reference &&
                           (parsePaymentAmount(amount, precision) || 0) > 0 ? (
-                            <div className="order-2 min-w-0">
+                            <div className="order-4 col-span-2 min-w-0 md:order-2 md:col-span-1">
                               <label htmlFor={`${referenceId}-${encodeURIComponent(mode.mode_of_payment)}`} className="mb-1 block text-xs font-medium text-on-surface-variant md:sr-only">
                                 Reference No {requireReference ? "*" : "(optional)"}
                               </label>
@@ -1457,10 +1490,13 @@ function CheckoutDialogContent({
                           <button
                             type="button"
                             aria-pressed={isAllocated}
+                            disabled={isCreditSale}
+                            aria-label={isGatewayControlled ? `Verify ${mode.mode_of_payment}` : `Allocate all to ${mode.mode_of_payment}`}
                             data-checkout-payment={isGatewayControlled ? shortcut : undefined}
                             aria-keyshortcuts={isGatewayControlled ? shortcut : undefined}
-                            className={`order-3 inline-flex min-h-touch w-full min-w-0 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold shadow-sm transition-colors ${isAllocated ? "border-secondary bg-secondary text-on-secondary" : "border-transparent bg-surface-container-highest text-on-surface hover:bg-surface-container-high"}`}
+                            className={`order-3 inline-flex min-h-touch w-full min-w-0 items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-semibold transition-colors md:gap-2 md:px-3 md:text-sm ${isAllocated ? "border-primary bg-primary/10 text-primary" : "border-outline-variant bg-surface text-on-surface hover:bg-surface-container"}`}
                             onClick={() => {
+                              if (isCreditSale) return;
                               if (isGatewayControlled) {
                                 openGatewayDialog(mode);
                                 return;
@@ -1478,22 +1514,15 @@ function CheckoutDialogContent({
                               });
                             }}
                           >
-                            {isAllocated ? (
-                              <Check aria-hidden="true" className="size-4 shrink-0" />
-                            ) : null}
-                            <span className="min-w-0 [overflow-wrap:anywhere]">
-                              {mode.mode_of_payment}
-                              {mode.default ? <small className="block text-xs font-normal">Default</small> : null}
-                            </span>
-                            {shortcut && <kbd aria-hidden="true" className="shrink-0 rounded border border-current/25 px-1 text-xs font-normal">{shortcut}</kbd>}
+                            <Check aria-hidden="true" className="size-5 shrink-0" />
                           </button>
-                          {isGatewayControlled ? (
+                          {isGatewayControlled && (gatewayPaid || gatewayLink || gatewayError) ? (
                             <div className={`order-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-on-surface-variant [overflow-wrap:anywhere] ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
-                              <span className={gatewayPaid ? "font-medium text-secondary" : undefined}>
+                              {gatewayPaid || gatewayLink ? <span className={gatewayPaid ? "font-medium text-secondary" : undefined}>
                                 {gatewayPaid
                                   ? "Verified gateway payment"
-                                  : gatewayLink ? `Gateway: ${gatewayLink.status}` : "Select payment mode to verify through the gateway."}
-                              </span>
+                                  : `Gateway: ${gatewayLink?.status}`}
+                              </span> : null}
                               {gatewayLink?.transaction_reference ? <span>Ref: {gatewayLink.transaction_reference}</span> : null}
                               {gatewayError ? (
                                 <span className="text-error">
@@ -1505,7 +1534,7 @@ function CheckoutDialogContent({
                         </div>
                       );
                     })}
-                  </div>
+                  </fieldset>
                   {hasUnverifiedGatewayPayment ? (
                     <div className="mt-2 flex gap-2 rounded-md border border-tertiary/40 bg-tertiary-container/30 p-2 text-xs text-on-tertiary-container">
                       <Smartphone className="size-4 shrink-0" /> Verify the
@@ -1532,15 +1561,6 @@ function CheckoutDialogContent({
                   payments cannot exceed the amount due.
                 </div>
               ) : null}
-              {/* {allocation.remainingMinor > 0 && isCreditSale ? (
-						<p className="text-sm text-on-surface-variant">
-							The outstanding balance will remain on the customer's account. Add a payment above only when taking a deposit.
-						</p>
-					) : allocation.remainingMinor > 0 && allowPartialPayment ? (
-						<p className="text-sm text-on-surface-variant">
-							Partial payment is enabled.
-						</p>
-					) : null} */}
               {error ? (
                 <div className="order-2 flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
                   <AlertCircle className="size-4 shrink-0" /> {error}
@@ -1567,43 +1587,44 @@ function CheckoutDialogContent({
             Finalising checkout… Please wait.
           </p>
         ) : null}
-        <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-3 py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
-          <Button
+        <div className={`grid shrink-0 grid-cols-2 items-center gap-2 border-t border-outline-variant px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-3 lg:py-3 xl:flex xl:px-6${hideCartActions ? " xl:justify-end" : ""}`}>
+          <div className="hidden lg:block"><Button
             variant="ghost"
             className="min-w-0 gap-2 px-2 text-xs xl:px-3 xl:text-sm"
             onClick={onClose}
             aria-keyshortcuts="Escape" title="Back (Esc)"
-            disabled={isSubmitting}
+            disabled={exitBlocked}
           >
             Back <kbd aria-hidden="true" className="text-xs opacity-75">Esc</kbd>
-          </Button>
+          </Button></div>
           {!hideCartActions ? <Button
-            variant="danger"
-            className="min-w-0 gap-1 px-2 text-xs xl:gap-2 xl:px-3 xl:text-sm"
+            variant="dangerOutline"
+            className="order-2 min-w-0 gap-1 px-2 text-sm lg:order-none xl:gap-2 xl:px-3"
             onClick={onClear}
             data-checkout-clear aria-keyshortcuts="Shift+Delete" title="Clear cart (Shift+Delete)"
-            disabled={isSubmitting}
+            disabled={exitBlocked}
           >
             <Trash2 className="size-4" /> Clear
-            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+Del</kbd>
+            <kbd aria-hidden="true" className="hidden whitespace-nowrap text-xs opacity-75 [@media(pointer:fine)]:inline">Shift+Del</kbd>
           </Button> : null}
           {!hideCartActions ? <Button
-            variant="ghost"
-            className="min-w-0 gap-1 px-2 text-xs bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3 xl:text-sm"
+            variant="outline"
+            className="order-1 min-w-0 gap-1 px-2 text-sm lg:order-none xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3"
             onClick={onHold}
             data-checkout-hold aria-keyshortcuts="Shift+F8" title="Hold sale (Shift+F8)"
-            disabled={isSubmitting}
+            disabled={exitBlocked}
           >
             <Pause className="size-4" /> Hold
-            <kbd aria-hidden="true" className="whitespace-nowrap text-xs opacity-75">Shift+F8</kbd>
+            <kbd aria-hidden="true" className="hidden whitespace-nowrap text-xs opacity-75 [@media(pointer:fine)]:inline">Shift+F8</kbd>
           </Button> : null}
           <Button
             disabled={!isPayable || isSubmitting || deliveryApplying}
+            className="order-3 col-span-2 w-full lg:order-none lg:col-span-1 lg:w-auto"
             onClick={confirmCheckout}
             data-checkout-complete aria-keyshortcuts="F8" title="F8 to focus, Enter to confirm"
           >
             <span className="sm:hidden">
-              {isSubmitting ? "Processing…" : isSalesOrder ? "Order" : "Complete"}
+              {isSubmitting ? "Processing…" : isSalesOrder ? "Create Sales Order" : "Complete sale"}
             </span>
             <span className="hidden sm:inline">
               {isSubmitting
@@ -1717,8 +1738,11 @@ function InvoiceSummary({
   const scale = currencyScale(precision);
   const taxes = invoice?.taxes || [];
   return (
-    <section className="flex flex-col bg-surface-container-low p-4 sm:p-6 lg:min-h-0">
-      <h3 className="font-semibold text-on-surface">Invoice summary</h3>
+    <CheckoutSection title="Invoice summary"
+      contentClassName="lg:!flex lg:flex-col"
+      subtitle={`${invoice?.customer_name || invoice?.customer || "Walk-in customer"} · ${invoice?.items?.length || 0} items`}
+      className="order-last mx-4 border-b border-outline-variant lg:m-0 lg:flex lg:min-h-0 lg:flex-col lg:border-0 lg:bg-surface-container-low lg:p-6">
+      <h3 className="hidden font-semibold text-on-surface lg:block">Invoice summary</h3>
       <div className="mt-4">
         <p className="text-xs text-on-surface-variant">Customer</p>
         <p className="font-medium text-on-surface">
@@ -1801,7 +1825,7 @@ function InvoiceSummary({
           strong
         />
       </div>
-    </section>
+    </CheckoutSection>
   );
 }
 
@@ -2155,7 +2179,7 @@ function SummaryRow({
       className={`flex justify-between gap-4 ${strong ? "font-semibold text-on-surface" : "text-on-surface-variant"}`}
     >
       <span>{label}</span>
-      <span className="text-on-surface">{value}</span>
+      <span className="min-w-0 text-right tabular-nums text-on-surface [overflow-wrap:anywhere]">{value}</span>
     </div>
   );
 }
@@ -2181,7 +2205,7 @@ function PaymentSummary({
         {label}
       </p>
       <p
-        className={`mt-1 whitespace-nowrap font-semibold ${compact ? "text-sm" : ""} ${invalid ? "text-on-error-container" : "text-on-surface"}`}
+        className={`mt-1 font-semibold tabular-nums [overflow-wrap:anywhere] ${compact ? "text-sm" : ""} ${invalid ? "text-on-error-container" : "text-on-surface"}`}
       >
         {value}
       </p>

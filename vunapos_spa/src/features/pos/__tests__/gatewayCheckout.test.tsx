@@ -24,7 +24,7 @@ async function setup(openGateway = true) {
     source_doctype: "KE Payment Request", status: "Pending", amount: 100 } as GatewayPaymentLinkDTO;
   const initiate = vi.fn(async ({ amount }: { amount: number }) => ({ ...pending, amount }));
   const attach = vi.fn(async () => ({ ...pending, source_doctype: "KE C2B Payment Register", status: "Paid" }));
-  await act(async () => root.render(<CheckoutDialog isOpen presentation={{
+  await act(async () => root.render(<CheckoutDialog isOpen allowCreditSales presentation={{
     invoice: { name: "TEST", doctype: "Sales Invoice", items: [], taxes: [], totals: { grand_total: 100 } } as unknown as InvoiceDTO,
     isSubmitting: false,
   }} modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }, { mode_of_payment: "Mobile", payment_gateway: "Gateway" }]}
@@ -104,7 +104,9 @@ it("submits the verified full gateway payment once, never while pending", async 
   expect(input.value).toBe("100.00");
   await act(async () => button("Send STK").click());
   expect(input.isConnected).toBe(false);
-  expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toContain("Waiting for payment confirmation");
+  expect(document.querySelector('[role="dialog"]:not([inert]) [role="status"]')?.textContent).toContain("Waiting for payment confirmation");
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Back to cart"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Enable credit sale"]')?.disabled).toBe(true);
   expect(button("Cancel request").disabled).toBe(false);
   expect(confirm).not.toHaveBeenCalled();
   const paid = { ...pending, status: "Paid" };
@@ -114,6 +116,27 @@ it("submits the verified full gateway payment once, never while pending", async 
   expect(confirm.mock.calls[0][0]).toEqual([expect.objectContaining({
     mode_of_payment: "Mobile", amount: 100, gateway_payment_link: pending.name,
   })]);
+});
+
+it("disables payments for credit sales and submits no checkout payment", async () => {
+  const { node, confirm, initiate } = await setup(false);
+  const credit = node.querySelector<HTMLButtonElement>('[aria-label="Enable credit sale"]')!;
+  const cash = node.querySelector<HTMLInputElement>('[aria-label="Cash amount"]')!;
+  const gateway = node.querySelector<HTMLButtonElement>('button[data-checkout-payment="F2"]')!;
+  await act(async () => credit.click());
+  expect(cash.disabled).toBe(true);
+  expect(cash.value).toBe("");
+  expect(gateway.disabled).toBe(true);
+  await act(async () => gateway.click());
+  expect(initiate).not.toHaveBeenCalled();
+  await act(async () => credit.click());
+  expect(cash.disabled).toBe(false);
+  expect(Number(cash.value.replace(/,/g, ""))).toBe(100);
+  await act(async () => credit.click());
+  await act(async () => node.querySelector<HTMLButtonElement>('[data-checkout-complete]')!.click());
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(confirm.mock.calls[0][0]).toEqual([]);
+  expect(confirm.mock.calls[0][2]).toBe(true);
 });
 
 it("completes a sale when a matching full C2B receipt is attached", async () => {
