@@ -84,8 +84,8 @@ export function ShiftFrame({
         )}
       </header>
       <div className="grow space-y-4 p-4 sm:space-y-6 sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex items-center justify-between gap-3 sm:flex-wrap">
+          <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
             <p className={`mt-1 text-on-surface-variant sm:mt-2 ${hideMobileDescription ? "hidden sm:block" : ""}`}>{description}</p>
           </div>
@@ -205,7 +205,7 @@ export function ShiftBalanceCard({
         className={`hidden size-5 sm:block ${kind === "Cash" ? "text-secondary" : kind === "Bank" ? "text-primary" : "text-on-surface-variant"}`}
       />
       <div className="contents break-words sm:block">
-        <p className="pointer-events-none relative z-[1] mx-2 -mb-2 self-start bg-surface px-1 text-xs font-medium text-on-surface-variant max-sm:group-focus-within/balance:text-primary sm:static sm:m-0 sm:bg-transparent sm:p-0 sm:text-sm sm:text-on-surface">{name}</p>
+        <p className="pointer-events-none relative z-[1] mx-2 -mb-2 self-start bg-surface px-1 text-xs font-bold sm:font-medium text-on-surface-variant max-sm:group-focus-within/balance:text-primary sm:static sm:m-0 sm:bg-transparent sm:p-0 sm:text-sm sm:text-on-surface">{name}</p>
         {type && type !== name && <p className="hidden text-xs text-on-surface-variant sm:block">{type}</p>}
         {detail && (
           <div className="order-last px-2 pt-1 text-xs text-on-surface-variant sm:p-0">{detail}</div>

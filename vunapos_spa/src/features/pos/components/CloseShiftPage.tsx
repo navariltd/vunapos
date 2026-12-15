@@ -415,9 +415,11 @@ export function ClosingShiftForm({
             cashier={preview.cashier_full_name || undefined}
             title="Close your shift"
             description="Confirm your counted amounts to end this shift."
+            hideMobileDescription
             back={
               <Button
                 variant="ghost"
+                className="max-sm:size-11 max-sm:shrink-0 max-sm:bg-transparent max-sm:p-0 max-sm:text-xl"
                 disabled={busy}
                 aria-label="Dismiss close shift"
                 onClick={dismiss}
@@ -426,13 +428,17 @@ export function ClosingShiftForm({
               </Button>
             }
             footer={
-              <Button
-                className="w-full"
-                disabled={busy || Boolean(blocker)}
-                onClick={handleClose}
-              >
-                {busy ? "Closing…" : "Close shift"}
-              </Button>
+              <div className="w-full space-y-2 sm:space-y-0">
+                <p id="shift-close-consequence" className="text-center text-xs text-on-surface-variant sm:hidden">This ends your shift.</p>
+                <Button
+                  className="w-full"
+                  aria-describedby="shift-close-consequence"
+                  disabled={busy || Boolean(blocker)}
+                  onClick={handleClose}
+                >
+                  {busy ? "Closing…" : "Close shift"}
+                </Button>
+              </div>
             }
           >
             <ShiftProfileField value={posProfile} />
@@ -506,18 +512,16 @@ export function ClosingShiftForm({
                     );
                   })}
                 </ShiftBalanceList>
-                <div className="flex flex-wrap justify-between gap-2 border-t border-outline-variant pt-3 tabular-nums">
-                  <strong>
-                    Total counted:{" "}
-                    {complete
-                      ? money(countedTotal, currency)
-                      : "Awaiting count"}
-                  </strong>
-                  <span>
-                    Difference:{" "}
-                    {complete ? money(countedTotal - expected, currency) : "—"}
-                  </span>
-                </div>
+                <dl className="grid gap-1 border-t border-outline-variant pt-3 tabular-nums sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
+                  <div className="flex justify-between gap-2 font-semibold">
+                    <dt>Total counted</dt>
+                    <dd className="min-w-0 break-words text-right">{complete ? money(countedTotal, currency) : "Awaiting count"}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt>Difference</dt>
+                    <dd className="min-w-0 break-words text-right">{complete ? money(countedTotal - expected, currency) : "—"}</dd>
+                  </div>
+                </dl>
               </div>
             ) : null}
           </ShiftFrame>
