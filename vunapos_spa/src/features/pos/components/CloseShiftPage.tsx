@@ -211,6 +211,7 @@ export function ClosingShiftForm({
             </Button>
             {preview && (
               <Button
+                className="shift-action"
                 disabled={Boolean(blocker) || busy}
                 onClick={() => {
                   setError("");
@@ -431,7 +432,7 @@ export function ClosingShiftForm({
               <div className="w-full space-y-2 sm:space-y-0">
                 <p id="shift-close-consequence" className="text-center text-xs text-on-surface-variant sm:hidden">This ends your shift.</p>
                 <Button
-                  className="w-full"
+                  className="shift-action w-full"
                   aria-describedby="shift-close-consequence"
                   disabled={busy || Boolean(blocker)}
                   onClick={handleClose}

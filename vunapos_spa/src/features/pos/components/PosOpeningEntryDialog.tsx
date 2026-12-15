@@ -147,7 +147,7 @@ export function OpeningShiftForm({
         footer={
           step === "form" && (
             <Button
-              className="w-full"
+              className="shift-action w-full"
               disabled={
                 !paymentMethods.length || !profileReady || profileSwitching
               }

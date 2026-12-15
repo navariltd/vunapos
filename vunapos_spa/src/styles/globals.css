@@ -28,6 +28,17 @@
   --color-secondary: #83d69d;
 }
 .shift-theme :is(input, select):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.shift-theme .shift-action {
+  --color-primary: #f58c54;
+  --color-primary-container: #fdd7c1;
+  --color-on-primary: #191b1d;
+  font-weight: 700;
+}
+:root[data-theme="dark"] .shift-theme .shift-action {
+  --color-primary: #c54514;
+  --color-primary-container: #96330e;
+  --color-on-primary: #ffffff;
+}
 
 /* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
 @theme {
