@@ -166,6 +166,7 @@ export type CustomerDetailsDTO = {
 };
 
 export type POSSessionDTO = {
+	cashier_full_name?: string | null;
 	has_opening_entry: boolean;
 	opening_entry: string | null;
 	opened_at?: string | null;
@@ -186,6 +187,7 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	cashier_full_name?: string | null;
 	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
 	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
 	name?: string;
@@ -259,6 +261,7 @@ export type BootstrapData = {
 	allow_delivery_charge_change?: boolean;
 	delivery_charge_item?: string | null;
 	allow_order_type_change?: boolean;
+	navigation_access?: { kitchen?: boolean; sales: boolean; customers: boolean; receive: boolean; history: boolean; reconcile: boolean };
 	allow_customer_management?: boolean;
 	allow_customer_creation?: boolean;
 	allow_customer_payments?: boolean;

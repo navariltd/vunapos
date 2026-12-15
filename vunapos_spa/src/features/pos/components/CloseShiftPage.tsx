@@ -5,8 +5,15 @@ import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import type { POSClosingPreviewDTO } from "../types";
 import { formatCurrency } from "../utils";
 import { Button } from "../../../components/ui/Button";
+import {
+  ShiftBalanceCard,
+  ShiftBalanceList,
+  ShiftFrame,
+  ShiftProfileField,
+  ShiftDialog,
+  ShiftMoneyInput,
+} from "./ShiftFrame";
 import { ShiftCashActions } from "./ShiftCashActions";
-import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
 import { cachePosSession } from "../../../lib/cacheEngine";
 import type { CachedPosSession } from "../../../lib/types";
 import {
@@ -119,6 +126,12 @@ export function ClosingShiftForm({
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  function dismiss() {
+    if (!busy) {
+      setConfirmOpen(false);
+      setError("");
+    }
+  }
   const countedAmount = (modeOfPayment: string, expectedAmount: number) =>
     amounts[modeOfPayment] ??
     (requireCount ? "" : formatAmountInput(expectedAmount));
@@ -128,7 +141,11 @@ export function ClosingShiftForm({
     : null;
 
   async function handleClose() {
-    if (!preview || blocker) return;
+    if (!preview || busy) return;
+    if (blocker || navigator.onLine === false) {
+      setError("Reconnect to the server before closing this shift.");
+      return;
+    }
     if (
       preview.payments.some(
         (row) =>
@@ -153,23 +170,7 @@ export function ClosingShiftForm({
       return;
     }
     setError("");
-    setConfirmOpen(true);
-  }
-
-  async function confirmClose() {
-    if (!preview) return;
-    setError("");
-    if (!reachable || navigator.onLine === false) {
-      setError("Reconnect to the server before closing this shift.");
-      return;
-    }
     try {
-      const closingBalances = preview.payments.map((row) => ({
-        mode_of_payment: row.mode_of_payment,
-        closing_amount: parseAmountInput(
-          countedAmount(row.mode_of_payment, row.expected_amount),
-        ),
-      }));
       await submitCounts(preview.opening_entry, closingBalances);
     } catch (err) {
       setError(
@@ -178,23 +179,62 @@ export function ClosingShiftForm({
     }
   }
 
+  const expected =
+    preview?.payments.reduce((sum, row) => sum + row.expected_amount, 0) ?? 0;
+  const counts =
+    preview?.payments.map((row) =>
+      countedAmount(row.mode_of_payment, row.expected_amount),
+    ) ?? [];
+  const complete = counts.every(
+    (raw) =>
+      raw.trim() &&
+      Number.isFinite(parseAmountInput(raw)) &&
+      parseAmountInput(raw) >= 0,
+  );
+  const countedTotal = counts.reduce(
+    (sum, raw) => sum + parseAmountInput(raw),
+    0,
+  );
   return (
-    <section className="h-full overflow-y-auto p-4 pb-[84px] lg:pb-4">
-      <div className="mx-auto max-w-4xl space-y-4">
-        <div className="flex items-center justify-between gap-3">
+    <section className="shift-theme h-full overflow-y-auto bg-background p-4 pb-[84px] lg:p-8">
+      <div inert={confirmOpen} className="mx-auto max-w-5xl space-y-5">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">Close POS Shift</h2>
+            <h1 className="text-2xl font-semibold">Shift overview</h1>
             <p className="text-sm text-on-surface-variant">
-              Reconcile the till and close {posProfile}.
+              {posProfile} · {preview?.opening_entry}
             </p>
           </div>
-          <Button onClick={onBack}>Back to POS</Button>
-        </div>
-
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={onBack}>
+              Back to POS
+            </Button>
+            {preview && (
+              <Button
+                className="shift-action"
+                disabled={Boolean(blocker) || busy}
+                onClick={() => {
+                  setError("");
+                  setConfirmOpen(true);
+                }}
+              >
+                Close shift
+              </Button>
+            )}
+          </div>
+        </header>
         {blocker || loadError || error ? (
-          <div className="flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container"
+          >
             <AlertCircle className="size-4 shrink-0" />
             {blocker || loadError || error}
+            {loadError && !preview && (
+              <Button variant="ghost" onClick={refresh}>
+                Retry
+              </Button>
+            )}
           </div>
         ) : null}
 
@@ -205,71 +245,36 @@ export function ClosingShiftForm({
         ) : null}
         {preview ? (
           <>
-            {preview.cash_drop_controls && <ShiftCashActions key={preview.opening_entry} preview={preview} controls={preview.cash_drop_controls} currency={currency} refresh={refresh} disabled={!reachable || busy} />}
-            {Boolean(preview.cash_drops?.length) && <p className="text-sm">Cash handed over: <strong>{money(preview.cash_drops!.reduce((total, row) => total + Number(row.amount), 0), currency)}</strong> · {preview.cash_drops!.length} handover(s). Already deducted from expected cash.</p>}
-            <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-              <h3 className="font-semibold">Payment reconciliation</h3>
-              <div className="mt-3 space-y-3">
-                {preview.payments.map((row) => {
-                  const rawAmount = countedAmount(
-                    row.mode_of_payment,
-                    row.expected_amount,
-                  );
-                  const counted = parseAmountInput(rawAmount);
-                  const difference =
-                    rawAmount?.trim() && Number.isFinite(counted)
-                      ? counted - row.expected_amount
-                      : null;
-                  return (
-                    <div
-                      key={row.mode_of_payment}
-                      className="grid items-center gap-2 rounded-md bg-surface p-3 sm:grid-cols-[1fr_1fr_1fr]"
-                    >
-                      <div>
-                        <p className="text-sm font-medium">
-                          {row.mode_of_payment}
-                        </p>
-                        <p className="text-xs text-on-surface-variant">
-                          Expected {money(row.expected_amount, currency)}
-                        </p>
-                      </div>
-                      <input
-                        inputMode="decimal"
-                        aria-label={row.mode_of_payment + " counted amount"}
-                        placeholder="Counted amount"
-                        value={rawAmount}
-                        onChange={(event) =>
-                          setAmounts((current) => ({
-                            ...current,
-                            [row.mode_of_payment]: requireCount
-                              ? event.target.value
-                              : formatAmountInput(event.target.value),
-                          }))
-                        }
-                        className="rounded-md border border-outline-variant bg-surface px-3 py-2 text-sm"
-                      />
-                      <p className="text-sm text-on-surface-variant">
-                        Difference:{" "}
-                        {difference === null
-                          ? "-"
-                          : money(difference, currency)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
+            {preview.cash_drop_controls && (
+              <ShiftCashActions
+                key={preview.opening_entry}
+                preview={preview}
+                controls={preview.cash_drop_controls}
+                currency={currency}
+                refresh={refresh}
+                disabled={!reachable || busy}
+              />
+            )}
+            {Boolean(preview.cash_drops?.length) && (
+              <p className="text-sm">
+                Cash handed over:{" "}
+                <strong>
+                  {money(
+                    preview.cash_drops!.reduce(
+                      (total, row) => total + Number(row.amount),
+                      0,
+                    ),
+                    currency,
+                  )}
+                </strong>{" "}
+                · {preview.cash_drops!.length} handover(s). Already deducted
+                from expected cash.
+              </p>
+            )}
+            <div>
               <Button variant="ghost" onClick={refresh}>
                 <RefreshCw className="mr-2 size-4" />
                 Refresh totals
-              </Button>
-              <Button
-                variant="danger"
-                disabled={Boolean(blocker) || busy}
-                onClick={handleClose}
-              >
-                {busy ? "Closing..." : "Close POS Shift"}
               </Button>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -403,72 +408,126 @@ export function ClosingShiftForm({
           </>
         ) : null}
       </div>
-      <ConfirmDialog
-        isOpen={confirmOpen}
-        title="Close this POS shift?"
-        description="Review the shift summary before closing. A new POS Opening Entry will be required before making another sale."
-        confirmLabel="Close POS Shift"
-        confirmDisabled={Boolean(blocker)}
-        danger
-        size="lg"
-        loading={busy}
-        onCancel={() => {
-          setConfirmOpen(false);
-          setError("");
-        }}
-        onConfirm={() => void confirmClose()}
-      >
-        {preview ? (
-          <div className="space-y-3 text-sm">
-            {blocker || error ? (
-              <div
-                role="alert"
-                className="flex gap-2 rounded-md border border-error bg-error-container p-3 text-on-error-container"
+      {confirmOpen && preview && (
+        <ShiftDialog label="Close your shift" onDismiss={dismiss}>
+          <ShiftFrame
+            compact
+            stickyFooter
+            cashier={preview.cashier_full_name || undefined}
+            title="Close your shift"
+            description="Confirm your counted amounts to end this shift."
+            hideMobileDescription
+            back={
+              <Button
+                variant="ghost"
+                className="max-sm:size-11 max-sm:shrink-0 max-sm:bg-transparent max-sm:p-0 max-sm:text-xl"
+                disabled={busy}
+                aria-label="Dismiss close shift"
+                onClick={dismiss}
               >
-                <AlertCircle className="size-4 shrink-0" />
-                <span>{blocker || error}</span>
+                ×
+              </Button>
+            }
+            footer={
+              <div className="w-full space-y-2 sm:space-y-0">
+                <p id="shift-close-consequence" className="text-center text-xs text-on-surface-variant sm:hidden">This ends your shift.</p>
+                <Button
+                  className="shift-action w-full"
+                  aria-describedby="shift-close-consequence"
+                  disabled={busy || Boolean(blocker)}
+                  onClick={handleClose}
+                >
+                  {busy ? "Closing…" : "Close shift"}
+                </Button>
+              </div>
+            }
+          >
+            <ShiftProfileField value={posProfile} />
+            {preview ? (
+              <div className="space-y-3 text-sm">
+                {blocker || error ? (
+                  <div
+                    role="alert"
+                    className="flex gap-2 rounded-md border border-error bg-error-container p-3 text-on-error-container"
+                  >
+                    <AlertCircle className="size-4 shrink-0" />
+                    <span>{blocker || error}</span>
+                  </div>
+                ) : null}
+                <h2 className="font-semibold">Closing balances</h2>
+                <ShiftBalanceList>
+                  {preview.payments.map((row) => {
+                    const rawAmount = countedAmount(
+                      row.mode_of_payment,
+                      row.expected_amount,
+                    );
+                    const counted = parseAmountInput(rawAmount);
+                    const difference =
+                      rawAmount?.trim() && Number.isFinite(counted)
+                        ? counted - row.expected_amount
+                        : null;
+                    return (
+                      <ShiftBalanceCard
+                        key={row.mode_of_payment}
+                        name={row.mode_of_payment}
+                        detail={
+                          <>
+                            Expected {money(row.expected_amount, currency)}
+                            <br className="hidden sm:block" /><span className="sm:hidden"> · </span>
+                            <span
+                              className={
+                                difference !== null &&
+                                Math.abs(difference) >= 0.005
+                                  ? "text-error"
+                                  : ""
+                              }
+                            >
+                              {difference === null
+                                ? "Awaiting count"
+                                : Math.abs(difference) < 0.005
+                                  ? "Matched"
+                                  : money(Math.abs(difference), currency) +
+                                    (difference < 0 ? " short" : " over")}
+                            </span>
+                          </>
+                        }
+                      >
+                        <ShiftMoneyInput
+                          fill
+                          disabled={busy}
+                          currency={currency}
+                          inputMode="decimal"
+                          aria-label={row.mode_of_payment + " counted amount"}
+                          placeholder="Counted amount"
+                          value={rawAmount}
+                          onChange={(event) =>
+                            setAmounts((current) => ({
+                              ...current,
+                              [row.mode_of_payment]: requireCount
+                                ? event.target.value
+                                : formatAmountInput(event.target.value),
+                            }))
+                          }
+                        />
+                      </ShiftBalanceCard>
+                    );
+                  })}
+                </ShiftBalanceList>
+                <dl className="grid gap-1 border-t border-outline-variant pt-3 tabular-nums sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
+                  <div className="flex justify-between gap-2 font-semibold">
+                    <dt>Total counted</dt>
+                    <dd className="min-w-0 break-words text-right">{complete ? money(countedTotal, currency) : "Awaiting count"}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt>Difference</dt>
+                    <dd className="min-w-0 break-words text-right">{complete ? money(countedTotal - expected, currency) : "—"}</dd>
+                  </div>
+                </dl>
               </div>
             ) : null}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <p className="text-xs text-on-surface-variant">Invoices</p>
-                <p className="font-semibold">{preview.invoice_count}</p>
-              </div>
-              <div>
-                <p className="text-xs text-on-surface-variant">Grand total</p>
-                <p className="font-semibold">
-                  {money(preview.grand_total, currency)}
-                </p>
-              </div>
-            </div>
-            <div className="border-t border-outline-variant pt-3">
-              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-on-surface-variant">
-                Counted amounts
-              </p>
-              {preview.payments.map((row) => {
-                const counted = parseAmountInput(
-                  countedAmount(row.mode_of_payment, row.expected_amount),
-                );
-                return (
-                  <div
-                    key={row.mode_of_payment}
-                    className="flex justify-between gap-3 py-1"
-                  >
-                    <span>{row.mode_of_payment}</span>
-                    <span className="text-right font-medium">
-                      {money(counted, currency)}{" "}
-                      <span className="text-xs font-normal text-on-surface-variant">
-                        ({money(counted - row.expected_amount, currency)}{" "}
-                        difference)
-                      </span>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-      </ConfirmDialog>
+          </ShiftFrame>
+        </ShiftDialog>
+      )}
     </section>
   );
 }

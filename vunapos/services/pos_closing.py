@@ -265,6 +265,7 @@ def _closing_summary(closing_entry):
 		"opening_entry": closing_entry.pos_opening_entry,
 		"pos_profile": closing_entry.pos_profile,
 		"cashier": closing_entry.user,
+		"cashier_full_name": frappe.get_cached_value("User", closing_entry.user, "full_name"),
 		"period_start_date": closing_entry.period_start_date,
 		"period_end_date": closing_entry.period_end_date,
 		"invoice_count": len(invoices),

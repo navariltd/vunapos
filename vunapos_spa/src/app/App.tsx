@@ -1,3 +1,5 @@
+import { resolveNavigation } from "../components/layout/navItems";
+import { profileNavigation } from "../components/layout/profileNavigation";
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
@@ -5,7 +7,7 @@ import { AppShell } from "../components/layout/AppShell";
 import type { OrderType } from "../components/layout/Header";
 import {
   useNavigationStore,
-  navigateToPosPage,
+  navigateToPosPage, replacePosPage,
 } from "../lib/stores/navigationStore";
 import { StockOperationsPage } from "../features/stock/StockOperationsPage";
 import { useStockAccess } from "../features/stock/useStockAccess";
@@ -66,7 +68,15 @@ function AuthenticatedApp() {
     value: OrderType;
   } | null>(null);
   const activePage = useNavigationStore((state) => state.activePage);
-  const { stock, stockScope } = useStockAccess(bootstrap.data);
+  const { stock, stockScope, loading: stockPending } = useStockAccess(bootstrap.data);
+  const features = {...profileNavigation(bootstrap.data), allowStockReceiving: Boolean(
+    stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry)};
+  const navigation = resolveNavigation(features, "Retail");
+  const denied = !!bootstrap.data && !navigation.allows(activePage);
+  const fallback = navigation.fallback;
+  useEffect(() => {
+    if (denied && !(activePage === "End Transit" && stockPending)) replacePosPage(fallback);
+  }, [denied, activePage, stockPending, fallback]);
   const [salesperson, setSalesperson] = useState<{
     name: string;
     displayName: string;
@@ -195,13 +205,7 @@ function AuthenticatedApp() {
         <AppShell
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
-          features={{
-            allowCustomerManagement: bootstrap.data?.allow_customer_management,
-            allowCustomerPayments: bootstrap.data?.allow_customer_payments,
-            allowStockReceiving: Boolean(
-              stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry
-            ),
-          }}
+          features={features}
           orderType={orderType}
           onOrderTypeChange={(value) => {
             setSelectedOrderType({ defaultOrderType, value });
@@ -214,7 +218,7 @@ function AuthenticatedApp() {
           salespersonLocked={salespersonLocked}
           onLockSalesperson={() => setSalespersonUnlocked(false)}
         >
-          {activePage === "End Transit" ? (
+          {denied ? <PosStartupLoading/> : activePage === "End Transit" ? (
             stock &&
             (stock.can_request || stock.can_receive || stock.can_view_requests || stock.can_view_entries || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (

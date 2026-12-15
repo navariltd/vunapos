@@ -1,3 +1,4 @@
+import { profileNavigation } from "../../../components/layout/profileNavigation";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import {
@@ -35,6 +36,7 @@ export function SharedRestaurantPages({
   bootstrap: BootstrapData;
 }) {
   const reachable = useConnectivityStore((s) => s.state === "reachable");
+  const navAccess = profileNavigation(bootstrap, Boolean(bootstrap.can_take_payment));
   const paymentModes =
     bootstrap.modes_of_payment || bootstrap.mode_of_payments || [];
   const startSale = (customer: CustomerDTO) => {
@@ -80,9 +82,9 @@ export function SharedRestaurantPages({
         posProfile={bootstrap.pos_profile}
         currency={bootstrap.currency}
         paymentModes={paymentModes}
-        allowHistory={bootstrap.allow_payment_history !== false}
-        allowReceive={Boolean(bootstrap.can_take_payment) && bootstrap.allow_customer_payments !== false}
-        allowReconciliation={Boolean(bootstrap.can_take_payment) && bootstrap.allow_payment_reconciliation !== false}
+        allowHistory={navAccess.history}
+        allowReceive={navAccess.receive}
+        allowReconciliation={navAccess.reconcile}
         isOnline={reachable && navigator.onLine !== false}
       />
     );

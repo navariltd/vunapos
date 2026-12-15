@@ -43,6 +43,7 @@ export function toBootstrapData(
     allow_delivery_charge_change: profile.allow_delivery_charge_change,
     delivery_charge_item: profile.delivery_charge_item,
     allow_order_type_change: profile.allow_order_type_change,
+    navigation_access: profile.navigation_access,
     allow_customer_management: profile.allow_customer_management,
     allow_customer_creation: profile.allow_customer_creation,
     allow_customer_payments: profile.allow_customer_payments,

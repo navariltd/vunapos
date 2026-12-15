@@ -722,7 +722,7 @@ export function StockEntryForm({
     schema?.header.some((f) => f.name === "items") &&
     ["qty", "item_code"].every((k) => schema?.row.some((f) => f.name === k));
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-5 p-5">
+    <main data-focused-workflow className="mx-auto w-full max-w-5xl space-y-5 p-5">
       <button
         type="button"
         onClick={close}

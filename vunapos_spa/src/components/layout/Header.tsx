@@ -8,6 +8,7 @@ export type OrderType = "Sales Invoice" | "Sales Order";
 
 type HeaderProps = {
   actions?: ReactNode;
+  navigationMenu?: ReactNode;
   allowOrderTypeChange?: boolean;
   orderType?: OrderType;
   onOrderTypeChange?: (orderType: OrderType) => void;
@@ -18,7 +19,7 @@ type HeaderProps = {
 };
 
 export function Header({
-  actions,
+  actions, navigationMenu,
   allowOrderTypeChange = true,
   orderType,
   onOrderTypeChange,
@@ -38,6 +39,7 @@ export function Header({
     <header className="sticky top-0 z-40 h-12 shrink-0 border-b border-outline-variant bg-surface px-2 sm:px-3">
       <div className="flex h-full items-center justify-between gap-3">
         <div className="flex shrink-0 items-center gap-2">
+          {navigationMenu}
           <a
             href="/desk"
             className="flex cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary"
@@ -55,7 +57,7 @@ export function Header({
           {actions}
           <button
             type="button"
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
+            className="hidden lg:flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
             onClick={() => navigateToPosPage("Profile")}
             aria-label="Open user profile"
             title="User profile"

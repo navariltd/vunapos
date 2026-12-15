@@ -1,5 +1,64 @@
 @import "tailwindcss";
 @source "../";
+:root { --nav-active: #c54514; --nav-selected: #fff4ed; }
+:root[data-theme="dark"] { --nav-active: #f58c54; --nav-selected: #382820; }
+.nav-link[aria-current="page"] { color: var(--nav-active); background: var(--nav-selected); }
+.workspace-drawer { inset: 0 auto 0 0; margin: 0; width: 84vw; max-width: 24rem; height: 100dvh;
+  max-height: none; overflow-y: auto; background: var(--color-surface); color: var(--color-on-surface);
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom)); }
+.workspace-drawer::backdrop { background: color-mix(in srgb, black 48%, transparent); }
+.workspace-desktop-sidebar { display: none; }
+@media (min-width: 64rem) { .workspace-desktop-sidebar { display: flex; } }
+.primary-nav { position: fixed; inset: auto 0 0; z-index: 40; display: flex; gap: .25rem;
+  background: var(--color-surface); border-top: 1px solid var(--color-outline-variant);
+  padding: .25rem max(.25rem, env(safe-area-inset-right)) max(.25rem, env(safe-area-inset-bottom)) max(.25rem, env(safe-area-inset-left)); }
+@media (min-width: 48rem) { .primary-nav { position: static; flex-direction: column; width: 5rem;
+  overflow-y: auto; border-top: 0; border-right: 1px solid var(--color-outline-variant); } }
+@media (min-width: 64rem) { .primary-nav { display: none; } }
+@media (max-width: 47.999rem) {
+  .kitchen-workspace { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .primary-nav ~ main .kitchen-workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+}
+body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow]) .workspace-nav { display: none; }
+
+/* Opt in by workflow; the rest of the POS keeps its current theme. */
+.shift-theme {
+  --color-surface: #ffffff;
+  --color-background: #f6f7f8;
+  --color-surface-container-low: #f6f7f8;
+  --color-on-surface: #191b1d;
+  --color-on-surface-variant: #656a70;
+  --color-outline-variant: #e5e7ea;
+  --color-primary: #c54514;
+  --color-primary-container: #96330e;
+  --color-on-primary: #ffffff;
+  --color-outline: var(--color-primary);
+  --color-secondary: #15803d;
+}
+:root[data-theme="dark"] .shift-theme {
+  --color-background: #181a1c;
+  --color-surface: #202225;
+  --color-surface-container-low: #292c30;
+  --color-outline-variant: #44484d;
+  --color-on-surface: #f6f7f8;
+  --color-on-surface-variant: #b8bdc2;
+  --color-primary: #f58c54;
+  --color-primary-container: #fdd7c1;
+  --color-on-primary: #191b1d;
+  --color-secondary: #83d69d;
+}
+.shift-theme :is(input, select):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.shift-theme .shift-action {
+  --color-primary: #f58c54;
+  --color-primary-container: #fdd7c1;
+  --color-on-primary: #191b1d;
+  font-weight: 700;
+}
+:root[data-theme="dark"] .shift-theme .shift-action {
+  --color-primary: #c54514;
+  --color-primary-container: #96330e;
+  --color-on-primary: #ffffff;
+}
 
 /* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
 @theme {

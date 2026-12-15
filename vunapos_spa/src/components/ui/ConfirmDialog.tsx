@@ -64,7 +64,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-description"
-        className={`flex w-full flex-col rounded-xl border border-outline-variant bg-surface shadow-xl ${size === "lg" ? "min-h-[28rem] max-w-2xl p-6" : "max-w-lg p-5"}`}
+        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-xl border border-outline-variant bg-surface shadow-xl ${size === "lg" ? "max-w-2xl p-6" : "max-w-lg p-5"}`}
       >
         <div className="flex items-start gap-3">
           <span
@@ -94,7 +94,7 @@ export function ConfirmDialog({
           </button>
         </div>
         {children ? (
-          <div className="mt-4 rounded-lg bg-surface-container-low p-4">
+          <div className="mt-4 min-h-0 overflow-y-auto rounded-lg bg-surface-container-low p-4">
             {children}
           </div>
         ) : null}

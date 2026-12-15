@@ -372,6 +372,8 @@ function Register({
         </div>
       ) : !session.ready ? (
         <OpeningShiftForm
+          cashier={session.cashier_full_name || undefined}
+          currency={profile.currency}
           embedded
           posProfile={profile.name}
           profiles={[profile]}

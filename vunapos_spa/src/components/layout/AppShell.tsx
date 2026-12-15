@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { NavigationMenu } from "./MobileNavigation";
 
 import { Header, type OrderType } from "./Header";
 import { BottomNav, Sidebar } from "./Sidebar";
@@ -43,6 +44,7 @@ export function AppShell({
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
       <Header
         actions={headerActions}
+        navigationMenu={<NavigationMenu features={features} mode={mode} onLock={salespersonPinEnabled && salesperson ? onLockSalesperson : undefined}/>}
         allowOrderTypeChange={allowOrderTypeChange}
         orderType={orderType}
         onOrderTypeChange={onOrderTypeChange}
@@ -60,11 +62,11 @@ export function AppShell({
           posProfile={posProfile}
           warehouse={warehouse}
         />
+        <BottomNav features={features} mode={mode} />
         <main className="min-h-0 min-w-0 flex-1 bg-surface p-0">
           {children}
         </main>
       </div>
-      <BottomNav features={features} mode={mode} />
     </div>
   );
 }

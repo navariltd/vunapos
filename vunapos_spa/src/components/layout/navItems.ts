@@ -1,4 +1,7 @@
 import {
+  Clock,
+  Package,
+  Wallet,
   ClipboardList,
   CookingPot,
   CreditCard,
@@ -20,6 +23,10 @@ export type NavItem = {
   title: string;
   icon: typeof Home;
   modes: PosMode[];
+  primary?: Partial<Record<PosMode, number>>;
+  desktop?: "footer" | "account";
+  mobile?: Partial<Pick<NavItem, "title" | "icon">>;
+  permitted?: (features: NavFeatureFlags, mode: PosMode) => boolean;
   // Pages that keep this item highlighted, e.g. the floor editor under Floor.
   activeFor?: POSPage[];
 };
@@ -32,14 +39,24 @@ export type NavFeatureFlags = {
   canTakePayment?: boolean;
   canManageShift?: boolean;
   kitchenOnly?: boolean;
+  canManageRestaurant?: boolean;
+  allowKitchen?: boolean;
+  allowSales?: boolean;
 };
 
 const items: NavItem[] = [
-  { label: "Home", title: "Home", icon: Home, modes: ["Retail", "Restaurant"] },
+  {
+    label: "Home",
+    title: "Home",
+    icon: Home,
+    primary: { Retail: 1, Restaurant: 1 },
+    modes: ["Retail", "Restaurant"],
+  },
   {
     label: "Floor",
     title: "Floor",
     icon: UtensilsCrossed,
+    desktop: "footer",
     modes: ["Restaurant"],
     activeFor: ["Floor Editor", "QR Codes"],
   },
@@ -48,55 +65,70 @@ const items: NavItem[] = [
     label: "Orders",
     title: "Open Orders",
     icon: ClipboardList,
+    primary: { Restaurant: 2 },
     modes: ["Restaurant"],
     activeFor: ["Order"],
   },
   {
     label: "Kitchen",
+    permitted: (f) => f.allowKitchen !== false,
     title: "Kitchen",
     icon: CookingPot,
+    primary: { Restaurant: 3 },
     modes: ["Restaurant"],
   },
   {
     label: "Invoices",
     title: "Sales History",
     icon: ReceiptText,
+    primary: { Retail: 2 },
+    mobile: { title: "Sales" },
+    permitted: (f) => f.allowSales !== false,
     modes: ["Retail", "Restaurant"],
   },
   {
     label: "Payments",
     title: "Payments",
     icon: CreditCard,
+    primary: { Retail: 3 },
+    mobile: { icon: Wallet },
+    permitted: (f) => f.allowCustomerPayments !== false,
     modes: ["Retail", "Restaurant"],
   },
   {
     label: "Customers",
     title: "Customers",
     icon: Users,
+    permitted: (f) => f.allowCustomerManagement !== false,
     modes: ["Retail", "Restaurant"],
   },
   {
     label: "End Transit",
     title: "Stock",
     icon: Truck,
+    primary: { Retail: 4 },
+    mobile: { icon: Package },
+    permitted: (f) => f.allowStockReceiving === true,
     modes: ["Retail", "Restaurant"],
   },
   {
     label: "Close Shift",
     title: "Close Shift",
     icon: LogOut,
+    primary: { Retail: 5, Restaurant: 4 },
+    mobile: { icon: Clock, title: "Shift" },
+    permitted: (f, mode) =>
+      mode === "Retail" || Boolean(f.canManageShift ?? f.canTakePayment),
+    modes: ["Retail", "Restaurant"],
+  },
+  {
+    label: "Profile",
+    title: "User profile",
+    icon: UserRound,
+    desktop: "account",
     modes: ["Retail", "Restaurant"],
   },
 ];
-
-// The retail bottom nav has no Profile entry. Restaurant mode adds one to keep
-// Profile reachable on small screens.
-const restaurantProfileItem: NavItem = {
-  label: "Profile",
-  title: "Profile",
-  icon: UserRound,
-  modes: ["Restaurant"],
-};
 
 export function isItemActive(item: NavItem, activePage: POSPage) {
   return (
@@ -104,48 +136,43 @@ export function isItemActive(item: NavItem, activePage: POSPage) {
   );
 }
 
-export function sidebarItems(
-  features?: NavFeatureFlags,
+export function resolveNavigation(
+  features: NavFeatureFlags = {},
   mode: PosMode = "Retail"
 ) {
-  return items.filter((item) => {
-    if (!item.modes.includes(mode)) return false;
-    if (mode === "Restaurant" && features?.kitchenOnly)
-      return item.label === "Kitchen";
-    if (item.label === "End Transit")
-      return features?.allowStockReceiving === true;
-    if (item.label === "Payments")
-      return features?.allowCustomerPayments !== false;
-    if (item.label === "Customers")
-      return features?.allowCustomerManagement !== false;
-    // Keep Close Shift in the same main-navigation position as retail.
-    if (mode === "Restaurant" && item.label === "Close Shift")
-      return Boolean(features?.canManageShift ?? features?.canTakePayment);
-    if (mode === "Restaurant" && item.label === "Floor") return false;
-    return true;
-  });
+  const allowed = items.filter(
+    (item) =>
+      item.modes.includes(mode) &&
+      (!features.kitchenOnly ||
+        mode !== "Restaurant" ||
+        item.label === "Kitchen" ||
+        item.label === "Profile") &&
+      (!item.permitted || item.permitted(features, mode))
+  );
+  const mobile = allowed.map((item) => ({ ...item, ...item.mobile }));
+  const primary = mobile
+    .filter((item) => item.primary?.[mode])
+    .sort((a, b) => a.primary![mode]! - b.primary![mode]!)
+    .slice(0, 5);
+  return {
+    sidebar: allowed.filter((item) => !item.desktop),
+    footer: allowed.filter((item) => item.desktop === "footer"),
+    primary,
+    secondary: [
+      ...mobile.filter((item) => !item.desktop),
+      ...mobile.filter((item) => item.desktop),
+    ].filter((item) => !primary.includes(item)),
+    allows: (page: POSPage) =>
+      ((page !== "QR Codes" && page !== "Floor Editor") ||
+        features.canManageRestaurant === true) &&
+      allowed.some((item) => isItemActive(item, page)),
+    fallback: primary[0]?.label ?? "Profile",
+  };
 }
-
-// Items at the bottom of the sidebar, just above the user card. Restaurant mode
-// keeps Floor available to everyone below Collapse.
-export function sidebarFooterItems(
-  features?: NavFeatureFlags,
-  mode: PosMode = "Retail"
-) {
-  if (features?.kitchenOnly) return [];
-  if (mode !== "Restaurant") return [];
-  return items.filter((item) => item.label === "Floor");
-}
-
-export function bottomNavItems(
-  features?: NavFeatureFlags,
-  mode: PosMode = "Retail"
-) {
-  if (mode !== "Restaurant") return sidebarItems(features, mode);
-  // The mobile renderer puts secondary entries in More when space is limited.
-  return [
-    ...sidebarItems(features, mode),
-    ...sidebarFooterItems(features, mode),
-    restaurantProfileItem,
-  ];
-}
+export const sidebarItems = (f?: NavFeatureFlags, m?: PosMode) =>
+  resolveNavigation(f, m).sidebar;
+export const sidebarFooterItems = (f?: NavFeatureFlags, m?: PosMode) =>
+  resolveNavigation(f, m).footer;
+export const mobileDestinations = resolveNavigation;
+export const bottomNavItems = (f?: NavFeatureFlags, m?: PosMode) =>
+  resolveNavigation(f, m).primary;

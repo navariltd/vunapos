@@ -43,6 +43,31 @@ def _restaurant_settings(profile):
 	}
 
 
+def navigation_access(invoice_mode, pos_mode):
+	"""Coarse UI capabilities only. Each API still checks the actual document."""
+	kitchen = False
+	if pos_mode == "Restaurant":
+		station = frappe.has_permission("Kitchen Station", "read")
+		ticket = frappe.has_permission("Kitchen Order Ticket", "read")
+		kitchen = bool(station and ticket)
+	customer = frappe.has_permission("Customer", "read")
+	invoice = frappe.has_permission(invoice_mode, "read")
+	order = frappe.has_permission("Sales Order", "read")
+	payment = frappe.has_permission("Payment Entry", "read")
+	create = frappe.has_permission("Payment Entry", "create")
+	submit = frappe.has_permission("Payment Entry", "submit")
+	account = frappe.has_permission("Account", "read")
+	write = frappe.has_permission("Payment Entry", "write")
+	return {
+		"kitchen": kitchen,
+		"customers": bool(customer),
+		"sales": bool(invoice or order),
+		"receive": bool(customer and create and submit),
+		"history": bool(payment),
+		"reconcile": bool(customer and invoice and payment and write and account),
+	}
+
+
 def profile_to_dict(profile, invoice_mode):
 	def enabled(fieldname):
 		value = profile.get(fieldname)
@@ -123,6 +148,7 @@ def profile_to_dict(profile, invoice_mode):
 		"item_prices_include_tax": bool(profile.get("vunapos_item_prices_include_tax")),
 		"default_order_type": default_order_type,
 		"pos_mode": pos_mode,
+		"navigation_access": navigation_access(invoice_mode, pos_mode),
 		"allow_service_items": bool(profile.get("vunapos_allow_service_items")),
 		"allow_delivery_charges": bool(profile.get("vunapos_allow_delivery_charges")),
 		"allow_delivery_charge_change": bool(profile.get("vunapos_allow_delivery_charge_change")),

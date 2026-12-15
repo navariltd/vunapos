@@ -138,7 +138,7 @@ export function KitchenPage({
     recoveryError = true;
   }
   return (
-    <section className="flex h-full min-h-0 flex-col overflow-y-auto p-4 pb-24 lg:pb-4">
+    <section className="kitchen-workspace flex h-full min-h-0 flex-col overflow-y-auto p-4">
       {(result.data?.stations || [])
         .filter((row) => !station || row.name === station)
         .map((row) => (

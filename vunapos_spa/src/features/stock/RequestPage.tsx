@@ -398,7 +398,7 @@ export function RequestPage({
     }
   };
   return (
-    <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-5 pb-24">
+    <div data-focused-workflow className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-5 pb-24">
       {fromStock && (
         <div className="flex items-center justify-between gap-3">
           <h1 className="font-semibold">New material request</h1>
