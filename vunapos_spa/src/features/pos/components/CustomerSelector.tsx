@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Plus, Search, X } from "lucide-react";
+import { ChevronDown, Plus, Search, UserRound, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import type { CustomerDTO } from "../types";
@@ -7,6 +7,8 @@ import { useCustomerSearch } from "../hooks/useCustomerSearch";
 import { CustomerCreateSheet } from "./CustomerCreateSheet";
 
 type CustomerSelectorProps = {
+  borderLabel?: string;
+  showIcon?: boolean;
   allowCreate?: boolean;
   onClear?: () => void;
   onSelect: (customer: CustomerDTO) => void;
@@ -15,6 +17,8 @@ type CustomerSelectorProps = {
 };
 
 export function CustomerSelector({
+  borderLabel,
+  showIcon = false,
   allowCreate = true,
   onClear,
   onSelect,
@@ -59,8 +63,10 @@ export function CustomerSelector({
   };
 
   return (
-    <div ref={selectorRef} className="relative">
+    <div ref={selectorRef} className={`relative ${borderLabel ? "mt-2" : ""}`}>
+      {borderLabel && <span className="pointer-events-none absolute -top-2 left-3 z-10 max-w-[90%] truncate bg-surface-container-low px-1 text-xs leading-4 text-on-surface-variant">{borderLabel}</span>}
       <div className="flex min-h-touch items-center rounded-md border border-outline-variant bg-surface-container-low">
+        {showIcon && <UserRound aria-hidden="true" className="ml-3 size-4 shrink-0 text-on-surface-variant" />}
         <button
           type="button"
           className="min-w-0 flex-1 px-3 py-2 text-left"

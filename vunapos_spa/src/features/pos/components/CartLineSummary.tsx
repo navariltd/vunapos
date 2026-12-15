@@ -75,8 +75,8 @@ export function CartLineSummary({
   };
 
   return (
-    <div className={expanded ? "bg-surface-container p-3" : "p-3"}>
-      <div className="flex items-start justify-between gap-3">
+    <div className="py-3">
+      <div className="flex items-start justify-between gap-1">
         <Title
           type={toggle ? "button" : undefined}
           className={`flex min-w-0 flex-1 items-start justify-between gap-3 text-left ${toggle ? "cursor-pointer rounded-sm focus-visible:outline-primary" : ""}`}
@@ -130,13 +130,13 @@ export function CartLineSummary({
           <Trash2 className="size-4" />
         </button>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 min-[600px]:gap-x-2">
         <div className="contents min-[600px]:flex min-[600px]:min-w-min min-[600px]:flex-1 min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:gap-2">
         <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
           <button
             type="button"
             disabled={itemDisabled || quantityLocked || item.qty <= 1}
-            className="flex size-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex h-11 w-8 min-[600px]:w-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty - 1), item.qty - 1);
               void updateQuantity(item.qty - 1);
@@ -150,7 +150,8 @@ export function CartLineSummary({
             aria-keyshortcuts={lastAdded && !quantityLocked && !itemDisabled ? "F4" : undefined}
             title={lastAdded && !quantityLocked && !itemDisabled ? "F4: Edit quantity · Enter: Apply · Esc: Cancel" : undefined}
             aria-label={`${item.item_name} quantity`}
-            className="h-11 w-[52px] min-[600px]:w-20 tabular-nums border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
+            className="h-11 w-9 appearance-none tabular-nums border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            style={{ width: `${Math.max(3.5, Math.min(10, quantity.length + 2))}ch` }}
             disabled={itemDisabled || quantityLocked}
             inputMode="decimal"
             min="0.000001"
@@ -175,7 +176,7 @@ export function CartLineSummary({
           <button
             type="button"
             disabled={itemDisabled || quantityLocked}
-            className="flex size-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex h-11 w-8 min-[600px]:w-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty + 1), item.qty + 1);
               void updateQuantity(item.qty + 1);

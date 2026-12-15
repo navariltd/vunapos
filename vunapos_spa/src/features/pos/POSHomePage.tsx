@@ -36,6 +36,7 @@ import {
   VunaApiError,
 } from "../../services/vunaApi";
 import { CartPanel } from "./components/CartPanel";
+import { CartHeader } from "./components/CartHeader";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { CustomersPage } from "../customers/CustomersPage";
@@ -1290,21 +1291,9 @@ export function POSHomePage({
             aria-label="Close cart"
           />
           <div className="absolute bottom-[env(safe-area-inset-bottom)] right-0 top-[env(safe-area-inset-top)] flex w-[min(88vw,32rem)] flex-col rounded-l-xl border border-outline-variant bg-surface">
-            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-outline-variant px-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-on-surface">
-                <ShoppingCart className="size-4 text-primary" />
-                Cart
-              </div>
-              <button
-                type="button"
-                className="flex h-touch w-touch items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
-                onClick={() => setIsCartOpen(false)}
-                aria-label="Close cart"
-              >
-                <X className="size-5" />
-              </button>
-            </div>
+            <CartHeader lines={cartInvoice?.items?.length || 0} onClose={() => setIsCartOpen(false)} />
             <CartPanel
+              showHeader={false}
               lastAddedLine={lastAddedLine}
               allowCustomerCreation={allowCustomerCreation}
               allowPriceListSwitching={

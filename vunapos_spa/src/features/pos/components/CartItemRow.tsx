@@ -10,6 +10,7 @@ import {
 
 import { CartLineSummary } from "./CartLineSummary";
 import { Button } from "../../../components/ui/Button";
+import { OutlinedField } from "../../../components/ui/OutlinedField";
 import type {
   BatchAllocationDTO,
   InvoiceItemDTO,
@@ -156,9 +157,7 @@ export function CartItemRow({
 
   return (
     <article
-      className={`overflow-hidden rounded-lg border bg-surface-container-low transition-colors ${
-        expanded ? "border-primary shadow-sm" : "border-outline-variant"
-      }`}
+      className="border-b border-outline-variant bg-surface"
     >
       <CartLineSummary item={item} lineId={lineId} expanded={expanded} disabled={disabled} currency={currency} lastAdded={lastAdded}
         onToggle={onToggle} onRemove={onRemove} onUpdateQty={onUpdateQty}
@@ -198,7 +197,7 @@ export function CartItemRow({
       {expanded && !item.is_free_item ? (
         <div
           id={`cart-item-details-${lineId}`}
-          className="space-y-4 border-t border-primary bg-surface-container-low p-4"
+          className="mb-3 space-y-3 rounded-lg bg-surface-container-low p-3"
         >
           {description ? (
             <p className="rounded-md bg-surface px-3 py-2 text-xs leading-5 text-on-surface-variant">
@@ -300,12 +299,9 @@ export function CartItemRow({
             onUpdate={(override) => onUpdatePricing(lineId, override)}
           />
           {item.pricing_override ? (
-            <div className="mt-3 rounded-md border border-tertiary bg-tertiary-container px-3 py-2 text-xs text-on-tertiary-container">
-              <span className="font-semibold">Manual price override:</span>{" "}
+            <div className="text-xs text-on-surface-variant">
+              Custom price ·{" "}
               {pricingOverrideLabel(item.pricing_override, currency)}
-              {item.pricing_override_by
-                ? ` · ${item.pricing_override_by}`
-                : " · current cashier"}
             </div>
           ) : item.pricing_rules ? (
             <div className="mt-3 rounded-md bg-secondary-container px-3 py-2 text-xs text-on-secondary-container">
@@ -353,18 +349,18 @@ export function CartItemRow({
             </div>
           ) : null}
           {isBatchTracked && !isSerialTracked ? (
-            <div className="overflow-hidden rounded-md border border-outline-variant bg-surface">
+            <div className="overflow-hidden border-t border-outline-variant">
               <button
                 type="button"
                 className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-surface-container"
                 onClick={() => setBatchExpanded((value) => !value)}
                 aria-expanded={batchExpanded}
               >
-                <span>
-                  <span className="block text-xs font-medium uppercase tracking-wide text-on-surface-variant">
-                    Batch allocation
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-on-surface">
+                    Batches
                   </span>
-                  <span className="mt-1 block text-xs text-on-surface-variant">
+                  <span className="text-xs text-on-surface-variant">
                     {item.batch_allocations?.length
                       ? `${item.batch_allocations.length} batch${
                           item.batch_allocations.length === 1 ? "" : "es"
@@ -437,20 +433,18 @@ function ItemNoteEditor({
     }
   };
   return (
-    <div className="overflow-hidden rounded-md border border-outline-variant bg-surface">
+    <div className="overflow-hidden border-t border-outline-variant">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-surface-container"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
       >
-        <span>
-          <span className="block text-xs font-medium uppercase tracking-wide text-on-surface-variant">
-            Item note
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs font-medium text-on-surface">
+            {note.trim() ? "Note" : "Add note"}
           </span>
-          <span className="mt-1 block max-w-72 truncate text-xs text-on-surface-variant">
-            {note.trim() || "No note added"}
-          </span>
+          {note.trim() ? <span className="max-w-72 truncate text-xs text-on-surface-variant">{note.trim()}</span> : null}
         </span>
         <ChevronDown
           className={`size-4 shrink-0 text-on-surface-variant transition-transform ${
@@ -653,6 +647,8 @@ function PricingEditor({
       setError("Enter a valid non-negative amount.");
       return;
     }
+    const current = type === "rate" ? item.rate : type === "discount_percentage" ? item.discount_percentage || 0 : item.discount_amount || 0;
+    if (value === Number(current)) return;
     setSaving(true);
     setError(null);
     try {
@@ -708,16 +704,16 @@ function PricingEditor({
   };
 
   return (
-    <div className="rounded-md border border-outline-variant bg-surface p-3">
+    <div className="space-y-2">
       <div className={taxRate > 0 ? "grid grid-cols-2 gap-3" : ""}>
         <PriceInput
           label={
             mixedTaxTreatment
-              ? "Selling rate (partly incl. tax)"
+              ? "Selling rate (partly incl.)"
               : taxInclusive
-              ? "Selling rate (incl. tax)"
+              ? "Selling rate (incl.)"
               : taxRate > 0
-              ? "Selling rate (excl. tax)"
+              ? "Selling rate (excl.)"
               : "Selling rate"
           }
           value={rate}
@@ -731,7 +727,7 @@ function PricingEditor({
           <ReadOnlyPrice
             label={
               mixedTaxTreatment || !taxInclusive
-                ? "Rate (incl. tax)"
+                ? "Rate (incl.)"
                 : "Base rate"
             }
             value={
@@ -741,7 +737,7 @@ function PricingEditor({
           />
         ) : null}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-2">
         <PriceInput
           label="Discount %"
           value={discountPercentage}
@@ -779,12 +775,11 @@ function ReadOnlyPrice({
 
 function ReadOnlyValue({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <span className="text-xs text-on-surface-variant">{label}</span>
-      <div className="mt-1 flex h-[34px] items-center justify-end rounded-md border border-outline-variant bg-surface-container px-2 text-[13px] text-on-surface-variant">
+    <OutlinedField label={label}>
+      <div className="flex min-h-10 items-center justify-end text-right text-[13px] tabular-nums text-on-surface-variant">
         {value}
       </div>
-    </div>
+    </OutlinedField>
   );
 }
 
@@ -808,26 +803,13 @@ function PriceInput({
   value: string;
 }) {
   return (
-    <div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-on-surface-variant">{label}</span>
-        {onReset ? (
-          <button
-            type="button"
-            className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
-            disabled={resetDisabled}
-            onClick={onReset}
-          >
-            Reset
-          </button>
-        ) : null}
-      </div>
+    <OutlinedField label={label}>
       <input
         aria-label={label}
-        className={`mt-1 h-[34px] w-full rounded-md border border-outline-variant px-2 text-right text-[13px] outline-none ${
+        className={`h-10 w-full min-w-0 border-0 bg-transparent px-1 text-right text-[13px] tabular-nums outline-none ${
           readOnly
-            ? "bg-surface-container text-on-surface-variant"
-            : "bg-surface focus:border-primary"
+            ? "text-on-surface-variant"
+            : "text-on-surface"
         }`}
         readOnly={readOnly}
         inputMode="decimal"
@@ -844,7 +826,8 @@ function PriceInput({
           if (event.key === "Enter" && !readOnly) event.currentTarget.blur();
         }}
       />
-    </div>
+      {onReset ? <button type="button" className="min-h-8 text-xs font-medium text-primary hover:underline disabled:opacity-50" disabled={resetDisabled} onClick={onReset}>Reset</button> : null}
+    </OutlinedField>
   );
 }
 
