@@ -6,6 +6,8 @@ Manufacture remains ERPNext's job; its Work Order reserves output to this order.
 """
 
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from math import isfinite
 
 import frappe
@@ -13,6 +15,18 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from vunapos.services.kitchen_service import fail, route_lines
+
+_round_recipes = ContextVar("vunapos_round_recipes", default=None)
+
+
+@contextmanager
+def round_recipe_scope():
+	"""Share only native BOM expansions between preflight and the submit hook."""
+	token = _round_recipes.set({})
+	try:
+		yield
+	finally:
+		_round_recipes.reset(token)
 
 
 def annotate_menu_recipe_stock(profile, items, floor):
@@ -286,6 +300,9 @@ def plan_stock(profile, lines):
 	from vunapos.services.invoice_service import _resolve_item_uom
 
 	demand, production, direct = defaultdict(float), [], []
+	recipes = _round_recipes.get()
+	if recipes is None:
+		recipes = {}  # standalone cart validation or later submission of a draft
 	for line in lines:
 		source = line.get("source") or line
 		item = frappe.get_cached_doc("Item", line.item_code)
@@ -299,7 +316,7 @@ def plan_stock(profile, lines):
 			frappe.get_cached_doc("Kitchen Station", line.routed_station) if line.routed_station else None
 		)
 		if station and not line.get("parent_line_id"):
-			bom = frappe.db.get_value(
+			bom_row = frappe.db.get_value(
 				"BOM",
 				{
 					"item": item.name,
@@ -308,15 +325,16 @@ def plan_stock(profile, lines):
 					"is_active": 1,
 					"docstatus": 1,
 				},
-				"name",
+				["name", "modified"],
 			)
-			if not item.is_stock_item or not bom:
+			if not item.is_stock_item or not bom_row:
 				fail(
 					"QSR_BOM_REQUIRED",
 					_("QSR item {0} needs an active, submitted default BOM and must be a stock item.").format(
 						item.item_name
 					),
 				)
+			bom, modified = bom_row
 			if not station.raw_material_warehouse:
 				fail(
 					"QSR_WAREHOUSE_REQUIRED",
@@ -327,9 +345,12 @@ def plan_stock(profile, lines):
 					"QSR_BOM_UNSUPPORTED",
 					_("QSR currently requires a BOM without semi-finished-goods tracking: {0}.").format(bom),
 				)
-			materials = get_bom_items_as_dict(
-				bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
-			)
+			key = (profile.company, bom, modified, qty)
+			if key not in recipes:
+				recipes[key] = get_bom_items_as_dict(
+					bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
+				)
+			materials = recipes[key]
 			# Native BOM expansion already excludes non-stock inputs. Keys can
 			# include operation identifiers; always aggregate by row.item_code.
 			stock_materials = [row for row in materials.values() if flt(row.qty) > 0]
