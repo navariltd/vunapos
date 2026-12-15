@@ -78,10 +78,8 @@ type CartPanelProps = {
     uom: string,
     conversionFactor: number
   ) => Promise<void>;
-  onAddItemUom?: (
+  onDuplicateItem?: (
     lineId: string,
-    uom: string,
-    conversionFactor: number,
   ) => Promise<void>;
   onUpdateSerialAllocations: (
     rowName: string,
@@ -133,7 +131,7 @@ export function CartPanel({
   onUpdateNote,
   onUpdateBatchAllocations,
   onUpdateUom,
-  onAddItemUom,
+  onDuplicateItem,
   onUpdateSerialAllocations,
   isOnline,
   posProfile,
@@ -200,14 +198,14 @@ export function CartPanel({
           isLoading={isCustomerLoyaltyLoading}
         />
         {customerAddressesLoading || customerAddresses.length ? (
-          <label className="mt-2 block text-sm font-medium text-on-surface">
-            Shipping address
+          <label className="relative mt-3 block text-sm font-medium text-on-surface min-[600px]:mt-2">
+            <span className="pointer-events-none absolute -top-2 left-3 z-10 max-w-[90%] truncate bg-surface px-1 text-xs font-normal leading-4 text-on-surface-variant min-[600px]:static min-[600px]:bg-transparent min-[600px]:p-0 min-[600px]:text-sm min-[600px]:font-medium min-[600px]:text-on-surface">Shipping address</span>
             <select
               aria-label="Shipping address"
               value={shippingAddressName}
               disabled={customerAddressesLoading}
               onChange={(event) => onSelectShippingAddress(event.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary"
+              className="h-11 w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary min-[600px]:mt-1 min-[600px]:h-10"
             >
               {customerAddresses.map((address) => (
                 <option key={address.name} value={address.name}>
@@ -255,14 +253,6 @@ export function CartPanel({
             // expanded item details should remain open while its pricing and
             // conversion factor are recalculated.
             const rowIdentity = getCartLineId(item);
-            const usedUoms = new Set(
-              items
-                .filter((row) => row.item_code === item.item_code)
-                .map((row) => row.uom || row.stock_uom || ""),
-            );
-            const additionalUoms = (item.uoms || []).filter(
-              (row) => row.uom && !usedUoms.has(row.uom),
-            );
             return (
               <div key={rowIdentity} data-cart-row-id={rowIdentity} data-last-added={rowIdentity === lastAddedLine ? true : undefined}>
                 <CartItemRow
@@ -274,7 +264,6 @@ export function CartPanel({
                   lastAdded={lastAddedLine === rowIdentity}
                   isOnline={isOnline}
                   item={item}
-                  additionalUoms={additionalUoms}
                   onLoadBatches={onLoadBatches}
                   onRemove={onRemoveItem}
                   onToggle={() =>
@@ -287,7 +276,7 @@ export function CartPanel({
                   onUpdateNote={onUpdateNote}
                   onUpdateBatchAllocations={onUpdateBatchAllocations}
                   onUpdateUom={onUpdateUom}
-                  onAddItemUom={onAddItemUom}
+                  onDuplicateItem={onDuplicateItem}
                   onUpdateSerialAllocations={onUpdateSerialAllocations}
                   warehouse={warehouse}
                 />

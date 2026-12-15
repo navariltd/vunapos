@@ -1258,7 +1258,7 @@ export function POSHomePage({
               cartActions.updateCartItemBatchAllocations
             }
             onUpdateUom={cartActions.updateCartItemUom}
-            onAddItemUom={cartActions.addCartItemUom}
+            onDuplicateItem={cartActions.duplicateCartItem}
             onUpdateSerialAllocations={
               cartActions.updateCartItemSerialAllocations
             }
@@ -1345,7 +1345,7 @@ export function POSHomePage({
                 cartActions.updateCartItemBatchAllocations
               }
               onUpdateUom={cartActions.updateCartItemUom}
-              onAddItemUom={cartActions.addCartItemUom}
+              onDuplicateItem={cartActions.duplicateCartItem}
               onUpdateSerialAllocations={
                 cartActions.updateCartItemSerialAllocations
               }

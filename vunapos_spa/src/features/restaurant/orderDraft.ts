@@ -191,6 +191,14 @@ export function addUnsentUom(draft: OrderDraft, sourceId: string, uom: string, n
 	return { ...draft, unsent: atTop ? [line, ...draft.unsent] : [...draft.unsent, line] };
 }
 
+export function duplicateUnsentLine(draft: OrderDraft, sourceId: string, newLineId: () => string, atTop: boolean): OrderDraft {
+	const source = draft.unsent.find(row => row.line_id === sourceId);
+	if (!source) throw new Error("This order line has changed. Review the cart.");
+	const line = { ...source, line_id: newLineId(), qty: 1, note: "", pricing_override: undefined,
+		batch_allocations: undefined, serial_allocations: undefined, trackingNeedsReview: false };
+	return { ...draft, unsent: atTop ? [line, ...draft.unsent] : [...draft.unsent, line] };
+}
+
 export function setUnsentNote(draft: OrderDraft, lineId: string, note: string): OrderDraft {
 	const value = note.slice(0, MAX_NOTE_LENGTH);
 	return { ...draft, unsent: draft.unsent.map((line) => (line.line_id === lineId ? { ...line, note: value } : line)) };

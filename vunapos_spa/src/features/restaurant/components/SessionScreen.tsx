@@ -41,7 +41,7 @@ import { tableSelectionRequired } from "../tableContext";
 import {
   addMenuItem,
   changeSellingUnit,
-  addUnsentUom,
+  duplicateUnsentLine,
   effectiveHeader,
   newOrderDraft,
   planSave,
@@ -1101,8 +1101,8 @@ export function SessionScreen({
           ),
         }));
       }}
-      onAddItemUom={(id, uom) => checkedEdit(current =>
-        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position !== "Bottom")
+      onDuplicateItem={(id) => checkedEdit(current =>
+        duplicateUnsentLine(current, id, newId, bootstrap.data?.new_item_position !== "Bottom")
       )}
       onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
       onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}

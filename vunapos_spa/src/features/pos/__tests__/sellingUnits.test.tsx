@@ -9,6 +9,7 @@ it("switches a collapsed cart line from its scanned unit without opening details
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
   const update = vi.fn(async () => {});
+  const updatePricing = vi.fn(async () => {});
   const toggle = vi.fn(),
     add = vi.fn();
   const item = {
@@ -18,6 +19,7 @@ it("switches a collapsed cart line from its scanned unit without opening details
     item_name: "Milk",
     qty: 1,
     rate: 100,
+    pricing_override: { type: "rate" as const, value: 100 },
     amount: 100,
     stock_uom: "Nos",
     uom: "Carton",
@@ -27,21 +29,21 @@ it("switches a collapsed cart line from its scanned unit without opening details
     ],
   };
   try {
-    const render = (units: typeof item.uoms) =>
+    const render = (units: typeof item.uoms, expanded = false) =>
       act(async () =>
         root.render(
           <CartItemRow
             item={{ ...item, uoms: units }}
-            expanded={false}
+            expanded={expanded}
             isOnline
             onUpdateUom={update}
-            onAddItemUom={add}
+            onDuplicateItem={add}
             onToggle={toggle}
             onRemove={vi.fn()}
             onLoadBatches={vi.fn()}
             onUpdateBatchAllocations={vi.fn()}
             onUpdateQty={vi.fn()}
-            onUpdatePricing={vi.fn()}
+            onUpdatePricing={updatePricing}
             onUpdateNote={vi.fn()}
             onUpdateSerialAllocations={vi.fn()}
           />
@@ -61,6 +63,16 @@ it("switches a collapsed cart line from its scanned unit without opening details
     await render([item.uoms[1]]);
     expect(node.querySelector("select")).toBeNull();
     expect(node.textContent).toContain("Selling unit: Carton");
+    await render([item.uoms[1]], true);
+    expect(node.textContent).not.toContain("Add UOM");
+    const duplicate = [...node.querySelectorAll("button")].find(button => button.textContent === "Duplicate line")!;
+    expect(duplicate).toBeDefined();
+    const reset = [...node.querySelectorAll("button")].find(button => button.textContent?.trim() === "Reset pricing")!;
+    expect(reset.parentElement).toBe(duplicate.parentElement?.parentElement);
+    await act(async () => reset.click());
+    expect(updatePricing).toHaveBeenCalledExactlyOnceWith("milk-line", undefined);
+    await act(async () => duplicate.click());
+    expect(add).toHaveBeenCalledExactlyOnceWith("milk-line");
   } finally {
     await act(async () => root.unmount());
     node.remove();

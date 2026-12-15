@@ -1,9 +1,9 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { UnitShortcutContext } from "../unitShortcutContext";
 import {
   AlertCircle,
   ChevronDown,
-  Plus,
+  Copy,
   RefreshCw,
   WandSparkles,
 } from "lucide-react";
@@ -22,11 +22,6 @@ import { formatCurrency } from "../utils";
 import { getCartLineId } from "../stores/cartStore";
 
 type CartItemRowProps = {
-  additionalUoms?: Array<{
-    uom: string;
-    conversion_factor: number;
-    rate?: number | null;
-  }>;
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
   currency?: string;
@@ -56,11 +51,7 @@ type CartItemRowProps = {
     uom: string,
     conversionFactor: number
   ) => Promise<void>;
-  onAddItemUom?: (
-    rowName: string,
-    uom: string,
-    conversionFactor: number
-  ) => Promise<void>;
+  onDuplicateItem?: (lineId: string) => Promise<void>;
   onUpdateSerialAllocations: (
     rowName: string,
     allocations: SerialAllocationDTO[]
@@ -77,7 +68,6 @@ function plainDescription(description?: string) {
 }
 
 export function CartItemRow({
-  additionalUoms = [],
   allowDiscountChange,
   allowRateChange,
   currency,
@@ -93,7 +83,7 @@ export function CartItemRow({
   onUpdatePricing,
   onUpdateNote,
   onUpdateUom,
-  onAddItemUom,
+  onDuplicateItem,
   onUpdateSerialAllocations,
   isOnline,
   warehouse,
@@ -101,8 +91,8 @@ export function CartItemRow({
   const lineId = getCartLineId(item);
   const [changingUom, setChangingUom] = useState(false);
   const [uomError, setUomError] = useState<string | null>(null);
-  const [addUomOpen, setAddUomOpen] = useState(false);
-  const [addUomError, setAddUomError] = useState<string | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [batchData, setBatchData] = useState<ItemBatchesDTO | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchExpanded, setBatchExpanded] = useState(false);
@@ -226,68 +216,21 @@ export function CartItemRow({
             </div>
           ) : null}
 
-          {additionalUoms.length > 0 && onAddItemUom && <div className="rounded-md border border-outline-variant bg-surface p-3">
-            <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={`flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${
-                    addUomOpen
-                      ? "border-primary bg-primary-container text-on-primary-container"
-                      : "border-outline-variant text-primary hover:border-primary hover:bg-primary-container"
-                  }`}
-                  disabled={itemDisabled}
-                  onClick={() => {
-                    setAddUomError(null);
-                    setAddUomOpen((value) => !value);
-                  }}
-                  aria-expanded={addUomOpen}
-                  aria-label="Add another selling UOM"
-                >
-                  <Plus className="size-3.5" />
-                  Add UOM
-                </button>
-            </div>
-                {addUomOpen ? (
-                  <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant pt-3">
-                    {additionalUoms.map((row) => (
-                      <button
-                        key={row.uom}
-                        type="button"
-                        className="cursor-pointer rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-xs font-medium text-on-surface hover:border-primary hover:bg-primary-container hover:text-on-primary-container"
-                        onClick={() => {
-                          setAddUomError(null);
-                          void onAddItemUom(
-                            lineId,
-                            row.uom,
-                            row.conversion_factor
-                          ).then(
-                            () => setAddUomOpen(false),
-                            (error: unknown) =>
-                              setAddUomError(
-                                error instanceof Error
-                                  ? error.message
-                                  : "Unable to add this UOM."
-                              )
-                          );
-                        }}
-                      >
-                        {row.uom} ({row.conversion_factor} {item.stock_uom})
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {addUomError ? (
-                  <p
-                    role="alert"
-                    className="mt-2 flex items-start gap-1.5 text-xs font-medium text-error"
-                  >
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{addUomError}</span>
-                  </p>
-                ) : null}
-          </div>}
-
           <PricingEditor
+            actions={onDuplicateItem ? <div>
+            <button type="button" disabled={itemDisabled || duplicating}
+              className="flex min-h-11 items-center gap-2 rounded-md px-2 text-sm text-on-surface hover:bg-surface-container disabled:opacity-50"
+              onClick={async () => {
+                setDuplicateError(null);
+                setDuplicating(true);
+                try { await onDuplicateItem(lineId); }
+                catch (error) { setDuplicateError(error instanceof Error ? error.message : "Unable to duplicate this line."); }
+                finally { setDuplicating(false); }
+              }}>
+              <Copy className="size-4" />{duplicating ? "Duplicating…" : "Duplicate line"}
+            </button>
+            {duplicateError ? <p role="alert" className="text-xs text-error">{duplicateError}</p> : null}
+          </div> : null}
             key={`${item.uom}-${item.rate}-${item.discount_percentage || 0}-${
               item.discount_amount || 0
             }`}
@@ -606,6 +549,7 @@ function SerialAllocationEditor({
 }
 
 function PricingEditor({
+  actions,
   allowDiscountChange,
   allowRateChange,
   currency,
@@ -613,6 +557,7 @@ function PricingEditor({
   item,
   onUpdate,
 }: {
+  actions?: ReactNode;
   allowDiscountChange: boolean;
   allowRateChange: boolean;
   currency?: string;
@@ -720,8 +665,6 @@ function PricingEditor({
           readOnly={!allowRateChange || disabled}
           onChange={setRate}
           onApply={() => apply("rate", rate)}
-          onReset={item.pricing_override ? () => void reset() : undefined}
-          resetDisabled={disabled || saving}
         />
         {taxRate > 0 ? (
           <ReadOnlyPrice
@@ -753,6 +696,15 @@ function PricingEditor({
           onChange={changeDiscountAmount}
           onApply={() => apply("discount_amount", discountAmount)}
         />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {item.pricing_override ? (
+          <button type="button" className="min-h-11 rounded-md px-2 text-sm text-on-surface hover:bg-surface-container disabled:opacity-50"
+            disabled={disabled || saving} onClick={() => void reset()}>
+            Reset pricing
+          </button>
+        ) : null}
+        {actions}
       </div>
       {error ? <p className="mt-2 text-xs text-error">{error}</p> : null}
     </div>
@@ -788,18 +740,14 @@ function PriceInput({
   max,
   onApply,
   onChange,
-  onReset,
   readOnly,
-  resetDisabled,
   value,
 }: {
   label: string;
   max?: number;
   onApply: () => void;
   onChange: (value: string) => void;
-  onReset?: () => void;
   readOnly?: boolean;
-  resetDisabled?: boolean;
   value: string;
 }) {
   return (
@@ -826,7 +774,6 @@ function PriceInput({
           if (event.key === "Enter" && !readOnly) event.currentTarget.blur();
         }}
       />
-      {onReset ? <button type="button" className="min-h-8 text-xs font-medium text-primary hover:underline disabled:opacity-50" disabled={resetDisabled} onClick={onReset}>Reset</button> : null}
     </OutlinedField>
   );
 }

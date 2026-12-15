@@ -225,11 +225,13 @@ function preservePricingOverrides(invoice: InvoiceDTO, sourceItems: InvoiceItemD
 			const exactIndex = sourceItems.findIndex((candidate, index) =>
 				unmatchedSourceIndexes.has(index)
 				&& candidate.item_code === item.item_code
+				&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item)
 				&& (candidate.uom || candidate.stock_uom) === (item.uom || item.stock_uom)
 				&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
 			);
 			const sourceIndex = exactIndex >= 0 ? exactIndex : sourceItems.findIndex((candidate, index) =>
-				unmatchedSourceIndexes.has(index) && candidate.item_code === item.item_code,
+				unmatchedSourceIndexes.has(index) && candidate.item_code === item.item_code
+				&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item),
 			);
 			const source = sourceIndex >= 0 ? sourceItems[sourceIndex] : undefined;
 			if (sourceIndex >= 0) unmatchedSourceIndexes.delete(sourceIndex);
@@ -260,11 +262,13 @@ function localizePreviewInvoice(
 		const matchingIndex = localItems.findIndex((candidate, index) =>
 			unmatchedLocalIndexes.has(index)
 			&& candidate.item_code === item.item_code
+			&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item)
 			&& (candidate.uom || candidate.stock_uom) === (item.uom || item.stock_uom)
 			&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
 		);
 		const fallbackIndex = matchingIndex >= 0 ? matchingIndex : localItems.findIndex((candidate, index) =>
-			unmatchedLocalIndexes.has(index) && candidate.item_code === item.item_code,
+			unmatchedLocalIndexes.has(index) && candidate.item_code === item.item_code
+			&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item),
 		);
 		if (fallbackIndex < 0) return undefined;
 		unmatchedLocalIndexes.delete(fallbackIndex);
@@ -317,17 +321,14 @@ function assembledToInvoiceDTO(
 	sourceItems: InvoiceItemDTO[],
 	sourceInvoice?: Pick<InvoiceDTO, "doctype" | "name">,
 ): InvoiceDTO {
-	const metadataFor = (item: AssembledInvoice["items"][number]) => sourceItems.find((candidate) =>
-		candidate.item_code === item.item_code
-		&& (candidate.uom || candidate.stock_uom) === (item.uom || candidate.stock_uom)
-		&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
-	) || sourceItems.find((candidate) => candidate.item_code === item.item_code);
+	// The local engine maps cart rows in order; item/UOM lookup would reuse
+	// the first duplicate's identity and pricing metadata for every copy.
 	return {
 		doctype: sourceInvoice?.doctype || "Sales Invoice",
 		name: sourceInvoice?.name || "Not invoiced yet",
 		docstatus: 0,
-		items: assembled.items.map((item) => {
-			const meta = metadataFor(item);
+		items: assembled.items.map((item, index) => {
+			const meta = sourceItems[index];
 			return {
 				row_name: meta?.row_name || item.item_code,
 				cart_line_id: meta?.cart_line_id || createCartLineId({
@@ -413,8 +414,10 @@ async function assembleLocalCart(items: InvoiceItemDTO[]): Promise<AssembledInvo
 	);
 	// Every override replaces the previous one. Never use the already-discounted
 	// selling rate as the base or sequential edits will compound discounts.
-	const rateByLine = new Map(items.map((row) => [
-		`${row.item_code}::${row.uom || row.stock_uom || ""}::${Number(row.conversion_factor || 1)}`,
+	const cart = items.map(row => ({ item_code: row.item_code, qty: row.qty, uom: row.uom,
+		conversion_factor: row.conversion_factor, pricing_override: row.pricing_override }));
+	const rateByLine = new Map<object, number>(items.map((row, index) => [
+		cart[index],
 		Number(
 			row.catalogue_pricing_rule?.preview_qty === row.qty
 				? row.catalogue_pricing_rule.rate
@@ -422,16 +425,8 @@ async function assembleLocalCart(items: InvoiceItemDTO[]): Promise<AssembledInvo
 		),
 	]));
 	return assembleInvoice({
-		cart: items.map((row) => ({
-			item_code: row.item_code,
-			qty: row.qty,
-			uom: row.uom,
-			conversion_factor: row.conversion_factor,
-			pricing_override: row.pricing_override,
-		})),
-		priceResolver: (code, line) => rateByLine.get(
-			`${code}::${line?.uom || ""}::${Number(line?.conversion_factor || 1)}`,
-		),
+		cart,
+		priceResolver: (_code, line) => line ? rateByLine.get(line) : undefined,
 		taxRows: taxTemplate?.taxes ?? [],
 		itemTaxResolver: (code) => {
 			const templateName = itemTaxTemplateByCode.get(code);
@@ -781,7 +776,7 @@ type CartActions = {
 	setSelectedCustomer: (customer: CustomerDTO | null | undefined) => void;
 	setTransactionOrderType: (orderType: "Sales Invoice" | "Sales Order") => void;
 	addCartItem: (item: ItemDTO, api: CartApi) => Promise<string | undefined>;
-	addCartItemUom: (lineId: string, uom: string, conversionFactor: number, api: CartApi) => Promise<void>;
+	duplicateCartItem: (lineId: string, api: CartApi) => Promise<void>;
 	scanBarcode: (barcode: string, api: CartApi) => Promise<ItemDTO>;
 	updateCartItemQty: (rowName: string, qty: number, api: CartApi) => Promise<void>;
 	updateCartItemUom: (rowName: string, uom: string, conversionFactor: number, api: CartApi) => Promise<void>;
@@ -1102,16 +1097,13 @@ export const useCartStore = create<CartStore>((set, get) => {
 					const itemConversionFactor = Number(itemForCart.conversion_factor || 1);
 					const existingItem = currentItems.find((row) =>
 						row.item_code === itemForCart.item_code
+						&& !row.is_free_item
 						&& (row.uom || row.stock_uom) === itemUom
 						&& Number(row.conversion_factor || 1) === itemConversionFactor,
 					);
 					const nextItems = existingItem
 						? currentItems.map((row) => {
-							if (
-								row.item_code === itemForCart.item_code
-								&& (row.uom || row.stock_uom) === itemUom
-								&& Number(row.conversion_factor || 1) === itemConversionFactor
-							) {
+							if (row === existingItem) {
 								return mergeScannedTracking(row, itemForCart);
 							}
 							return row;
@@ -1159,32 +1151,25 @@ export const useCartStore = create<CartStore>((set, get) => {
 			return initialUom.notice;
 		},
 
-		addCartItemUom: async (lineId, uom, conversionFactor, api) => {
+		duplicateCartItem: async (lineId, api) => {
 			const invoice = get().invoice;
-			if (!invoice || !(conversionFactor > 0)) return;
+			if (!invoice) return;
 			const sourceIndex = invoice.items.findIndex((item) => isCartLine(item, lineId));
 			if (sourceIndex < 0) return;
 			const source = invoice.items[sourceIndex];
-			if (invoice.items.some((item) =>
-				item.item_code === source.item_code
-				&& (item.uom || item.stock_uom) === uom,
-			)) {
-				throw new Error(`${source.item_name} is already in the cart using ${uom}.`);
-			}
+			if (source.is_free_item) throw new Error("Promotional free items cannot be duplicated.");
+			const uom = source.uom || source.stock_uom;
+			const conversionFactor = Number(source.conversion_factor || 1);
 
 			const oldFactor = Number(source.conversion_factor || 1);
 			const stockRate = Number(source.price_list_rate ?? source.rate) / oldFactor;
 			const configuredRate = source.uoms?.find((row) => row.uom === uom)?.rate;
 			const rate = configuredRate == null ? stockRate * conversionFactor : Number(configuredRate);
+			const duplicateId = createCartLineId(source);
 			const newItem: InvoiceItemDTO = {
 				...source,
-				row_name: `${source.item_code}::${uom}::${conversionFactor}`,
-				cart_line_id: createCartLineId({
-					item_code: source.item_code,
-					uom,
-					stock_uom: source.stock_uom,
-					conversion_factor: conversionFactor,
-				}),
+				row_name: duplicateId,
+				cart_line_id: duplicateId,
 				qty: 1,
 				uom,
 				conversion_factor: conversionFactor,
@@ -1194,6 +1179,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 				discount_percentage: 0,
 				discount_amount: 0,
 				pricing_rules: null,
+				catalogue_pricing_rule: undefined,
 				pricing_override: undefined,
 				pricing_override_audit: null,
 				pricing_override_by: null,

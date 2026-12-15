@@ -558,8 +558,28 @@ describe("updateCartItemQty", () => {
 	});
 });
 
-describe("addCartItemUom", () => {
-	it("adds an unused UOM as a clean, independent row", async () => {
+describe("duplicateCartItem", () => {
+	it("keeps duplicate identities through live previews and changes only one line on catalogue add", async () => {
+		useCartStore.getState().setDefaultCustomer(CUSTOMER);
+		const product = makeItem({ uom: "Nos", stock_uom: "Nos" });
+		await useCartStore.getState().addCartItem(product, makeApi());
+		const source = useCartStore.getState().invoice!.items[0];
+		await useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi());
+		const copy = useCartStore.getState().invoice!.items[1];
+		await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 3, makeApi());
+		expect(useCartStore.getState().invoice!.items.map(row => row.cart_line_id)).toEqual([source.cart_line_id, copy.cart_line_id]);
+		await useCartStore.getState().addCartItem(product, makeApi());
+		expect(useCartStore.getState().invoice!.items.map(row => row.qty)).toEqual([2, 3]);
+	});
+
+	it("validates combined stock before creating a copy", async () => {
+		await useCartStore.getState().addCartItem(makeItem({ is_stock_item: 1, actual_qty: 1 }), makeApi());
+		const source = useCartStore.getState().invoice!.items[0];
+		await expect(useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi())).rejects.toThrow();
+		expect(useCartStore.getState().invoice!.items).toHaveLength(1);
+	});
+
+	it("duplicates a clean independent row and changes only its selected unit", async () => {
 		const item = makeItem({
 			item_code: "F61",
 			item_name: "Dairy Joy 200ml",
@@ -578,7 +598,10 @@ describe("addCartItemUom", () => {
 		await useCartStore.getState().addCartItem(item, makeApi());
 		const carton = useCartStore.getState().invoice!.items[0];
 
-		await useCartStore.getState().addCartItemUom(carton.cart_line_id!, "Pcs", 1, makeApi());
+		await useCartStore.getState().duplicateCartItem(carton.cart_line_id!, makeApi());
+		const copy = useCartStore.getState().invoice!.items[1];
+		expect(copy.uom).toBe("Carton");
+		await useCartStore.getState().updateCartItemUom(copy.cart_line_id!, "Pcs", 1, makeApi());
 
 		const rows = useCartStore.getState().invoice!.items;
 		expect(rows).toHaveLength(2);
@@ -594,16 +617,20 @@ describe("addCartItemUom", () => {
 		expect(rows[0].cart_line_id).not.toBe(rows[1].cart_line_id);
 	});
 
-	it("refuses to add a UOM that already has a cart row", async () => {
+	it("keeps same-unit duplicates separate through quantity changes and removal", async () => {
 		await useCartStore.getState().addCartItem(makeItem({ uom: "Nos", stock_uom: "Nos" }), makeApi());
 		const row = useCartStore.getState().invoice!.items[0];
 
-		await expect(
-			useCartStore.getState().addCartItemUom(row.cart_line_id!, "Nos", 1, makeApi()),
-		).rejects.toThrow("already in the cart using Nos");
+		await useCartStore.getState().duplicateCartItem(row.cart_line_id!, makeApi());
+        const copy = useCartStore.getState().invoice!.items[1];
+        expect(copy.cart_line_id).not.toBe(row.cart_line_id);
+        await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 3, makeApi());
+        expect(useCartStore.getState().invoice!.items.map(item => item.qty)).toEqual([1, 3]);
+        await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 0, makeApi());
+        expect(useCartStore.getState().invoice!.items).toHaveLength(1);
 	});
 
-	it("places the additional UOM at the top when configured by the POS Profile", async () => {
+	it("places the duplicate at the top when configured by the POS Profile", async () => {
 		useCartStore.getState().setNewItemPosition("Top");
 		const item = makeItem({
 			item_code: "F61",
@@ -618,9 +645,10 @@ describe("addCartItemUom", () => {
 		await useCartStore.getState().addCartItem(item, makeApi());
 		const source = useCartStore.getState().invoice!.items[0];
 
-		await useCartStore.getState().addCartItemUom(source.cart_line_id!, "Pcs", 1, makeApi());
+		await useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi());
 
-		expect(useCartStore.getState().invoice!.items.map((row) => row.uom)).toEqual(["Pcs", "Carton"]);
+		expect(useCartStore.getState().invoice!.items.map((row) => row.uom)).toEqual(["Carton", "Carton"]);
+        expect(useCartStore.getState().invoice!.items[1].cart_line_id).toBe(source.cart_line_id);
 	});
 });
 
