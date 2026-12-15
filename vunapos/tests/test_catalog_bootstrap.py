@@ -5,8 +5,8 @@ from vunapos.api.pos import get_pos_bootstrap, ping
 from vunapos.tests.helpers import (
 	ensure_item_tax_template,
 	ensure_sales_tax_template,
-	ensure_test_item,
 	ensure_test_pos_profile,
+	ensure_test_stock_item,
 	set_invoice_mode,
 	set_profile_tax_template,
 )
@@ -20,9 +20,29 @@ class TestVunaPOSPing(IntegrationTestCase):
 
 
 class TestVunaPOSCatalogueBootstrap(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		# The initial catalogue is one bounded page. Don't depend on how many
+		# unrelated items older integration runs have left ahead of this one.
+		token = frappe.generate_hash(length=8)
+		group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": f"_Test Bootstrap {token}",
+				"parent_item_group": frappe.db.get_value("Item Group", {"lft": 1}, "name"),
+			}
+		).insert()
+		self.item_code = ensure_test_stock_item(f"_Test Bootstrap Item {token}")
+		frappe.db.set_value("Item", self.item_code, "item_group", group.name)
+		doc = frappe.copy_doc(frappe.get_doc("POS Profile", ensure_test_pos_profile()))
+		doc.set("__newname", f"_Test Bootstrap Till {token}")
+		doc.set("item_groups", [{"item_group": group.name}])
+		for row in doc.applicable_for_users:
+			row.default = 0
+		self.profile = doc.insert().name
+
 	def test_full_bootstrap_returns_online_dependency_set(self):
-		profile = ensure_test_pos_profile()
-		item_code = ensure_test_item()
+		profile, item_code = self.profile, self.item_code
 		set_invoice_mode("Sales Invoice")
 
 		response = get_pos_bootstrap(pos_profile=profile)
@@ -42,8 +62,7 @@ class TestVunaPOSCatalogueBootstrap(IntegrationTestCase):
 		self.assertNotIn("offline_session_ttl_hours", data)
 
 	def test_catalogue_exposes_item_tax_price_breakdown(self):
-		profile = ensure_test_pos_profile()
-		item_code = ensure_test_item()
+		profile, item_code = self.profile, self.item_code
 		item_tax_template = ensure_item_tax_template(item_code, rate=10)
 		previous = frappe.db.get_value("POS Profile", profile, "vunapos_item_prices_include_tax")
 		previous_tax_template = frappe.db.get_value("POS Profile", profile, "taxes_and_charges")

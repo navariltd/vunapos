@@ -1,4 +1,5 @@
 import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
+import { checkRound } from "../stockSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartPanel } from "../../pos/components/CartPanel";
@@ -298,6 +299,13 @@ export function SessionScreen({
   );
   const invoice = pricing.invoice;
   const checkedPrices = useRef(new WeakMap<OrderDraft, InvoiceDTO>());
+  const stockChanged = !!activeDraft && !Object.keys(activeDraft.kitchen_routing ?? {}).length &&
+    checkRound(menu.menu?.stock_snapshot, activeDraft.unsent) === "short";
+  useEffect(() => {
+    const message = "Stock changed. Reduce the quantity in this round before placing the order.";
+    if (stockChanged) setError(message);
+    else setErrorState(current => current === message ? null : current);
+  }, [stockChanged, setError]);
   const visibleItems = useMemo(() => {
     return searchCatalogue((menu.menu?.items || []).filter(
       (item) => !category || item.menu_category === category
@@ -336,12 +344,20 @@ export function SessionScreen({
             activeDraft?.idempotency_key,
         changed: (count) => setCheckingCart(count > 0),
         validate: async (next) => {
+          const step = planSave(next)[0];
+          if (step?.kind === "create" && step.params.items.length && menu.menu &&
+              menu.menu.pos_profile === next.pos_profile && menu.menu.service_type === next.service_type &&
+              (menu.menu.table ?? null) === (next.table ?? null) && activeDraft?.price_list === next.price_list &&
+              !Object.keys(next.kitchen_routing ?? {}).length) {
+            const verdict = checkRound(menu.menu.stock_snapshot, step.params.items);
+            if (verdict === "short") throw new Error("Not enough stock for this quantity. Your cart has not changed.");
+            if (verdict === "fits") return;
+          }
           pendingCandidate = next;
           setPendingCart({
             source: useOrderDraftStore.getState().draft,
             candidate: next,
           });
-          const step = planSave(next)[0];
           if (step?.kind === "create" && step.params.items.length) {
             const checked = await validateRestaurantCart(stockCall.call, {
               pos_profile: next.pos_profile,

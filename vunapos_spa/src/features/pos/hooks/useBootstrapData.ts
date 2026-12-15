@@ -11,6 +11,7 @@ import { useRuntimeCacheStore } from "../../../lib/stores/runtimeCacheStore";
 // a successful server bootstrap refreshes that store.
 export function useBootstrapData() {
   useRuntimeCacheStore((state) => state.revision);
+  useRuntimeCacheStore((state) => state.paymentRevision);
   // This repository is already in memory. Reading it asynchronously made
   // every newly mounted screen briefly forget an already loaded profile.
   const profile = profileRepository.getActiveSnapshot();

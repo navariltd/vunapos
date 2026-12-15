@@ -30,9 +30,14 @@ export const itemRepository = {
 		await db.items.put({ ...item, actual_qty: actualQty });
 	},
 
-	async search(query: string, limit = 50, options?: { hideUnavailable?: boolean }): Promise<CachedItem[]> {
-		const items = (await db.items.toArray()).filter((item) => !options?.hideUnavailable || !isUnavailable(item));
-		return searchCatalogue(items, query).slice(0, limit);
+	async search(query: string, limit = 50, options?: { hideUnavailable?: boolean; watchUnavailable?: boolean }): Promise<CachedItem[]> {
+		const all = await db.items.toArray();
+		if (options?.hideUnavailable && options.watchUnavailable) {
+			const matches = searchCatalogue(all, query);
+			// Preserve a full page of sellable matches and watch nearby hidden rows for receipts.
+			return [...matches.filter(i => !isUnavailable(i)).slice(0, limit), ...matches.filter(isUnavailable).slice(0, limit)];
+		}
+		return searchCatalogue(all.filter(item => !options?.hideUnavailable || !isUnavailable(item)), query).slice(0, limit);
 	},
 
 	async getByBarcode(barcode: string): Promise<CachedItem | undefined> {

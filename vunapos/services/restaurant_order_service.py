@@ -62,6 +62,7 @@ from vunapos.services.menu_service import (
 from vunapos.services.pin_service import consume_pin_token
 from vunapos.services.profile_service import require_restaurant_staff_shift, resolve_pos_profile
 from vunapos.services.restaurant_service import get_profile_restaurant, require_restaurant_access
+from vunapos.services.restaurant_stock_service import round_recipe_scope
 from vunapos.services.service_type_service import (
 	get_default_service_type,
 	get_service_type_pricing,
@@ -557,6 +558,7 @@ def _change_header(doc, profile, customer=None, service_type_changed=False):
 # ---- public API ----
 
 
+@round_recipe_scope()
 def create_order(
 	pos_profile=None,
 	service_type=None,

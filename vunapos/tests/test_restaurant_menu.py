@@ -114,6 +114,24 @@ class TestRestaurantMenu(IntegrationTestCase):
 		self.assertFalse(response["ok"], response)
 		self.assertEqual(response["errors"][0]["code"], "MENU_ITEM_NOT_AVAILABLE")
 
+	def test_warm_catalogue_does_not_keep_a_dish_removed_from_the_service_price_list(self):
+		price_list = self.profile.selling_price_list
+		with (
+			patch.dict(frappe.flags, in_test=False),
+			patch(
+				"vunapos.services.menu_service.get_service_type_pricing",
+				return_value={"price_list": price_list, "taxes_and_charges": None},
+			),
+		):
+			self.assertIn(
+				self.main, [row["item_code"] for row in get_menu(self.profile.name, self.service)["items"]]
+			)
+			# Keep the warm item/search responses: strict service eligibility is a separate live decision.
+			frappe.db.delete("Item Price", {"item_code": self.main, "price_list": price_list})
+			self.assertNotIn(
+				self.main, [row["item_code"] for row in get_menu(self.profile.name, self.service)["items"]]
+			)
+
 	def test_required_choices_are_enforced_on_server(self):
 		response = self._round([])
 		self.assertFalse(response["ok"], response)

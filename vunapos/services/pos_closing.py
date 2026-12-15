@@ -3,8 +3,8 @@ from decimal import Decimal, InvalidOperation
 import frappe
 from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
 	get_payments,
+	get_session_invoices,
 	get_taxes,
-	make_closing_entry_from_opening,
 )
 from frappe import _
 from frappe.query_builder import DocType
@@ -108,12 +108,25 @@ def _get_reconciled_customer_credits(opening_entry):
 	)
 
 
-def _populate_vunapos_invoices(closing_entry, opening_entry):
-	invoices = _get_vunapos_invoices(opening_entry, closing_entry.period_end_date)
-	closing_entry.set("sales_invoices", [])
-	closing_entry.set("pos_invoices", [])
-	closing_entry.set("payment_reconciliation", [])
-	closing_entry.set("taxes", [])
+def _populate_shift_invoices(closing_entry, opening_entry):
+	# Start with exactly the set ERPNext checks in before_submit. VunaPOS
+	# also creates invoices without ERPNext's POS origin marker.
+	frappe.has_permission("POS Profile", doc=opening_entry.pos_profile, throw=True)
+	frappe.has_permission("Sales Invoice", throw=True)
+	if frappe.db.get_single_value("POS Settings", "invoice_type") == "POS Invoice":
+		frappe.has_permission("POS Invoice", throw=True)
+	native = get_session_invoices(
+		opening_entry.period_start_date,
+		closing_entry.period_end_date,
+		opening_entry.pos_profile,
+		opening_entry.user,
+	)
+	for row in native:
+		row.posting_time = row.timestamp.time()
+	vunapos = _get_vunapos_invoices(opening_entry, closing_entry.period_end_date)
+	by_key = {(row.doctype, row.name): row for row in native}
+	by_key.update({(row.doctype, row.name): row for row in vunapos})
+	invoices = list(by_key.values())
 	closing_entry.grand_total = 0
 	closing_entry.net_total = 0
 	closing_entry.total_quantity = 0
@@ -122,41 +135,26 @@ def _populate_vunapos_invoices(closing_entry, opening_entry):
 	# Keep the invoices on ERPNext's native closing-entry child tables. The
 	# VunaPOS controller extension accepts our own origin marker for Sales Invoice
 	# rows without changing is_created_using_pos.
-	invoice_mode = get_invoice_mode()
-	if invoice_mode == "POS Invoice":
-		for row in invoices:
-			closing_entry.append(
-				"pos_invoices",
-				{
-					"pos_invoice": row.name,
-					"posting_date": row.posting_date,
-					"grand_total": row.grand_total,
-					"customer": row.customer,
-					"is_return": row.is_return,
-					"return_against": row.return_against,
-				},
-			)
-	else:
-		for row in invoices:
-			closing_entry.append(
-				"sales_invoices",
-				{
-					"sales_invoice": row.name,
-					"posting_date": row.posting_date,
-					"grand_total": row.grand_total,
-					"customer": row.customer,
-					"is_return": row.is_return,
-					"return_against": row.return_against,
-				},
-			)
-
 	for row in invoices:
+		link = "pos_invoice" if row.doctype == "POS Invoice" else "sales_invoice"
+		closing_entry.append(
+			f"{link}s",
+			{
+				link: row.name,
+				"posting_date": row.posting_date,
+				"grand_total": row.grand_total,
+				"customer": row.customer,
+				"is_return": row.is_return,
+				"return_against": row.return_against,
+			},
+		)
 		closing_entry.grand_total += flt(row.grand_total)
 		closing_entry.net_total += flt(row.net_total)
 		closing_entry.total_quantity += flt(row.total_qty)
 		closing_entry.total_taxes_and_charges += flt(row.total_taxes_and_charges)
 
-	for payment in get_payments(invoices):
+	sale_payments = get_payments(invoices)
+	for payment in sale_payments:
 		closing_entry.append(
 			"payment_reconciliation",
 			{
@@ -179,7 +177,9 @@ def _populate_vunapos_invoices(closing_entry, opening_entry):
 	for tax in get_taxes(invoices):
 		closing_entry.append("taxes", {"account_head": tax.account_head, "amount": tax.tax_amount})
 
-	closing_entry.flags.vunapos_invoices = invoices
+	closing_entry.flags.shift_invoices = invoices
+	closing_entry.flags.sales_collected = sum(flt(row.amount) for row in sale_payments)
+	closing_entry.flags.vunapos_invoices = vunapos
 	closing_entry.flags.vunapos_customer_payments = customer_payments
 	closing_entry.flags.vunapos_reconciled_customer_credits = _get_reconciled_customer_credits(opening_entry)
 
@@ -191,8 +191,18 @@ def _prepare_closing_entry(pos_profile, *, lock=False):
 		require_open_pos_session(pos_profile)
 	require_read("POS Opening Entry", opening_entry.name)
 	_require_checkout_queue_drained(opening_entry)
-	closing_entry = make_closing_entry_from_opening(opening_entry)
-	_populate_vunapos_invoices(closing_entry, opening_entry)
+	closing_entry = frappe.new_doc("POS Closing Entry")
+	closing_entry.update(
+		{
+			"pos_opening_entry": opening_entry.name,
+			"period_start_date": opening_entry.period_start_date,
+			"period_end_date": now_datetime(),
+			"pos_profile": opening_entry.pos_profile,
+			"user": opening_entry.user,
+			"company": opening_entry.company,
+		}
+	)
+	_populate_shift_invoices(closing_entry, opening_entry)
 
 	payments = {row.mode_of_payment: row for row in closing_entry.get("payment_reconciliation", [])}
 	for opening_row in opening_entry.get("balance_details", []):
@@ -229,9 +239,9 @@ def _prepare_closing_entry(pos_profile, *, lock=False):
 
 
 def _closing_summary(closing_entry):
-	vunapos_invoices = closing_entry.flags.get("vunapos_invoices") or []
+	invoices = closing_entry.flags.shift_invoices
 	customer_payments = closing_entry.flags.get("vunapos_customer_payments") or []
-	sale_collections = sum(flt(row.amount) for row in get_payments(vunapos_invoices))
+	sale_collections = closing_entry.flags.sales_collected
 	sale_collections += sum(
 		flt(row.received_amount)
 		for row in customer_payments
@@ -257,7 +267,7 @@ def _closing_summary(closing_entry):
 		"cashier": closing_entry.user,
 		"period_start_date": closing_entry.period_start_date,
 		"period_end_date": closing_entry.period_end_date,
-		"invoice_count": len(vunapos_invoices),
+		"invoice_count": len(invoices),
 		"cash_drops": closing_entry.flags.get("cash_drops") or [],
 		"cash_drop_controls": closing_entry.flags.get("cash_drop_controls"),
 		"invoices": [
@@ -270,7 +280,7 @@ def _closing_summary(closing_entry):
 				"grand_total": flt(row.grand_total),
 				"is_return": bool(row.is_return),
 			}
-			for row in vunapos_invoices
+			for row in invoices
 		],
 		"net_total": flt(closing_entry.net_total),
 		"total_taxes_and_charges": flt(closing_entry.total_taxes_and_charges),
@@ -284,12 +294,12 @@ def _closing_summary(closing_entry):
 			"cash_received": sale_collections + invoice_receipts + advances,
 			"credit_sales": sum(
 				flt(row.grand_total)
-				for row in vunapos_invoices
+				for row in invoices
 				if row.get("vunapos_credit_sale") and not row.is_return
 			),
 			"credit_outstanding": sum(
 				max(flt(row.outstanding_amount), 0)
-				for row in vunapos_invoices
+				for row in invoices
 				if row.get("vunapos_credit_sale") and not row.is_return
 			),
 		},
@@ -351,13 +361,12 @@ def close_pos_session(pos_profile, closing_balances, opening_entry=None):
 		row.closing_amount = provided[row.mode_of_payment]
 		row.difference = flt(row.closing_amount) - flt(row.expected_amount)
 
-	closing_entry.period_end_date = now_datetime()
 	closing_entry.insert()
 	closing_entry.submit()
 	invoices = closing_entry.flags.get("vunapos_invoices") or []
 	for invoice in invoices:
 		frappe.db.set_value(
-			get_invoice_mode(),
+			invoice.doctype,
 			invoice.name,
 			"vunapos_closing_entry",
 			closing_entry.name,

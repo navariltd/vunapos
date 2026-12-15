@@ -256,6 +256,9 @@ def list_service_types(pos_profile):
 
 def get_menu(pos_profile, service_type=None, table=None, query=None, customer=None, price_list=None):
 	"""Return the menu categories and priced items for an order context."""
+	from vunapos.services.restaurant_balance_subscription import mapping_generation
+
+	generation = None if is_qr_request() or is_kiosk_user() else mapping_generation()
 	profile = resolve_pos_profile(pos_profile)
 	require_restaurant_profile(profile.name)
 	service_price_list = get_service_type_pricing(profile, service_type)["price_list"]
@@ -319,9 +322,9 @@ def get_menu(pos_profile, service_type=None, table=None, query=None, customer=No
 	from vunapos.services.restaurant_availability_service import annotate
 
 	availability_refresh_after = annotate(profile.vunapos_restaurant, profile.vunapos_branch, items, floor)
-	from vunapos.services.restaurant_stock_service import annotate_menu_recipe_stock
+	from vunapos.services.restaurant_stock_service import annotate_menu_recipe_stock, menu_stock_snapshot
 
-	annotate_menu_recipe_stock(profile, items, floor)
+	recipes = annotate_menu_recipe_stock(profile, items, floor) or {}
 	from vunapos.services.sync_service import _get_tax_settings
 
 	service_pricing = get_service_type_pricing(profile, service_type)
@@ -332,6 +335,13 @@ def get_menu(pos_profile, service_type=None, table=None, query=None, customer=No
 	tax_settings = _get_tax_settings()
 	return {
 		"availability_refresh_after": availability_refresh_after,
+		"stock_snapshot": menu_stock_snapshot(
+			profile,
+			items,
+			modifier_groups,
+			recipes,
+			scope=(generation, service_type, table, floor) if generation else None,
+		),
 		"pricing_context": {
 			"tax_rows": [
 				{

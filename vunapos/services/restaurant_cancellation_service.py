@@ -44,7 +44,7 @@ def _context(order_name):
 def _open(session, order):
 	from frappe.model.workflow import get_workflow_name
 
-	from vunapos.services.restaurant_payment_service import guard_order_change
+	from vunapos.services.restaurant_payment_service import guard_order_change, legacy_order_payment_requests
 
 	guard_order_change(session)
 
@@ -72,24 +72,21 @@ def _open(session, order):
 					"This order already has an invoice or delivery document. Review it before cancelling quantities."
 				),
 			)
-	if frappe.db.table_exists("KE Payment Request"):
-		requests = frappe.get_all(
-			"KE Payment Request", filters={"account_reference": order.name}, pluck="name"
+	requests = legacy_order_payment_requests([order.name])
+	if requests and frappe.db.exists(
+		"VunaPOS Gateway Payment Link",
+		{
+			"source_doctype": "KE Payment Request",
+			"source_name": ["in", requests],
+			"status": ["in", ["Pending", "Draft", "Authorized", "Paid"]],
+		},
+	):
+		fail(
+			"CANCELLATION_PAYMENT_REVIEW_REQUIRED",
+			_(
+				"This order has a pending or received payment. Review the payment before changing quantities; cancellation does not refund money."
+			),
 		)
-		if requests and frappe.db.exists(
-			"VunaPOS Gateway Payment Link",
-			{
-				"source_doctype": "KE Payment Request",
-				"source_name": ["in", requests],
-				"status": ["in", ["Pending", "Draft", "Authorized", "Paid"]],
-			},
-		):
-			fail(
-				"CANCELLATION_PAYMENT_REVIEW_REQUIRED",
-				_(
-					"This order has a pending or received payment. Review the payment before changing quantities; cancellation does not refund money."
-				),
-			)
 	workflow_name = get_workflow_name("Sales Order")
 	if workflow_name:
 		workflow = frappe.get_doc("Workflow", workflow_name)

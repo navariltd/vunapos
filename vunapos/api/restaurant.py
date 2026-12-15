@@ -85,6 +85,10 @@ def _failure_from_exception(exc):
 	message = frappe.utils.strip_html(str(exc)).strip()
 	if not message and isinstance(exc, frappe.PermissionError):
 		message = "You do not have permission for this restaurant action. Ask a manager to check your role, Restaurant, Branch and Kitchen Station access."
+	if not message and isinstance(exc, frappe.DoesNotExistError):
+		message = _(
+			"A record needed for this action is no longer available. Refresh the order and try again."
+		)
 	return failure(
 		message or "The restaurant action could not be completed.",
 		code=getattr(exc, "vuna_error_code", exc.__class__.__name__),
@@ -659,6 +663,17 @@ def get_menu(
 				price_list=price_list,
 			)
 		)
+	except Exception as exc:
+		return _failure_from_exception(exc)
+
+
+@frappe.whitelist()
+@_staff_only
+def get_menu_stock_balances(pos_profile: str, mapping_revision: str, pool_ids: list[str]):
+	from vunapos.services.restaurant_balance_subscription import refresh
+
+	try:
+		return success(refresh(pos_profile, mapping_revision, pool_ids))
 	except Exception as exc:
 		return _failure_from_exception(exc)
 

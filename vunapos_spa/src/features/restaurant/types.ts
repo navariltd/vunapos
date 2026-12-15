@@ -95,6 +95,7 @@ export type {
 // ---- orders (vunapos/dto/restaurant.py, vunapos/services/restaurant_order_service.py) ----
 
 export type MenuDTO = {
+	stock_snapshot?: import("./stockSnapshot").StockSnapshot | null;
 	availability_refresh_after?: number | null;
 	pricing_context?: {
 		tax_rows: import("../../lib/invoiceEngine").TaxTemplateRow[];

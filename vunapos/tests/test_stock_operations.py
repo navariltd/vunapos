@@ -65,9 +65,21 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertFalse(
 			stock.create_repack(*args, {"item_code": output, "qty": 1, "t_warehouse": self.source})["ok"]
 		)
-		r = stock.create_repack(*args, {"item_code": output, "qty": 1})
+		# Model the new-document defaults Frappe supplies for a single-warehouse
+		# cashier. In particular, these defaults are reapplied to missing links on insert.
+		templates = {dt: frappe.new_doc(dt, as_dict=True) for dt in ("Stock Entry", "Stock Entry Detail")}
+		templates["Stock Entry"].update(from_warehouse=self.target, to_warehouse=self.target)
+		templates["Stock Entry Detail"].update(s_warehouse=self.target, t_warehouse=self.target)
+		with patch.dict(frappe.local.new_doc_templates, templates):
+			r = stock.create_repack(*args, {"item_code": output, "qty": 1})
 		self.assertTrue(r["ok"], r)
 		name, modified = r["data"]["name"], r["data"]["modified"]
+		draft = frappe.get_doc("Stock Entry", name)
+		self.assertFalse(draft.from_warehouse or draft.to_warehouse)
+		self.assertEqual(
+			[(row.s_warehouse or None, row.t_warehouse or None, row.is_finished_item) for row in draft.items],
+			[(self.target, None, 0), (None, self.target, 1)],
+		)
 		rows = stock.pos_stock_entries(self.profile.name)
 		self.assertTrue(rows["ok"], rows)
 		self.assertIn(name, [row.name for row in rows["data"]])

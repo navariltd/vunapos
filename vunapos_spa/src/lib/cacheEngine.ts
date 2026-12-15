@@ -7,6 +7,23 @@ import type { BootstrapPayload, CachedPosSession } from "./types";
 
 export class BootstrapVerificationError extends Error { }
 
+/** Update checkout choices without advancing the catalogue watermark or rerunning item searches. */
+export async function refreshPaymentModes(profile: string) {
+	const previous = profileRepository.getActiveSnapshot();
+	if (previous?.name !== profile) return;
+	const payload = await fetchBootstrapConfig(profile);
+	if (profileRepository.getActiveSnapshot() !== previous) return;
+	if (payload.pos_profile?.name !== profile || !Array.isArray(payload.payment_modes) ||
+		!Array.isArray(payload.pos_profile.modes_of_payment)) {
+		throw new BootstrapVerificationError("Payment configuration is incomplete");
+	}
+	await Promise.all([
+		db.paymentModes.clear(), db.paymentModes.bulkPut(payload.payment_modes),
+		db.profile.put({ ...previous, modes_of_payment: payload.pos_profile.modes_of_payment }),
+	]);
+	useRuntimeCacheStore.getState().touchPayments();
+}
+
 export async function cachePosSession(session: CachedPosSession): Promise<void> {
 	await metaRepository.set(META_KEYS.posSession, session);
 }

@@ -77,6 +77,7 @@ export const vunaMethods = {
 	resolveBarcode: "vunapos.api.item.resolve_barcode",
 	getItemDetails: "vunapos.api.item.get_item_details",
 	getStockBalances: "vunapos.api.item.get_stock_balances",
+	subscribeStockBalances: "vunapos.api.item.subscribe_stock_balances",
 	getCheckoutItems: "vunapos.api.item.get_checkout_items",
 	getProductBundle: "vunapos.api.item.get_product_bundle",
 	getTemplateVariants: "vunapos.api.item.get_template_variants",
@@ -164,6 +165,7 @@ export const vunaMethods = {
 	recordWalkout: "vunapos.api.restaurant.record_walkout",
 	saveFloorPlan: "vunapos.api.restaurant.save_floor_plan",
 	getMenu: "vunapos.api.restaurant.get_menu",
+	getMenuStockBalances: "vunapos.api.restaurant.get_menu_stock_balances",
 	getKioskSetup: "vunapos.api.kiosk.get_kiosk_setup",
 	placeKioskOrder: "vunapos.api.kiosk.place_kiosk_order",
 	confirmKioskPayment: "vunapos.api.kiosk.confirm_kiosk_payment",
@@ -305,6 +307,10 @@ export function getItemDetails(
 
 export function getStockBalances(call: FrappeCall, posProfile: string, codes: string[]) {
 	return callAndUnwrap<Record<string, number | null>>(call, { pos_profile: posProfile, item_codes: codes });
+}
+
+export function subscribeStockBalances(call: FrappeCall, posProfile: string, codes: string[]) {
+	return callAndUnwrap<{ mapping_revision: string | null; balances: Record<string, number | null> }>(call, { pos_profile: posProfile, item_codes: codes });
 }
 
 export function getCheckoutItems(call: FrappeCall, params: {
@@ -733,6 +739,12 @@ export function getMenu(
 
 export function getTableStatus(call: FrappeCall, posProfile: string) {
 	return callAndUnwrap<TableStatusDTO[]>(call, { pos_profile: posProfile });
+}
+
+export function getMenuStockBalances(call: FrappeCall, profile: string, revision: string, ids: string[]) {
+	return callAndUnwrap<{ mapping_revision: string; expires: number; balances: Record<string, number> }>(
+		call, { pos_profile: profile, mapping_revision: revision, pool_ids: ids }
+	);
 }
 
 export function openRestaurantSession(call: FrappeCall, params: {

@@ -9,10 +9,7 @@ from frappe.utils import cint, flt, getdate, now_datetime, today
 
 from vunapos.dto.customer import customer_to_dict
 from vunapos.services.address_form import BREAKS, apply_values, fields_for
-from vunapos.services.catalogue_cache import (
-	customer_search_key,
-	invalidate_customer_search_cache,
-)
+from vunapos.services.catalogue_cache import customer_search_key
 from vunapos.services.catalogue_cache import (
 	get as get_catalogue_cache,
 )
@@ -31,7 +28,9 @@ def search_customers(query=None, limit=20, since=None, pos_profile=None):
 	profile = resolve_pos_profile(pos_profile) if pos_profile else None
 	groups = profile_customer_groups(profile) if profile else None
 	if not since and not frappe.flags.in_test:
-		key = customer_search_key(frappe.session.user, query, limit, groups)
+		key = customer_search_key(
+			frappe.session.user, query, limit, groups, profile.name if profile else None
+		)
 		cached = get_catalogue_cache(key)
 		if cached is not None:
 			return cached
@@ -359,7 +358,6 @@ def create_customer(
 	)
 	customer.insert()
 	require_read("Customer", customer.name)
-	invalidate_customer_search_cache()
 	return customer_to_dict(customer)
 
 

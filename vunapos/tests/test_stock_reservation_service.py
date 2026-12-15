@@ -9,7 +9,7 @@ from frappe.utils import add_days, nowdate
 from vunapos.services.invoice_service import _checkout_stock_balances, create_invoice_from_cart
 from vunapos.services.stock_reservation_service import (
 	create_invoice_stock_reservations,
-	release_invoice_stock_reservations,
+	fulfill_invoice_stock_reservations,
 	validate_invoice_stock_reservations,
 )
 from vunapos.tests.helpers import (
@@ -67,13 +67,27 @@ class TestVunaPOSStockReservationService(IntegrationTestCase):
 		self.assertEqual(sre.reserved_qty, 2)
 		validate_invoice_stock_reservations(doc)
 
-	def test_release_cancels_reservations(self):
+	def test_fulfillment_releases_only_this_invoices_hold(self):
 		doc = self._draft(qty=2)
+		other = create_invoice_stock_reservations(self._draft(qty=1))[0]
+		before = get_available_qty_to_reserve(self.item_code, self.profile.warehouse)
 		reservations = create_invoice_stock_reservations(doc)
 
-		release_invoice_stock_reservations(doc)
+		frappe.db.savepoint("before_invoice_submit")
+		fulfill_invoice_stock_reservations(doc)
+		frappe.db.rollback(save_point="before_invoice_submit")
+		self.assertEqual(get_available_qty_to_reserve(self.item_code, self.profile.warehouse), before - 2)
+		validate_invoice_stock_reservations(doc)
+		fulfill_invoice_stock_reservations(doc)
 
-		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservations[0], "docstatus"), 2)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Reservation Entry", reservations[0], ["docstatus", "status", "delivered_qty"]
+			),
+			(1, "Delivered", 2),
+		)
+		self.assertEqual(get_available_qty_to_reserve(self.item_code, self.profile.warehouse), before)
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", other, "delivered_qty"), 0)
 
 	def test_repeated_reservation_returns_existing_entry(self):
 		doc = self._draft(qty=2)
@@ -153,6 +167,8 @@ class TestVunaPOSStockReservationService(IntegrationTestCase):
 			[("VUNA-RESERVE-BATCH-A", 2), ("VUNA-RESERVE-BATCH-B", 3)],
 		)
 		validate_invoice_stock_reservations(doc)
+		fulfill_invoice_stock_reservations(doc)
+		self.assertEqual([entry.delivered_qty for entry in sre.reload().sb_entries], [2, 3])
 
 	def test_reserves_single_batch_as_a_native_tracking_entry(self):
 		item_code = ensure_test_batch_item("_Test VunaPOS Reserved Single Batch Item")
@@ -239,3 +255,5 @@ class TestVunaPOSStockReservationService(IntegrationTestCase):
 			{(serial_no, batch_no, 1) for serial_no in serials},
 		)
 		validate_invoice_stock_reservations(doc)
+		fulfill_invoice_stock_reservations(doc)
+		self.assertEqual([entry.delivered_qty for entry in sre.reload().sb_entries], [1, 1])
