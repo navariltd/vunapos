@@ -261,6 +261,7 @@ export type BootstrapData = {
 	allow_delivery_charge_change?: boolean;
 	delivery_charge_item?: string | null;
 	allow_order_type_change?: boolean;
+	navigation_access?: { kitchen?: boolean; sales: boolean; customers: boolean; receive: boolean; history: boolean; reconcile: boolean };
 	allow_customer_management?: boolean;
 	allow_customer_creation?: boolean;
 	allow_customer_payments?: boolean;

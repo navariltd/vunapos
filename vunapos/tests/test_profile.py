@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from vunapos.api.profile import get_bootstrap_data
+from vunapos.dto.profile import navigation_access
 from vunapos.services.checkout_field_service import (
 	get_global_checkout_fields,
 	validate_global_checkout_fields,
@@ -15,6 +16,24 @@ from vunapos.tests.helpers import ensure_test_pos_profile, set_invoice_mode
 
 
 class TestVunaPOSProfile(IntegrationTestCase):
+	def test_navigation_uses_effective_document_permissions(self):
+		grants = {("Payment Entry", "read"), ("Sales Order", "read")}
+		with patch("frappe.has_permission", side_effect=lambda dt, op: (dt, op) in grants):
+			self.assertEqual(
+				navigation_access("POS Invoice", "Retail"),
+				{
+					"kitchen": False,
+					"customers": False,
+					"sales": True,
+					"receive": False,
+					"history": True,
+					"reconcile": False,
+				},
+			)
+			grants.update({("Customer", "read"), ("Payment Entry", "create"), ("Payment Entry", "submit")})
+			self.assertTrue(navigation_access("POS Invoice", "Retail")["receive"])
+			self.assertFalse(navigation_access("POS Invoice", "Retail")["reconcile"])
+
 	def test_material_requests_use_existing_profile_workflow_configuration(self):
 		profile = frappe._dict(
 			vunapos_workflow_configuration=[

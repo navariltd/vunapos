@@ -7,6 +7,7 @@ import { toBootstrapData } from "../bootstrapData";
 // so every cached field is either mapped or listed in NOT_MAPPED below.
 const cached: Required<CachedProfile> = {
   name: "Nairobi",
+  navigation_access: { sales:true, customers:true, receive:true, history:true, reconcile:true },
   company: "VUNA",
   warehouse: "Stores - V",
   price_list: "Standard Selling",
