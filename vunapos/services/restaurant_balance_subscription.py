@@ -8,18 +8,28 @@ from frappe import _
 from redis.exceptions import RedisError
 
 PREFIX = "vunapos:restaurant:pools:v1:"
+# get_value expects Frappe's serialized format, not the legacy raw Redis UUID.
+GENERATION_KEY = PREFIX + "generation:v2"
 MAPPING_SECONDS = 600
 
 
 def mapping_generation():
 	# Losing the generation must also invalidate any surviving subscriptions.
-	key = frappe.cache.make_key(PREFIX + "generation")
 	try:
-		value = frappe.cache.get(key)
-		if value is None:
-			frappe.cache.set(key, uuid4().hex, nx=True)
-			value = frappe.cache.get(key)
-		return value
+		value = frappe.cache.get_value(GENERATION_KEY, use_local_cache=False)
+		if value is not None:
+			return value
+		# Only the first reader after invalidation needs to initialize the key.
+		with frappe.cache.lock(
+			frappe.cache.make_key(GENERATION_KEY + ":lock"), timeout=5, blocking_timeout=2
+		):
+			value = frappe.cache.get_value(GENERATION_KEY, use_local_cache=False)
+			if value is None:
+				frappe.cache.set_value(GENERATION_KEY, uuid4().hex.encode())
+				# The wrapper can suppress a failed Redis write; don't issue a
+				# subscription unless other workers can read the generation.
+				value = frappe.cache.get_value(GENERATION_KEY, use_local_cache=False)
+			return value
 	except RedisError:
 		return None
 
@@ -29,7 +39,7 @@ def invalidate_mapping(*args):
 
 
 def _rotate_generation():
-	frappe.cache.delete_value(PREFIX + "generation")
+	frappe.cache.delete_value(GENERATION_KEY)
 
 
 def subscribe(profile, scope, pools, boms, items):
