@@ -1,7 +1,8 @@
 import { ChevronDown, CircleUserRound, Lock, Unlock } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useThemeSync } from "../../features/pos/hooks/useThemeSync";
+import { DEFAULT_POS_LOGO, getPosBranding } from "../../lib/branding";
 import { navigateToPosPage } from "../../lib/stores/navigationStore";
 
 export type OrderType = "Sales Invoice" | "Sales Order";
@@ -33,6 +34,8 @@ export function Header({
   onLockSalesperson,
 }: HeaderProps) {
   useThemeSync();
+  const branding = getPosBranding();
+  const [logoSrc, setLogoSrc] = useState(branding.logo);
   const orderTypes: WorkspaceMode[] = allowOrderTypeChange
     ? ["Sales Invoice", "Sales Order"]
     : orderType
@@ -51,8 +54,13 @@ export function Header({
             title="Go to Desk"
           >
             <img
-              src="/assets/vunapos/logo.png?v=orange"
-              alt="VunaPOS"
+              src={logoSrc}
+              alt={branding.title}
+              onError={() => {
+                if (logoSrc !== DEFAULT_POS_LOGO) {
+                  setLogoSrc(DEFAULT_POS_LOGO);
+                }
+              }}
               className="size-8 rounded-md object-contain sm:size-9"
             />
           </a>

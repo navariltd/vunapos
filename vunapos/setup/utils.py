@@ -1106,7 +1106,7 @@ def ensure_vunapos_custom_fields():
 				"label": "Branding",
 				"fieldtype": "Section Break",
 				"insert_after": "vunapos_ready_sound_volume",
-				"description": "Shown in the apps screen, Desk sidebar and app switcher. Leave blank to use the defaults.",
+				"description": "Shown in the apps screen, Desk sidebar, app switcher and inside the POS (retail and restaurant). Leave blank to use the defaults.",
 			},
 			{
 				"fieldname": "vunapos_app_title",
@@ -1135,6 +1135,19 @@ def ensure_vunapos_custom_fields():
 					"Upload a public PNG, JPEG or WebP (max 2 MiB, 2048 x 2048 px). "
 					"Square 256 x 256 recommended. Anyone with the URL can view it. "
 					"Leave blank to restore the original logo. External links are not allowed."
+				),
+			},
+			{
+				"fieldname": "vunapos_app_favicon",
+				"label": "Favicon",
+				"fieldtype": "Attach Image",
+				"reqd": 0,
+				"permlevel": 0,
+				"make_attachment_public": 1,
+				"insert_after": "vunapos_app_logo",
+				"description": (
+					"Optional browser tab icon for the POS. Square PNG, JPEG or WebP (max 2 MiB); "
+					"64 x 64 px or larger recommended. Leave blank to use the App Logo, or the default icon."
 				),
 			},
 		]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from io import BytesIO
 from unittest.mock import patch
@@ -11,14 +12,19 @@ from PIL import Image
 from vunapos.branding import (
 	APP_NAME,
 	CACHE_KEY,
+	FAVICON_FIELD,
 	LOGO_FIELD,
+	POS_DEFAULT_LOGO,
 	SETTINGS_DOCTYPE,
 	TITLE_FIELD,
 	apply_branding_to_boot,
 	get_app_branding,
 	get_default_branding,
+	get_pos_branding,
+	json_for_script,
 )
 from vunapos.setup.utils import ensure_vunapos_custom_fields
+from vunapos.www.vunapos import get_context as get_vunapos_page_context
 
 
 def _make_image_bytes(
@@ -87,13 +93,17 @@ class TestVunaPOSBranding(IntegrationTestCase):
 		doc = frappe.get_single(SETTINGS_DOCTYPE)
 		doc.set(TITLE_FIELD, "")
 		doc.set(LOGO_FIELD, "")
+		doc.set(FAVICON_FIELD, "")
 		doc.save(ignore_permissions=True)
 		frappe.cache.delete_value(CACHE_KEY)
 
 	def test_b01_defaults_when_blank(self):
 		default_title, default_logo = get_default_branding()
 		branding = get_app_branding()
-		self.assertEqual(branding, {"app_name": APP_NAME, "title": default_title, "logo": default_logo})
+		self.assertEqual(
+			branding,
+			{"app_name": APP_NAME, "title": default_title, "logo": default_logo, "favicon": ""},
+		)
 
 	def test_b02_independent_title_and_logo_override_and_clear(self):
 		default_title, default_logo = get_default_branding()
@@ -339,9 +349,125 @@ class TestVunaPOSBranding(IntegrationTestCase):
 		ensure_vunapos_custom_fields()
 		fields = frappe.get_all(
 			"Custom Field",
-			filters={"dt": SETTINGS_DOCTYPE, "fieldname": ["in", [TITLE_FIELD, LOGO_FIELD]]},
+			filters={"dt": SETTINGS_DOCTYPE, "fieldname": ["in", [TITLE_FIELD, LOGO_FIELD, FAVICON_FIELD]]},
 			pluck="name",
 		)
-		self.assertEqual(len(fields), 2)
+		self.assertEqual(len(fields), 3)
 		custom_perms = frappe.get_all("Custom DocPerm", filters={"parent": SETTINGS_DOCTYPE}, pluck="name")
 		self.assertEqual(custom_perms, [])
+
+	def test_b13_favicon_override_and_clear_independent_of_logo(self):
+		_default_title, default_logo = get_default_branding()
+		fav_doc = _attach_public_file(
+			"vunapos-fav-a.png",
+			_make_image_bytes("PNG", (64, 64), color=(30, 60, 90)),
+			attached_to_field=FAVICON_FIELD,
+		)
+
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(FAVICON_FIELD, fav_doc.file_url)
+		doc.save()
+
+		branding = get_app_branding()
+		self.assertEqual(branding["logo"], default_logo)
+		self.assertTrue(branding["favicon"].startswith(f"{fav_doc.file_url}?v="))
+
+		doc.reload()
+		doc.set(FAVICON_FIELD, "")
+		doc.save()
+		self.assertEqual(get_app_branding()["favicon"], "")
+
+	def test_b14_pos_branding_fallback_chain(self):
+		default_title, _default_logo = get_default_branding()
+
+		# Default state
+		self.assertEqual(
+			get_pos_branding(),
+			{
+				"title": default_title,
+				"logo": POS_DEFAULT_LOGO,
+				"favicon": POS_DEFAULT_LOGO,
+			},
+		)
+
+		# Custom logo only -> favicon falls back to custom logo
+		logo_doc = _attach_public_file("pos-brand-logo.png", _make_image_bytes("PNG", color=(15, 25, 35)))
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(TITLE_FIELD, "Navari Cafe")
+		doc.set(LOGO_FIELD, logo_doc.file_url)
+		doc.save()
+
+		pos_with_logo = get_pos_branding()
+		self.assertEqual(pos_with_logo["title"], "Navari Cafe")
+		self.assertTrue(pos_with_logo["logo"].startswith(f"{logo_doc.file_url}?v="))
+		self.assertEqual(pos_with_logo["favicon"], pos_with_logo["logo"])
+
+		# Custom favicon overrides favicon while logo stays intact
+		fav_doc = _attach_public_file(
+			"pos-brand-fav.png",
+			_make_image_bytes("PNG", (64, 64), color=(45, 55, 65)),
+			attached_to_field=FAVICON_FIELD,
+		)
+		doc.reload()
+		doc.set(FAVICON_FIELD, fav_doc.file_url)
+		doc.save()
+
+		pos_with_fav = get_pos_branding()
+		self.assertEqual(pos_with_fav["title"], "Navari Cafe")
+		self.assertEqual(pos_with_fav["logo"], pos_with_logo["logo"])
+		self.assertTrue(pos_with_fav["favicon"].startswith(f"{fav_doc.file_url}?v="))
+
+	def test_b15_non_system_manager_cannot_change_favicon(self):
+		_make_user("acct_mgr_favicon@example.com", ["Accounts Manager"])
+		fav_doc = _attach_public_file(
+			"acct-fav.png",
+			_make_image_bytes("PNG", (64, 64), color=(75, 85, 95)),
+			attached_to_field=FAVICON_FIELD,
+		)
+
+		frappe.set_user("acct_mgr_favicon@example.com")
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(FAVICON_FIELD, fav_doc.file_url)
+		with self.assertRaises(frappe.PermissionError):
+			doc.save()
+
+	def test_b16_favicon_validation_rejects_svg_and_foreign_files(self):
+		svg_fav = _attach_public_file(
+			"spoof-fav.png",
+			b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+			attached_to_field=FAVICON_FIELD,
+		)
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(FAVICON_FIELD, svg_fav.file_url)
+		with self.assertRaises(frappe.ValidationError) as ctx_svg:
+			doc.save()
+		self.assertIn("Favicon", str(ctx_svg.exception))
+
+		foreign_fav = _attach_public_file(
+			"foreign-fav.png",
+			_make_image_bytes("PNG", (64, 64), color=(95, 105, 115)),
+			attached_to_doctype="User",
+			attached_to_name="Administrator",
+			attached_to_field=None,
+		)
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(FAVICON_FIELD, foreign_fav.file_url)
+		with self.assertRaises(frappe.ValidationError) as ctx_foreign:
+			doc.save()
+		self.assertIn("Favicon", str(ctx_foreign.exception))
+
+	def test_b17_json_for_script_and_page_context(self):
+		payload = {"title": "A&B</script>"}
+		encoded = json_for_script(payload)
+		self.assertNotIn("<", encoded)
+		self.assertNotIn(">", encoded)
+		self.assertNotIn("&", encoded)
+		self.assertEqual(json.loads(encoded), payload)
+
+		doc = frappe.get_single(SETTINGS_DOCTYPE)
+		doc.set(TITLE_FIELD, "Tom & Jerry's")
+		doc.save()
+
+		ctx = get_vunapos_page_context(frappe._dict())
+		self.assertIn("&amp;", ctx.vunapos_app_title)
+		self.assertEqual(json.loads(ctx.vunapos_branding_json), get_pos_branding())
