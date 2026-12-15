@@ -1,17 +1,19 @@
 import { useMemo, useState } from "react";
-import {
-  AlertCircle,
-  Banknote,
-  CheckCircle2,
-  CreditCard,
-  Wallet,
-} from "lucide-react";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
+import { SearchSelect } from "../../../components/ui/SearchSelect";
+import {
+  ShiftFrame,
+  ShiftDialog,
+  ShiftMoneyInput,
+  ShiftBalanceCard,
+  ShiftBalanceList,
+} from "./ShiftFrame";
 import type { ModeOfPaymentDTO, POSProfileOptionDTO } from "../types";
 
-type PaymentMethod = ModeOfPaymentDTO & { type: "Cash" | "Bank" | "General" };
+type PaymentMethod = ModeOfPaymentDTO & { type: string };
 
 function classifyPaymentMode(modeOfPayment: string): PaymentMethod["type"] {
   const name = modeOfPayment.toLowerCase();
@@ -24,20 +26,9 @@ function classifyPaymentMode(modeOfPayment: string): PaymentMethod["type"] {
   return "General";
 }
 
-function paymentIcon(type: PaymentMethod["type"]) {
-  switch (type) {
-    case "Cash":
-      return <Banknote className="size-5 text-secondary" aria-hidden="true" />;
-    case "Bank":
-      return <CreditCard className="size-5 text-primary" aria-hidden="true" />;
-    default:
-      return (
-        <Wallet className="size-5 text-on-surface-variant" aria-hidden="true" />
-      );
-  }
-}
-
 type PosOpeningEntryDialogProps = {
+  currency?: string;
+  cashier?: string;
   posProfile: string;
   profileReady?: boolean;
   profiles: POSProfileOptionDTO[];
@@ -57,6 +48,8 @@ export function PosOpeningEntryDialog(props: PosOpeningEntryDialogProps) {
 export function OpeningShiftForm({
   createEntry,
   embedded = false,
+  cashier,
+  currency,
   posProfile,
   profileReady = true,
   profiles,
@@ -81,7 +74,7 @@ export function OpeningShiftForm({
     () =>
       modesOfPayment.map((mode) => ({
         ...mode,
-        type: classifyPaymentMode(mode.mode_of_payment),
+        type: mode.type || classifyPaymentMode(mode.mode_of_payment),
       })),
     [modesOfPayment],
   );
@@ -142,71 +135,90 @@ export function OpeningShiftForm({
   }
 
   return (
-    <div
-      className={
-        embedded
-          ? "flex justify-center p-4"
-          : "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      }
-    >
-      <div className="relative flex w-full max-w-2xl min-h-[36rem] max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-xl">
-        <div className="border-b border-outline-variant px-6 py-4">
-          <h2 className="text-lg font-semibold text-on-surface">
-            POS Opening Entry
-          </h2>
-          <p className="mt-1 text-sm text-on-surface-variant">
-            Declare your opening cash float for {posProfile} before you start
-            selling.
-          </p>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-6 pb-28">
-          {step === "form" ? (
-            <div className="flex min-h-full flex-col gap-6">
-              {profiles.length > 1 ? (
-                <label className="block space-y-2">
-                  <span className="text-sm font-medium text-on-surface">
-                    POS Profile
-                  </span>
-                  <select
-                    value={posProfile}
-                    disabled={profileSwitching}
-                    onChange={(event) =>
-                      void handleProfileChange(event.target.value)
-                    }
-                    className="w-full rounded-md border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface"
-                  >
-                    {profiles.map((profile) => (
-                      <option key={profile.name} value={profile.name}>
-                        {profile.name}
-                        {profile.is_default ? " (Default)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                  {profileSwitching ? (
-                    <span className="text-xs text-on-surface-variant">
-                      Loading the selected profile...
-                    </span>
-                  ) : null}
+    <ShiftDialog label="Open your shift" embedded={embedded}>
+      <ShiftFrame
+        title="Open your shift"
+        description="Confirm your opening balances to start selling."
+        cashier={cashier}
+        stickyFooter
+        compact
+        footer={
+          step === "form" && (
+            <Button
+              className="w-full"
+              disabled={
+                !paymentMethods.length || !profileReady || profileSwitching
+              }
+              onClick={handleCreate}
+            >
+              Start shift
+            </Button>
+          )
+        }
+      >
+        {step === "form" ? (
+          <div className="space-y-5">
+            {profiles.length > 1 ? (
+              <div>
+                <label
+                  htmlFor="opening-pos-profile"
+                  className="text-sm font-medium text-on-surface"
+                >
+                  POS Profile
                 </label>
-              ) : null}
-              <div className="min-h-40 max-h-80 space-y-3 overflow-y-auto pr-1">
+                <SearchSelect
+                  id="opening-pos-profile"
+                  popover
+                  placeholder="Select a POS profile"
+                  searchLabel="Search POS profiles"
+                  listLabel="Assigned POS profiles"
+                  emptyLabel="No matching profiles"
+                  options={profiles.map((profile) => ({
+                    value: profile.name,
+                    description: profile.is_default ? "Default" : undefined,
+                  }))}
+                  value={posProfile}
+                  disabled={profileSwitching}
+                  onSelect={(name) => {
+                    if (name !== posProfile || !profileReady)
+                      void handleProfileChange(name);
+                  }}
+                />
+              </div>
+            ) : (
+              <div>
+                <p className="mb-2 font-medium">POS profile</p>
+                <p className="rounded-md border border-outline-variant p-3">
+                  {posProfile}
+                </p>
+              </div>
+            )}
+            <section>
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
+                <h2 className="font-semibold">Opening balances</h2>
+                {profileSwitching && (
+                  <span
+                    role="status"
+                    className="text-xs text-on-surface-variant"
+                  >
+                    Loading profile…
+                  </span>
+                )}
+              </div>
+              <ShiftBalanceList>
                 {paymentMethods.length ? (
                   paymentMethods.map((method) => (
-                    <div
+                    <ShiftBalanceCard
                       key={method.mode_of_payment}
-                      className="flex items-center gap-3 rounded-md border border-outline-variant bg-surface-container-low p-3"
+                      name={method.mode_of_payment}
+                      type={method.type}
+                      detail={
+                        method.type !== method.mode_of_payment && method.type
+                      }
                     >
-                      {paymentIcon(method.type)}
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-on-surface">
-                          {method.mode_of_payment}
-                        </p>
-                        <p className="text-xs text-on-surface-variant">
-                          {method.type}
-                        </p>
-                      </div>
-                      <input
+                      <ShiftMoneyInput
+                        fill
+                        currency={currency}
                         aria-label={method.mode_of_payment + " opening balance"}
                         type="number"
                         min="0"
@@ -218,57 +230,49 @@ export function OpeningShiftForm({
                             [method.mode_of_payment]: event.target.value,
                           }))
                         }
-                        className="w-24 rounded-md border border-outline-variant bg-surface px-2 py-1 text-sm text-on-surface"
                       />
-                    </div>
+                    </ShiftBalanceCard>
                   ))
                 ) : (
                   <p className="rounded-md bg-surface-container-low p-3 text-sm text-on-surface-variant">
-                    Loading configured payment modes...
+                    {profileSwitching || !profileReady
+                      ? "Loading configured payment modes..."
+                      : "No payment methods are configured for this profile."}
                   </p>
                 )}
+              </ShiftBalanceList>
+            </section>
+
+            {error ? (
+              <div
+                role="alert"
+                className="flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container"
+              >
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                {error}
               </div>
+            ) : null}
+          </div>
+        ) : null}
 
-              {error ? (
-                <div className="flex gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
-                  <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                  {error}
-                </div>
-              ) : null}
+        {step === "creating" ? (
+          <div className="py-10 text-center text-sm text-on-surface-variant">
+            Creating POS session...
+          </div>
+        ) : null}
 
-              <div className="absolute bottom-6 left-6 right-6 border-t border-outline-variant bg-surface pt-4">
-                <Button
-                  className="w-full"
-                  disabled={
-                    !paymentMethods.length || !profileReady || profileSwitching
-                  }
-                  onClick={handleCreate}
-                >
-                  Start POS Session
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          {step === "creating" ? (
-            <div className="py-10 text-center text-sm text-on-surface-variant">
-              Creating POS session...
-            </div>
-          ) : null}
-
-          {step === "success" ? (
-            <div className="py-10 text-center">
-              <CheckCircle2
-                className="mx-auto size-10 text-secondary"
-                aria-hidden="true"
-              />
-              <h3 className="mt-3 text-sm font-semibold text-on-surface">
-                POS session started
-              </h3>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
+        {step === "success" ? (
+          <div className="py-10 text-center">
+            <CheckCircle2
+              className="mx-auto size-10 text-secondary"
+              aria-hidden="true"
+            />
+            <h3 className="mt-3 text-sm font-semibold text-on-surface">
+              POS session started
+            </h3>
+          </div>
+        ) : null}
+      </ShiftFrame>
+    </ShiftDialog>
   );
 }

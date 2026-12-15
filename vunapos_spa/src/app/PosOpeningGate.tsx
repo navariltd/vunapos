@@ -98,6 +98,8 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
     }
     return (
       <PosOpeningEntryDialog
+        cashier={session.cashier_full_name || undefined}
+        currency={bootstrap.data?.currency}
         posProfile={selectedProfile || posProfile}
         profileReady={selectedProfile === posProfile}
         profiles={profiles}

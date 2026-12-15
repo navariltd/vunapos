@@ -125,7 +125,7 @@ it("opens, resumes, browses and closes the server shift with the entered count",
   try {
     await launch();
     await enter("input[type=number]", "1000");
-    await click("Start POS Session");
+    await click("Start shift");
     await act(async () => root.unmount());
     root = createRoot(host);
     await launch();
@@ -185,12 +185,13 @@ it("opens, resumes, browses and closes the server shift with the entered count",
         .find((b) => b.textContent === "Close shift")!
         .click(),
     );
+    expect(host.querySelector('[aria-label="Cash counted amount"]')).toBeNull();
+    await click("Close shift");
     await enter('[aria-label="Cash counted amount"]', "1000");
-    await click("Close POS Shift");
-    await click("Close POS Shift", host.querySelector('[role="alertdialog"]')!);
+    await click("Close shift", host.querySelector("dialog")!);
     expect(host.textContent).toContain("CLOSE-1");
     expect(host.textContent).toContain("Cash variance: KES 0");
-    expect(host.textContent).toContain("Start POS Session");
+    expect(host.textContent).toContain("Start shift");
   } finally {
     await act(async () => root.unmount());
     delete window.__TAURI__;

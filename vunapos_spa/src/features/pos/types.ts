@@ -166,6 +166,7 @@ export type CustomerDetailsDTO = {
 };
 
 export type POSSessionDTO = {
+	cashier_full_name?: string | null;
 	has_opening_entry: boolean;
 	opening_entry: string | null;
 	opened_at?: string | null;
@@ -186,6 +187,7 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	cashier_full_name?: string | null;
 	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
 	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
 	name?: string;
