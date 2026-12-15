@@ -120,7 +120,10 @@ def _get_bootstrap_config(profile, invoice_mode, server_time):
 		"server_time": server_time,
 		# The SPA caches this as its profile, so user-level rights travel with it.
 		"pos_profile": {**profile_to_dict(profile, invoice_mode), **get_restaurant_user_context()},
-		"pos_session": get_pos_session(frappe.session.user, profile.name, server_time),
+		"pos_session": {
+			**get_pos_session(frappe.session.user, profile.name, server_time),
+			"cashier_full_name": frappe.get_cached_value("User", frappe.session.user, "full_name"),
+		},
 		"tax_settings": _get_tax_settings(),
 		"payment_modes": _sync_payment_modes(profile),
 	}
