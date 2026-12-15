@@ -5,7 +5,6 @@ import json
 
 import frappe
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
-	cancel_stock_reservation_entries,
 	get_available_qty_to_reserve,
 	get_stock_reservation_entries_for_voucher,
 )
@@ -265,6 +264,10 @@ def create_invoice_stock_reservations(doc) -> list[str]:
 
 
 def validate_invoice_stock_reservations(doc) -> None:
+	_validated_reservations(doc)
+
+
+def _validated_reservations(doc, *, for_update=False):
 	rows = _stock_rows(doc)
 	flags = _tracking_flags({row.item_code for row in rows})
 	expected = {
@@ -277,16 +280,30 @@ def validate_invoice_stock_reservations(doc) -> None:
 	reservations = get_stock_reservation_entries_for_voucher(
 		doc.doctype,
 		doc.name,
-		fields=["name", "item_code", "warehouse", "voucher_detail_no", "reserved_qty"],
+		fields=["name"],
 	)
 	actual = {}
-	for reservation in reservations:
+	verified = []
+	for row in sorted(reservations, key=lambda row: row.name):
+		sre = frappe.get_doc("Stock Reservation Entry", row.name, for_update=for_update)
+		if (
+			sre.docstatus != 1
+			or (sre.voucher_type, sre.voucher_no, sre.company) != (doc.doctype, doc.name, doc.company)
+			or sre.from_voucher_type
+			or sre.delivered_qty
+			or sre.consumed_qty
+			or sre.transferred_qty
+			or any(entry.delivered_qty for entry in sre.sb_entries)
+		):
+			_reservation_error(
+				"STOCK_RESERVATION_MISMATCH", _("The stock reservation is no longer available")
+			)
+		verified.append(sre)
 		key = (
-			reservation.item_code,
-			reservation.warehouse,
-			reservation.voucher_detail_no,
+			sre.item_code,
+			sre.warehouse,
+			sre.voucher_detail_no,
 		)
-		sre = frappe.get_doc("Stock Reservation Entry", reservation.name)
 		tracking = sorted(
 			[
 				{
@@ -303,10 +320,10 @@ def validate_invoice_stock_reservations(doc) -> None:
 			_reservation_error(
 				"STOCK_RESERVATION_MISMATCH",
 				_("More than one active stock reservation exists for invoice row {0}").format(
-					reservation.voucher_detail_no
+					sre.voucher_detail_no
 				),
 			)
-		actual[key] = {"qty": flt(reservation.reserved_qty), "tracking": tracking}
+		actual[key] = {"qty": flt(sre.reserved_qty), "tracking": tracking}
 
 	if actual != expected or queue_state.read(doc).reservation_fingerprint != reservation_fingerprint(
 		doc, rows
@@ -338,9 +355,28 @@ def validate_invoice_stock_reservations(doc) -> None:
 			},
 		)
 
+	return verified
 
-def release_invoice_stock_reservations(doc) -> None:
+
+def fulfill_invoice_stock_reservations(doc) -> None:
+	"""Fulfill only this checkout's verified holds in the invoice submission transaction."""
 	if doc.doctype != SUPPORTED_RESERVATION_DOCTYPE or not queue_state.read(doc).reservation_fingerprint:
 		return
-	validate_invoice_stock_reservations(doc)
-	cancel_stock_reservation_entries(voucher_type=doc.doctype, voucher_no=doc.name, notify=False)
+	bins = {}
+	for sre in _validated_reservations(doc, for_update=True):
+		if sre.sb_entries:
+			entry = frappe.qb.DocType("Serial and Batch Entry")
+			(
+				frappe.qb.update(entry)
+				.set(entry.delivered_qty, entry.qty)
+				.where(
+					(entry.parent == sre.name)
+					& (entry.parenttype == sre.doctype)
+					& (entry.parentfield == "sb_entries")
+				)
+			).run()
+		sre.db_set("delivered_qty", sre.reserved_qty)
+		sre.update_status()
+		bins[sre.item_code, sre.warehouse] = sre
+	for key in sorted(bins):
+		bins[key].update_reserved_stock_in_bin()
