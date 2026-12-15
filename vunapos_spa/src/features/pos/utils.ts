@@ -48,17 +48,20 @@ export function getPaymentModes(bootstrap?: BootstrapData | null) {
 	return bootstrap?.modes_of_payment || bootstrap?.mode_of_payments || [];
 }
 
-export function formatAvailableStock(item: Pick<ItemDTO, "actual_qty" | "stock_uom" | "sales_uom" | "uom" | "conversion_factor">) {
+const compactStock = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+
+export function formatAvailableStock(item: Pick<ItemDTO, "actual_qty" | "stock_uom" | "sales_uom" | "uom" | "conversion_factor">, compact = false) {
+  const display = (qty: number) => compact && Math.abs(qty) >= 10000 ? compactStock.format(qty) : formatQuantity(qty);
 	if (item.actual_qty === undefined || item.actual_qty === null) return "";
 	const stockQty = Number(item.actual_qty || 0);
 	const stockUom = item.stock_uom || "units";
 	const salesUom = item.sales_uom || item.uom;
 	const conversionFactor = Number(item.conversion_factor || 1);
 	if (!salesUom || salesUom === stockUom || conversionFactor <= 1) {
-		return `${formatQuantity(stockQty)} ${stockUom}`;
+		return `${display(stockQty)} ${stockUom}`;
 	}
 	const salesQty = Number((stockQty / conversionFactor).toFixed(3));
-	return `${formatQuantity(salesQty)} ${salesUom}`;
+	return `${display(salesQty)} ${salesUom}`;
 }
 
 export function formatStockBalanceTooltip(item: Pick<ItemDTO, "actual_qty" | "stock_uom" | "sales_uom" | "uom" | "conversion_factor">) {

@@ -22,7 +22,7 @@
 body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow]) .workspace-nav { display: none; }
 
 /* Opt in by workflow; the rest of the POS keeps its current theme. */
-.shift-theme {
+.retail-theme, .shift-theme {
   --color-surface: #ffffff;
   --color-background: #f6f7f8;
   --color-surface-container-low: #f6f7f8;
@@ -35,7 +35,7 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
   --color-outline: var(--color-primary);
   --color-secondary: #15803d;
 }
-:root[data-theme="dark"] .shift-theme {
+:root[data-theme="dark"] .retail-theme, :root[data-theme="dark"] .shift-theme {
   --color-background: #181a1c;
   --color-surface: #202225;
   --color-surface-container-low: #292c30;
@@ -46,6 +46,18 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
   --color-primary-container: #fdd7c1;
   --color-on-primary: #191b1d;
   --color-secondary: #83d69d;
+}
+.retail-theme {
+  --color-on-primary-container: #ffffff;
+  --color-surface-container: #f6f7f8;
+  --color-error: #b91c1c;
+  --color-success: #15803d;
+}
+:root[data-theme="dark"] .retail-theme {
+  --color-on-primary-container: #191b1d;
+  --color-surface-container: #292c30;
+  --color-error: #ffa5a5;
+  --color-success: #83d69d;
 }
 .shift-theme :is(input, select):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .shift-theme .shift-action {
@@ -62,6 +74,7 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
 
 /* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
 @theme {
+	--color-success: #15803d;
 	--font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 
 	--color-background: #f8f8f8;

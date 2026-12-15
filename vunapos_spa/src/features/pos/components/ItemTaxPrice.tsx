@@ -1,27 +1,32 @@
 import type { ItemDTO } from "../types";
 import { formatCurrency } from "../utils";
+import { FittedText } from "../../../components/ui/FittedText";
 
 type ItemTaxPriceProps = {
   currency?: string;
   item: ItemDTO;
   align?: "left" | "right";
+  fit?: boolean;
 };
 
 export function ItemTaxLabel({
   item,
   reserveSpace = false,
+  catalogue = false,
 }: {
   item: ItemDTO;
   reserveSpace?: boolean;
+  catalogue?: boolean;
 }) {
   const tax = item.item_tax;
-  if (!tax || tax.tax_rate <= 0) {
+  if (!tax || (tax.tax_rate <= 0 && !catalogue)) {
+    if (catalogue) return <p className="text-[11px] text-on-surface-variant">Tax at checkout</p>;
     return reserveSpace ? (
       <span aria-hidden="true" className="block h-4" />
     ) : null;
   }
   return (
-    <p className="text-xs text-on-surface-variant" title={tax.template}>
+    <p className={catalogue ? "text-[11px] text-on-surface-variant" : "text-xs text-on-surface-variant"} title={tax.template}>
       {tax.inclusive_tax_rate > 0 && tax.exclusive_tax_rate > 0
         ? `Mixed tax · ${tax.tax_rate}%`
         : tax.inclusive
@@ -35,6 +40,7 @@ export function ItemTaxPrice({
   currency,
   item,
   align = "left",
+  fit = false,
 }: ItemTaxPriceProps) {
   const tax = item.item_tax;
   const alignment = align === "right" ? "text-right" : "text-left";
@@ -60,7 +66,7 @@ export function ItemTaxPrice({
       : null;
   const price = (
     <div
-      className={alignment}
+      className={`tabular-nums ${alignment}`}
       title={item.pricing_rule?.pricing_rules.join(", ") || tax?.template}
     >
       {hasPricingDiscount ? (
@@ -68,9 +74,8 @@ export function ItemTaxPrice({
           {formatCurrency(originalDisplayRate, currency)}
         </p>
       ) : null}
-      <p className="text-sm font-semibold text-on-surface">
-        {formatCurrency(effectiveRate, currency)}
-      </p>
+      {fit ? <FittedText className="text-[13px] leading-[17px] min-[600px]:text-[15px] min-[600px]:leading-[18px] font-semibold text-on-surface" text={formatCurrency(effectiveRate, currency)} /> :
+        <p className="text-sm font-semibold text-on-surface">{formatCurrency(effectiveRate, currency)}</p>}
       {hasPricingDiscount ? (
         <p className="text-xs font-medium text-primary">
           {item.pricing_rule?.discount_percentage}% off

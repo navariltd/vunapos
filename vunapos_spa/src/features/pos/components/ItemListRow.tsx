@@ -28,14 +28,12 @@ export const ItemListRow = memo(function ItemListRow({
 }: ItemListRowProps) {
   const outOfStock = isCatalogueItemOutOfStock(item);
   const isDisabled =
-    disabled || item.ordering_paused || (outOfStock && !ignoreStock);
+    disabled || pending || item.ordering_paused || (outOfStock && !ignoreStock);
 
   const Name = onAdd ? "button" : "div";
   return (
     <div
-      className={`grid ${onAdd ? "cursor-pointer hover:bg-surface-container focus-within:bg-surface-container focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary" : ""} grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b px-3 py-3 transition-colors sm:grid-cols-[minmax(0,1fr)_9rem_10rem_5rem] sm:px-4 ${
-        pending ? "border-primary bg-primary/5" : "border-outline-variant"
-      }`}
+      className={`grid ${onAdd ? "cursor-pointer hover:bg-surface-container has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-primary" : ""} ${onAdd && !isDisabled ? "active:opacity-75" : ""} grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-outline-variant px-3 py-3 transition-opacity duration-150 motion-reduce:transition-none sm:grid-cols-[minmax(0,1fr)_9rem_10rem_5rem] sm:px-4`}
       onClick={() => {
         if (!isDisabled) onAdd?.(item);
       }}
@@ -74,7 +72,7 @@ export const ItemListRow = memo(function ItemListRow({
           </span>
         ) : null}
       </Name>
-      <div className="text-right sm:order-none sm:text-left">
+      <div className="min-w-0 max-w-32 text-right tabular-nums sm:order-none sm:text-left">
         {!hidePricing ? (
           <ItemTaxPrice currency={currency} item={item} align="right" />
         ) : null}
@@ -85,14 +83,14 @@ export const ItemListRow = memo(function ItemListRow({
               : "flex items-center justify-end gap-1 text-xs text-on-surface-variant sm:hidden"
           }
         >
-          <span>
+          <span className="truncate">
             {item.is_qsr
               ? "QSR · Made to order"
               : outOfStock
                 ? "Out of stock"
                 : item.actual_qty === undefined
                   ? ""
-                  : formatAvailableStock(item)}
+                  : formatAvailableStock(item, true)}
           </span>
           {!item.is_qsr && item.actual_qty !== undefined ? (
             <StockBalanceInfo item={item} />
@@ -106,14 +104,14 @@ export const ItemListRow = memo(function ItemListRow({
             : "hidden items-center gap-1 pl-6 text-left text-sm text-on-surface-variant sm:flex"
         }
       >
-        <span>
+        <span className="truncate">
           {item.is_qsr
             ? "QSR · Made to order"
             : outOfStock
               ? "Out of stock"
               : item.actual_qty === undefined
                 ? "—"
-                : formatAvailableStock(item)}
+                : formatAvailableStock(item, true)}
         </span>
         {!item.is_qsr && item.actual_qty !== undefined ? (
           <StockBalanceInfo item={item} />
@@ -121,10 +119,9 @@ export const ItemListRow = memo(function ItemListRow({
       </div>
       {onAdd && (
         <Button
-          size="sm"
-          className={`flex size-9 shrink-0 gap-1 p-0 sm:h-9 sm:w-auto sm:px-2 ${
-            pending ? "bg-primary-container text-on-primary-container" : ""
-          }`}
+          size="icon"
+          variant="tonal"
+          className="flex shrink-0 gap-1 rounded-lg sm:w-auto sm:px-2"
           disabled={isDisabled}
           onClick={(event) => {
             event.stopPropagation();
