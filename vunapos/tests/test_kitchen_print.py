@@ -18,8 +18,14 @@ class TestKitchenPrint(TestCase):
 		self.ticket.branch = "Branch A"
 		self.ticket.kitchen_station = "Station A"
 		self.ticket.docstatus = 1
+		self.ticket.company = "Company A"
+		self.ticket.get.return_value = None
 		self.station = Mock()
 		self.station.get.return_value = None
+		self.station.company = self.ticket.company
+		self.station.restaurant = self.ticket.restaurant
+		self.station.branch = self.ticket.branch
+		patch("frappe.get_cached_value", return_value=self.ticket.company).start()
 		self.format = SimpleNamespace(
 			name="Kitchen Order Ticket", doc_type="Kitchen Order Ticket", disabled=0, raw_printing=0
 		)
@@ -30,6 +36,9 @@ class TestKitchenPrint(TestCase):
 		self.translate = patch("vunapos.services.print_service._", side_effect=lambda value: value).start()
 		patch(
 			"frappe.get_meta", return_value=SimpleNamespace(default_print_format="Kitchen Order Ticket")
+		).start()
+		self.kind = patch(
+			"vunapos.services.print_service._kitchen_ticket_kind", return_value="NEW ORDER"
 		).start()
 		self.addCleanup(patch.stopall)
 
@@ -115,6 +124,7 @@ class TestKitchenPrint(TestCase):
 			kitchen_station=self.ticket.kitchen_station,
 			restaurant=self.ticket.restaurant,
 			branch=self.ticket.branch,
+			company=self.ticket.company,
 			outcome="Succeeded",
 			action="Cancel Items",
 			item_quantities='{"deltas":{"dish":1}}',
@@ -123,7 +133,17 @@ class TestKitchenPrint(TestCase):
 			reason="Guest changed order",
 		).items():
 			setattr(event, key, changes.get(key, value))
-		self.ticket.items = [SimpleNamespace(line_id="dish", qty=2, item_name="Tea", uom="Nos")]
+		self.ticket.items = [
+			SimpleNamespace(
+				line_id="dish",
+				parent_line_id=None,
+				qty=3,
+				item_name="Tea",
+				uom="Nos",
+				note="No sugar",
+				modifiers='[{"label":"Strong"}]',
+			)
+		]
 		self.docs.side_effect = [self.ticket, self.station, event, self.format]
 		return event
 
@@ -132,7 +152,7 @@ class TestKitchenPrint(TestCase):
 		render_kitchen_ticket("KOT-1", action="KACT-1")
 		event.check_permission.assert_called_once_with("read")
 		self.assertEqual(self.ticket.print_action.lines[0].qty, 1)
-		self.assertEqual(self.ticket.items[0].qty, 2)
+		self.assertEqual(self.ticket.items[0].qty, 3)
 		self.ticket.save.assert_not_called()
 		event.save.assert_not_called()
 
@@ -156,7 +176,7 @@ class TestKitchenPrint(TestCase):
 		self.render.assert_not_called()
 
 	def test_cancellation_rejects_missing_unknown_and_invalid_deltas(self):
-		for deltas in ({}, {"other": 1}, {"dish": -1}, {"dish": 3}, {"dish": "nan"}):
+		for deltas in ({}, {"other": 1}, {"dish": -1}, {"dish": 4}, {"dish": "nan"}):
 			self.cancellation_event(item_quantities=json.dumps({"deltas": deltas}))
 			with self.assertRaises(frappe.ValidationError):
 				render_kitchen_ticket("KOT-1", action="KACT-1")
@@ -166,6 +186,119 @@ class TestKitchenPrint(TestCase):
 		self.cancellation_event(action="Cancel Order", item_quantities=None)
 		render_kitchen_ticket("KOT-1", action="KACT-1")
 		self.assertEqual(self.ticket.print_action.lines, [])
+
+	def test_company_and_station_context_must_match_ticket(self):
+		for target, field, value in (
+			(self.ticket, "company", "Other Company"),
+			(self.station, "company", "Other Company"),
+			(self.station, "restaurant", "Other Restaurant"),
+			(self.station, "branch", "Other Branch"),
+		):
+			with self.subTest(field=field, target=target):
+				old = getattr(target, field)
+				setattr(target, field, value)
+				self.docs.side_effect = [self.ticket, self.station]
+				with self.assertRaises(frappe.ValidationError):
+					render_kitchen_ticket("KOT-1")
+				setattr(target, field, old)
+		self.render.assert_not_called()
+
+	def test_action_context_includes_company_restaurant_and_station(self):
+		for field in ("company", "restaurant", "kitchen_station"):
+			self.cancellation_event(**{field: "Other"})
+			with self.assertRaises(frappe.ValidationError):
+				render_kitchen_ticket("KOT-1", action="KACT-1")
+		self.render.assert_not_called()
+
+	def test_saved_delta_lines_keep_original_customizations_and_parent_identity(self):
+		for action in ("Cancel Items", "Stop Preparation"):
+			self.cancellation_event(action=action)
+			self.ticket.items[0].parent_line_id = "parent"
+			render_kitchen_ticket("KOT-1", action="KACT-1")
+			line = self.ticket.print_action.lines[0]
+			self.assertEqual((line.line_id, line.parent_line_id, line.qty), ("dish", "parent", 1))
+			self.assertEqual((line.note, line.modifiers), ("No sugar", '[{"label":"Strong"}]'))
+			self.assertEqual(self.ticket.items[0].qty, 3)
+
+	def test_repeated_cancellations_and_reprint_preserve_each_saved_delta(self):
+		for event_name in ("KACT-1", "KACT-2", "KACT-1"):
+			event = self.cancellation_event(name=event_name)
+			render_kitchen_ticket("KOT-1", action=event_name)
+			self.assertEqual(self.ticket.print_action.name, event_name)
+			self.assertEqual(self.ticket.print_action.lines[0].qty, 1)
+			self.assertEqual(self.ticket.items[0].qty, 3)
+			event.save.assert_not_called()
+		self.ticket.save.assert_not_called()
+		self.ticket.submit.assert_not_called()
+
+	def test_bad_payload_shapes_and_invalid_quantities_never_render(self):
+		for payload in (
+			"[]",
+			"null",
+			"3",
+			'"text"',
+			"{bad",
+			'{"deltas":[]}',
+			'{"deltas":{"dish":true}}',
+			'{"deltas":{"dish":0}}',
+			'{"deltas":{"dish":"inf"}}',
+			'{"deltas":{"dish":null}}',
+		):
+			with self.subTest(payload=payload):
+				self.cancellation_event(item_quantities=payload)
+				with self.assertRaises(frappe.ValidationError):
+					render_kitchen_ticket("KOT-1", action="KACT-1")
+		self.render.assert_not_called()
+
+	def test_correction_uses_saved_before_and_after_with_unchanged_modifiers(self):
+		for before, after in (("No sugar", "Extra sugar"), ("No sugar", ""), ("", "No sugar")):
+			self.cancellation_event(
+				action="Update preparation notes",
+				item_quantities=json.dumps(dict(line_id="dish", before=before, after=after)),
+			)
+			render_kitchen_ticket("KOT-1", action="KACT-1")
+			line = self.ticket.print_action.lines[0]
+			self.assertEqual((line.before, line.after), (before, after))
+			self.assertEqual(line.modifiers, '[{"label":"Strong"}]')
+			self.assertEqual(self.ticket.items[0].note, "No sugar")
+
+	def test_correction_rejects_invalid_or_missing_saved_values(self):
+		for changes in (
+			{"line_id": []},
+			{"line_id": "unknown"},
+			{"before": None},
+			{"after": 1},
+			{"before": ["No sugar"]},
+		):
+			payload = dict(line_id="dish", before="No sugar", after="Extra sugar") | changes
+			self.cancellation_event(action="Update preparation notes", item_quantities=json.dumps(payload))
+			with self.assertRaises(frappe.ValidationError):
+				render_kitchen_ticket("KOT-1", action="KACT-1")
+		self.cancellation_event(
+			action="Update preparation notes", item_quantities='{"line_id":"dish","after":"No sugar"}'
+		)
+		with self.assertRaises(frappe.ValidationError):
+			render_kitchen_ticket("KOT-1", action="KACT-1")
+		self.render.assert_not_called()
+
+	def test_cancel_remake_requires_cancelled_replacement_event(self):
+		for replacement, status in ((None, "Cancelled"), ("KOT-0", "Sent"), ("KOT-0", "Cancelled")):
+			event = self.cancellation_event(action="Cancel Remake", item_quantities='{"deltas":{}}')
+			event.to_status = status
+			self.ticket.get.return_value = replacement
+			if replacement and status == "Cancelled":
+				render_kitchen_ticket("KOT-1", action="KACT-1")
+				self.assertEqual(self.ticket.print_action.lines, [])
+			else:
+				with self.assertRaises(frappe.ValidationError):
+					render_kitchen_ticket("KOT-1", action="KACT-1")
+
+	def test_delivery_identity_and_kind_are_preserved_without_lookup(self):
+		delivery = dict(name="JOB-1", attempt=2, kind="ADD-ON ROUND")
+		render_kitchen_ticket("KOT-1", delivery=delivery)
+		self.assertEqual(self.ticket.print_delivery, delivery)
+		self.assertEqual(self.ticket.print_kind, "ADD-ON ROUND")
+		self.kind.assert_not_called()
 
 
 class TestKitchenPrintTemplate(TestCase):
@@ -187,6 +320,7 @@ class TestKitchenPrintTemplate(TestCase):
 				reason="Cancelled",
 				lines=[],
 			),
+			items=[],
 		)
 		for attempt in (1, 2):
 			doc.print_delivery = SimpleNamespace(name="internal-random-hash", attempt=attempt)
@@ -254,8 +388,8 @@ class TestKitchenPrintTemplate(TestCase):
 			"MANUAL COPY",
 			"CANCELLED — DO NOT PREPARE",
 			"REPLACEMENT",
-			"Original order copy",
-			"2 Box",
+			"Original instructions",
+			"2 \u00d7 Tea &lt;special&gt; (Box)",
 			"Add-on",
 			"For: Tea &lt;special&gt;",
 			"No onions",
@@ -292,11 +426,221 @@ class TestKitchenPrintTemplate(TestCase):
 			.render(
 				doc=doc,
 				_=lambda x: x,
-				frappe=SimpleNamespace(utils=SimpleNamespace(get_system_timezone=lambda: "Asia/Kolkata")),
+				frappe=SimpleNamespace(
+					utils=SimpleNamespace(parse_json=json.loads, get_system_timezone=lambda: "Asia/Kolkata")
+				),
 			)
 		)
-		self.assertIn("CANCEL 1 \u00d7 Tea", html)
+		self.assertIn("1 \u00d7 Tea", html)
 		self.assertIn("KACT-1", html)
 		self.assertNotIn("DO NOT PRINT ORIGINAL", html)
 		self.assertNotIn("<script>", html)
 		self.assertIn("&lt;script&gt;", html)
+
+
+class TestKitchenRoundHeading(TestCase):
+	def test_saved_print_kind_is_authoritative(self):
+		from vunapos.services.print_service import _kitchen_ticket_kind
+
+		for kind in ("NEW ORDER", "ADD-ON ROUND"):
+			with patch("frappe.db", new=Mock()) as db, patch("frappe.qb", new=Mock()) as qb:
+				db.get_value.return_value = kind
+				self.assertEqual(_kitchen_ticket_kind(SimpleNamespace(name="KOT-1")), kind)
+				qb.get_query.assert_not_called()
+
+	def test_kds_only_ticket_uses_existing_earlier_round_rule(self):
+		from vunapos.services.print_service import _kitchen_ticket_kind
+
+		doc = SimpleNamespace(
+			name="KOT-1", restaurant_session="VISIT-1", sales_order="SO-2", creation="2026-12-02 12:00"
+		)
+		for earlier, kind in (([], "NEW ORDER"), ([{"name": "KOT-0"}], "ADD-ON ROUND")):
+			with patch("frappe.db", new=Mock()) as db, patch("frappe.qb", new=Mock()) as qb:
+				db.get_value.return_value = None
+				qb.get_query.return_value.run.return_value = earlier
+				self.assertEqual(_kitchen_ticket_kind(doc), kind)
+				self.assertEqual(
+					qb.get_query.call_args.kwargs["filters"],
+					dict(
+						restaurant_session="VISIT-1",
+						sales_order=["!=", "SO-2"],
+						docstatus=1,
+						creation=["<", doc.creation],
+					),
+				)
+				self.assertNotIn("for_update", qb.get_query.call_args.kwargs)
+
+
+class TestKitchenDesigns(TestCase):
+	def setUp(self):
+		path = (
+			Path(__file__).parents[1] / "vunapos/print_format/kitchen_order_ticket/kitchen_order_ticket.json"
+		)
+		self.format = json.loads(path.read_text())
+		self.template = Environment(autoescape=False).from_string(self.format["html"])
+		self.row = SimpleNamespace(
+			line_id="dish",
+			parent_line_id=None,
+			item_name="Burger",
+			qty=3,
+			uom="Nos",
+			modifiers='[{"label":"Medium"}]',
+			note="No onions",
+		)
+		self.doc = SimpleNamespace(
+			name="KOT-1",
+			sales_order="SO-1",
+			restaurant="Restaurant A",
+			branch="Branch A",
+			station_label="Grill",
+			service_type="Dine In",
+			table_labels="4",
+			sent_at="2026-12-02 12:30",
+			waiter="Alex",
+			sent_by="Alex",
+			status="Sent",
+			remake_of=None,
+			remake_reason=None,
+			order_note="Serve together",
+			print_action=None,
+			print_delivery=dict(),
+			print_kind="NEW ORDER",
+			items=[self.row],
+		)
+
+	def render(self, action=None, manual=False, **changes):
+		self.doc.print_delivery = (
+			None if manual else SimpleNamespace(name="PRIVATE-JOB-ID", attempt=1, kind="NEW ORDER")
+		)
+		if action:
+			line = SimpleNamespace(**vars(self.row) | dict(qty=1, before="No onions", after="Extra onions"))
+			self.doc.print_action = SimpleNamespace(
+				name="ACT-1",
+				action=action,
+				occurred_at="2026-12-02 12:35",
+				actor="Sam",
+				reason="Guest request",
+				lines=[line],
+			)
+		for key, value in changes.items():
+			setattr(self.doc, key, value)
+		return self.template.render(
+			doc=self.doc,
+			_=lambda value: value,
+			frappe=SimpleNamespace(
+				utils=SimpleNamespace(parse_json=json.loads, get_system_timezone=lambda: "Africa/Nairobi")
+			),
+		)
+
+	def test_automatic_order_and_round_have_plain_headings_and_no_copy_warning(self):
+		for kind in ("NEW ORDER", "ADD-ON ROUND"):
+			html = self.render(print_kind=kind)
+			self.assertIn(f'<div class="kot-event">{kind}</div>', html)
+			self.assertNotIn('class="kot-banner"', html)
+			self.assertNotIn("MANUAL COPY", html)
+			self.assertLess(html.index("No onions"), html.index("KOT-1"))
+
+	def test_takeaway_heading_replaces_table(self):
+		html = self.render(service_type="Takeaway", table_labels="")
+		self.assertIn('<div class="kot-table">TAKEAWAY</div>', html)
+
+	def test_every_action_has_distinct_heading_and_original_item_rules(self):
+		for action, heading, qty in (
+			("Cancel Items", "CANCEL ITEMS", 1),
+			("Cancel Order", "ORDER CANCELLED", 3),
+			("Stop Preparation", "STOP PREPARATION", 1),
+			("Cancel Remake", "REPLACEMENT CANCELLED", 3),
+		):
+			with self.subTest(action=action):
+				html = self.render(action=action)
+				self.assertIn(heading, html)
+				self.assertIn(f"{qty} \u00d7 Burger", html)
+				self.assertIn("Original instructions", html)
+				self.assertIn("Medium", html)
+				self.assertIn("No onions", html)
+				self.assertEqual("Original ticket contents" in html, qty == 3)
+				self.assertNotIn(f"{4 - qty} \u00d7 Burger", html)
+
+	def test_replacement_includes_both_references_and_reason_follows_items(self):
+		html = self.render(remake_of="KOT-0", remake_reason="Wrong preparation")
+		self.assertIn("REPLACEMENT", html)
+		self.assertIn("Original KOT: KOT-0", html)
+		self.assertLess(html.index("No onions"), html.index("Wrong preparation"))
+
+	def test_corrections_show_saved_before_after_and_unchanged_modifiers(self):
+		for before, after, expected_before, expected_after in (
+			("No onions", "Extra onions", "No onions", "Extra onions"),
+			("No onions", "", "No onions", "Note removed"),
+			("", "No onions", "No previous note", "No onions"),
+		):
+			self.render(action="Update preparation notes")
+			self.doc.print_action.lines[0].before = before
+			self.doc.print_action.lines[0].after = after
+			html = self.render()
+			self.assertIn(expected_before, html)
+			self.assertIn(expected_after, html)
+			self.assertIn("Medium", html)
+			self.assertNotIn("3 \u00d7 Burger", html)
+			self.assertIn("Instructions only — no additional preparation.", html)
+
+	def test_manual_warning_precedes_original_action_heading(self):
+		for action, warning, heading in (
+			("Cancel Items", "MANUAL COPY — NOT AN ADDITIONAL CANCELLATION", "CANCEL ITEMS"),
+			(
+				"Update preparation notes",
+				"MANUAL COPY — NOT AN ADDITIONAL CORRECTION",
+				"MODIFIED INSTRUCTIONS",
+			),
+		):
+			html = self.render(action=action, manual=True)
+			self.assertLess(html.index(warning), html.index(heading))
+			self.assertIn("Check KDS for current state before acting.", html)
+			self.assertIn("ACT-1", html)
+
+	def test_manual_add_on_round_retains_heading_and_cancelled_status_warning(self):
+		html = self.render(manual=True, print_kind="ADD-ON ROUND", status="Cancelled")
+		self.assertLess(html.index("MANUAL COPY — NOT A NEW ORDER"), html.index("ADD-ON ROUND"))
+		self.assertIn("CANCELLED — DO NOT PREPARE", html)
+
+	def test_retry_warning_comes_first_without_internal_job_identity(self):
+		html = self.render(print_delivery=SimpleNamespace(name="PRIVATE-JOB-ID", attempt=2, kind="NEW ORDER"))
+		self.assertLess(html.index("RETRY — CHECK FOR AN EARLIER COPY"), html.index("NEW ORDER"))
+		self.assertNotIn("PRIVATE-JOB-ID", html)
+		self.assertNotIn("MANUAL COPY", html)
+
+	def test_distinct_customized_lines_add_on_association_and_no_empty_boxes(self):
+		second = SimpleNamespace(**vars(self.row) | dict(line_id="second", qty=1, note="Extra onions"))
+		addon = SimpleNamespace(
+			**vars(self.row)
+			| dict(
+				line_id="extra", parent_line_id="second", qty=1, item_name="Cheddar", modifiers="[]", note=""
+			)
+		)
+		second.modifiers = '[{"label":"Medium"},{"label":"Cheddar", "addon_item":"Cheddar"}]'
+		html = self.render(items=[self.row, second, addon])
+		self.assertIn("No onions", html)
+		self.assertIn("Extra onions", html)
+		self.assertEqual(html.count("Cheddar"), 1)
+		self.assertIn("For: Burger", html)
+		self.assertEqual(html.count('class="kot-instructions"'), 2)
+
+	def test_all_dynamic_instruction_and_reference_text_is_escaped(self):
+		unsafe = '<script>alert("x")</script>'
+		self.row.item_name = unsafe
+		self.row.note = unsafe
+		self.row.modifiers = json.dumps([dict(label=unsafe)])
+		self.render(action="Update preparation notes")
+		for field in ("before", "after"):
+			setattr(self.doc.print_action.lines[0], field, unsafe)
+		self.doc.print_action.reason = unsafe
+		self.doc.print_action.name = unsafe
+		html = self.render(
+			name=unsafe,
+			sales_order=unsafe,
+			remake_of=unsafe,
+			order_note=unsafe,
+			station_label=unsafe,
+			table_labels=unsafe,
+		)
+		self.assertNotIn("<script>", html)
+		self.assertGreaterEqual(html.count("&lt;script&gt;"), 10)
