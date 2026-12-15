@@ -290,6 +290,10 @@ def create_entry(
 	# changed header defaults onto saved rows, so keep these warehouses on the rows.
 	doc.from_warehouse = None if purpose == "Repack" else source
 	doc.to_warehouse = None if purpose == "Repack" else target
+	if purpose == "Repack":
+		# A cashier with one permitted warehouse gets it as the default for
+		# every Warehouse link. Keep these deliberately empty at insert time.
+		doc.dont_update_if_missing.extend(("from_warehouse", "to_warehouse"))
 	doc.vunapos_created_in_pos = 1
 	schema = fields("Stock Entry Detail")
 	previous = {r.item_code: r for r in doc.items}
@@ -358,6 +362,8 @@ def create_entry(
 			detail = doc.append("items", existing)
 		else:
 			detail = doc.append("items", line)
+		if purpose == "Repack":
+			detail.dont_update_if_missing.append("s_warehouse" if finished else "t_warehouse")
 		_set_tracking(doc, detail, item, tracking, qty * factor)
 	removed = [
 		r.serial_and_batch_bundle

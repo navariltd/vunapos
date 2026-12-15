@@ -6,6 +6,8 @@ Manufacture remains ERPNext's job; its Work Order reserves output to this order.
 """
 
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from math import isfinite
 
 import frappe
@@ -13,6 +15,18 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from vunapos.services.kitchen_service import fail, route_lines
+
+_round_recipes = ContextVar("vunapos_round_recipes", default=None)
+
+
+@contextmanager
+def round_recipe_scope():
+	"""Share only native BOM expansions between preflight and the submit hook."""
+	token = _round_recipes.set({})
+	try:
+		yield
+	finally:
+		_round_recipes.reset(token)
 
 
 def annotate_menu_recipe_stock(profile, items, floor):
@@ -112,6 +126,140 @@ def annotate_menu_recipe_stock(profile, items, floor):
 			balances.get((code, routed[recipe.item]), 0) + 0.000001 >= qty * factor / recipe.quantity
 			for code, qty in demand[recipe.name].items()
 		)
+	return {
+		r.item: (r.name, routed[r.item], {code: qty / r.quantity for code, qty in demand[r.name].items()})
+		for r in recipes
+		if r.name not in unsupported and demand[r.name] and r.quantity > 0
+	}
+
+
+def _can_read_balances():
+	from frappe.model import get_permitted_fields
+
+	can_read = frappe.has_permission("Bin", "read")
+	return can_read and {"item_code", "warehouse", "actual_qty", "reserved_stock"}.issubset(
+		get_permitted_fields("Bin")
+	)
+
+
+def _readable_boms(names):
+	from frappe.model import get_permitted_fields
+
+	if not names:
+		return set()
+	can_read_bom = frappe.has_permission("BOM", "read")
+	if (
+		can_read_bom
+		and "quantity" in get_permitted_fields("BOM")
+		and frappe.get_meta("BOM").get_field("exploded_items").permlevel
+		in frappe.get_meta("BOM").get_permlevel_access()
+		and {"item_code", "stock_qty"}.issubset(get_permitted_fields("BOM Explosion Item", parenttype="BOM"))
+	):
+		return set(
+			frappe.get_list(
+				"BOM",
+				filters={"name": ["in", list(names)]},
+				pluck="name",
+				limit_page_length=0,
+			)
+		)
+	return set()
+
+
+def menu_stock_snapshot(profile, items, groups, recipes, *, scope=None):
+	"""Only export balances and recipes visible to the cashier. Missing facts mean live validation."""
+	from time import time
+
+	if not _can_read_balances():
+		return None
+	allowed = _readable_boms({recipe[0] for recipe in recipes.values()})
+	pools = {}
+	specs = {}
+
+	def pool(code, warehouse):
+		return pools.setdefault((code, warehouse), str(len(pools)))
+
+	for item in items:
+		code = item["item_code"]
+		if (
+			item.get("ordering_paused")
+			or item.get("has_variants")
+			or item.get("is_product_bundle")
+			or item.get("has_batch_no")
+			or item.get("has_serial_no")
+		):
+			continue
+		warehouse = profile.warehouse
+		base = {}
+		if item.get("is_qsr"):
+			recipe = recipes.get(code)
+			if not recipe or recipe[0] not in allowed:
+				continue
+			_, warehouse, parts = recipe
+			base = {pool(material, warehouse): qty for material, qty in parts.items()}
+		elif item.get("is_stock_item") and not item.get("allow_negative_stock"):
+			base[pool(code, warehouse)] = 1
+		units = {
+			row["uom"]: row["conversion_factor"]
+			for row in item.get("uoms") or []
+			if row.get("conversion_factor")
+		}
+		if item.get("stock_uom"):
+			units[item["stock_uom"]] = 1
+		if item.get("uom") and item.get("conversion_factor"):
+			units[item["uom"]] = item["conversion_factor"]
+		options = {}
+		required = {}
+		for group in groups.get(code, []):
+			required[group["name"]] = [group["min_selections"], group["max_selections"]]
+			options[group["name"]] = {}
+			for option in group["options"]:
+				if not option["available"] or option.get("tracked_addon"):
+					continue
+				parts = {}
+				if (
+					option["addon_item"]
+					and option.get("stock_addon")
+					and (item.get("is_qsr") or not option.get("negative_addon"))
+				):
+					if not option.get("stock_factor"):
+						continue
+					parts[pool(option["addon_item"], warehouse)] = (
+						option["addon_qty"] * option["stock_factor"]
+					)
+				options[group["name"]][option["name"]] = parts
+		specs[code] = {"units": units, "base": base, "options": options, "limits": required}
+	snapshot = {
+		"version": 1,
+		"expires": int(time() * 1000) + 60000,
+		"balances": _read_pool_balances(pools),
+		"items": specs,
+	}
+	if scope and pools:
+		from vunapos.services.restaurant_balance_subscription import subscribe
+
+		revision = subscribe(profile, scope, pools, allowed, list(specs))
+		if revision:
+			snapshot["mapping_revision"] = revision
+	return snapshot
+
+
+def _read_pool_balances(pools):
+	balances = {}
+	if pools:
+		for row in frappe.get_list(
+			"Bin",
+			filters={
+				"warehouse": ["in", list({wh for _, wh in pools if wh})],
+				"item_code": ["in", list({code for code, _ in pools})],
+			},
+			fields=["item_code", "warehouse", "actual_qty", "reserved_stock"],
+			limit_page_length=0,
+		):
+			key = pools.get((row.item_code, row.warehouse))
+			if key is not None and row.actual_qty is not None and row.reserved_stock is not None:
+				balances[key] = max(0, flt(row.actual_qty) - flt(row.reserved_stock))
+	return balances
 
 
 def validate_quantity_unit(qty, uom, item_code, dish=None, bom=None):
@@ -152,6 +300,9 @@ def plan_stock(profile, lines):
 	from vunapos.services.invoice_service import _resolve_item_uom
 
 	demand, production, direct = defaultdict(float), [], []
+	recipes = _round_recipes.get()
+	if recipes is None:
+		recipes = {}  # standalone cart validation or later submission of a draft
 	for line in lines:
 		source = line.get("source") or line
 		item = frappe.get_cached_doc("Item", line.item_code)
@@ -165,7 +316,7 @@ def plan_stock(profile, lines):
 			frappe.get_cached_doc("Kitchen Station", line.routed_station) if line.routed_station else None
 		)
 		if station and not line.get("parent_line_id"):
-			bom = frappe.db.get_value(
+			bom_row = frappe.db.get_value(
 				"BOM",
 				{
 					"item": item.name,
@@ -174,15 +325,16 @@ def plan_stock(profile, lines):
 					"is_active": 1,
 					"docstatus": 1,
 				},
-				"name",
+				["name", "modified"],
 			)
-			if not item.is_stock_item or not bom:
+			if not item.is_stock_item or not bom_row:
 				fail(
 					"QSR_BOM_REQUIRED",
 					_("QSR item {0} needs an active, submitted default BOM and must be a stock item.").format(
 						item.item_name
 					),
 				)
+			bom, modified = bom_row
 			if not station.raw_material_warehouse:
 				fail(
 					"QSR_WAREHOUSE_REQUIRED",
@@ -193,9 +345,12 @@ def plan_stock(profile, lines):
 					"QSR_BOM_UNSUPPORTED",
 					_("QSR currently requires a BOM without semi-finished-goods tracking: {0}.").format(bom),
 				)
-			materials = get_bom_items_as_dict(
-				bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
-			)
+			key = (profile.company, bom, modified, qty)
+			if key not in recipes:
+				recipes[key] = get_bom_items_as_dict(
+					bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
+				)
+			materials = recipes[key]
 			# Native BOM expansion already excludes non-stock inputs. Keys can
 			# include operation identifiers; always aggregate by row.item_code.
 			stock_materials = [row for row in materials.values() if flt(row.qty) > 0]

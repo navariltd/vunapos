@@ -1946,7 +1946,13 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		)
 		with self.assertRaisesRegex(frappe.ValidationError, "Resolve queued sales"):
 			_require_checkout_queue_drained(opening)
-		with patch("frappe.db.commit"):
+		with (
+			patch("frappe.db.commit"),
+			patch(
+				"erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.StockReservationEntry.cancel",
+				side_effect=AssertionError("A successful checkout must not cancel its reservation"),
+			),
+		):
 			processed = process_queued_invoice("Sales Invoice", response["data"]["name"])
 
 		self.assertEqual(processed["status"], "Submitted")
@@ -1965,9 +1971,11 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		)
 		self.assertEqual(
 			frappe.db.get_value(
-				"Stock Reservation Entry", {"voucher_no": response["data"]["name"]}, "docstatus"
+				"Stock Reservation Entry",
+				{"voucher_no": response["data"]["name"]},
+				["docstatus", "status", "delivered_qty"],
 			),
-			2,
+			(1, "Delivered", 2),
 		)
 
 	@patch("frappe.enqueue")

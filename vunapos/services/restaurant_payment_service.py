@@ -67,6 +67,19 @@ def _assigned(link, profile):
 	) == (profile.name, opening["opening_entry"], frappe.session.user)
 
 
+def legacy_order_payment_requests(orders):
+	"""Find existing payment references even if uninstall left only the SQL table."""
+	if not orders or not frappe.db.table_exists("KE Payment Request"):
+		return []
+	request = frappe.qb.DocType("KE Payment Request")
+	return (
+		frappe.qb.from_(request)
+		.select(request.name)
+		.where(request.account_reference.isin(orders))
+		.run(pluck=True)
+	)
+
+
 def links(session, *, legacy=True):
 	if not frappe.db.has_column(LINK, "restaurant_session"):
 		return []
@@ -78,13 +91,11 @@ def links(session, *, legacy=True):
 	names.update(
 		frappe.get_all(LINK, filters={"restaurant_session": session.name, "consumed": 0}, pluck="name")
 	)
-	if legacy and frappe.db.table_exists("KE Payment Request"):
+	if legacy:
 		orders = frappe.get_all(
 			"Sales Order", filters={"vunapos_restaurant_session": session.name}, pluck="name"
 		)
-		requests = frappe.get_all(
-			"KE Payment Request", filters={"account_reference": ["in", orders or [""]]}, pluck="name"
-		)
+		requests = legacy_order_payment_requests(orders)
 		if requests:
 			profiles = frappe.get_all(
 				"POS Profile",

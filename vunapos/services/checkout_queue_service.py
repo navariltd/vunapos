@@ -398,6 +398,8 @@ def audit_checkout_queue_integrity() -> dict:
 		cancel_stock_reservation_entries,
 	)
 
+	from vunapos.services.stock_reservation_service import fulfill_invoice_stock_reservations
+
 	result = {"active_checked": 0, "integrity_errors": [], "terminal_reservations_released": []}
 	for row in queue_state.active_rows(ACTIVE_QUEUE_STATUSES):
 		result["active_checked"] += 1
@@ -413,7 +415,11 @@ def audit_checkout_queue_integrity() -> dict:
 	reservation_invoices = set(
 		frappe.get_all(
 			"Stock Reservation Entry",
-			filters={"voucher_type": "Sales Invoice", "docstatus": 1},
+			filters={
+				"voucher_type": "Sales Invoice",
+				"docstatus": 1,
+				"status": ["not in", ["Delivered", "Closed"]],
+			},
 			pluck="voucher_no",
 			limit_page_length=10000,
 		)
@@ -426,13 +432,35 @@ def audit_checkout_queue_integrity() -> dict:
 		)
 		if state not in TERMINAL_QUEUE_STATUSES:
 			continue
-		cancel_stock_reservation_entries(
-			voucher_type="Sales Invoice",
-			voucher_no=invoice_name,
-			notify=False,
-		)
+		doc = frappe.get_doc("Sales Invoice", invoice_name, for_update=True)
+		if state == QUEUE_STATUS_SUBMITTED:
+			if doc.docstatus != 1 or not queue_state.read(doc).reservation_fingerprint:
+				result["integrity_errors"].append(invoice_name)
+				continue
+			try:
+				fulfill_invoice_stock_reservations(doc)
+			except frappe.ValidationError as exc:
+				if getattr(exc, "vuna_error_code", None) != "STOCK_RESERVATION_MISMATCH":
+					raise
+				# Validation checks all rows before fulfilling any of them.
+				result["integrity_errors"].append(invoice_name)
+				continue
+		else:
+			open_names = frappe.get_all(
+				"Stock Reservation Entry",
+				filters={
+					"voucher_type": doc.doctype,
+					"voucher_no": invoice_name,
+					"docstatus": 1,
+					"status": ["in", ["Reserved", "Partially Reserved"]],
+				},
+				pluck="name",
+			)
+			if not open_names:
+				continue
+			cancel_stock_reservation_entries(sre_list=open_names, notify=False)
 		result["terminal_reservations_released"].append(invoice_name)
-		frappe.get_doc("Sales Invoice", invoice_name).add_comment(
+		doc.add_comment(
 			"Info",
 			_("VunaPOS released a leaked stock reservation during its queue integrity audit"),
 		)

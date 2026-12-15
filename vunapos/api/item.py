@@ -47,6 +47,16 @@ def get_checkout_items(
 
 
 @frappe.whitelist()
+def subscribe_stock_balances(pos_profile: str, item_codes: list[str]):
+	from vunapos.services.stock_change_events import subscribe_retail
+
+	try:
+		return success(subscribe_retail(item_codes, pos_profile))
+	except Exception as exc:
+		return failure(str(exc), code=exc.__class__.__name__)
+
+
+@frappe.whitelist()
 def get_stock_balances(pos_profile: str, item_codes: list[str]):
 	try:
 		return success(get_stock_quantities(item_codes, pos_profile))

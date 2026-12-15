@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../apiClient";
-import { applyDelta, hydrate } from "../cacheEngine";
+import { applyDelta, hydrate, refreshPaymentModes } from "../cacheEngine";
+import { useRuntimeCacheStore } from "../stores/runtimeCacheStore";
 import { db } from "../db";
 import { META_KEYS, metaRepository } from "../repositories/metaRepository";
 import type { BootstrapPayload } from "../types";
@@ -53,6 +54,25 @@ afterEach(() => {
 });
 
 describe("hydrate", () => {
+	it("updates checkout choices without touching catalogue rows, revision or sync time", async () => {
+		const initial = makeBootstrap();
+		const full = vi.spyOn(apiClient, "fetchBootstrap").mockResolvedValueOnce(initial);
+		await hydrate("Test Profile");
+		const revision = useRuntimeCacheStore.getState().revision;
+		const modes = [{mode_of_payment: "Card", default: true}];
+		vi.spyOn(apiClient, "fetchBootstrapConfig").mockResolvedValue({
+			...initial, server_time: "later", payment_modes: modes,
+			pos_profile: {...initial.pos_profile, modes_of_payment: modes},
+		});
+		await refreshPaymentModes("Test Profile");
+		expect(full).toHaveBeenCalledTimes(1);
+		expect(await db.paymentModes.toArray()).toEqual(modes);
+		expect(db.profile.first()?.modes_of_payment).toEqual(modes);
+		expect(await db.items.toArray()).toEqual(initial.items);
+		expect(await db.customers.toArray()).toEqual(initial.customers);
+		expect(useRuntimeCacheStore.getState().revision).toBe(revision);
+		expect(await metaRepository.get(META_KEYS.lastDeltaSync)).toBe(initial.server_time);
+	});
 	it("writes the full snapshot atomically and records sync meta", async () => {
 		const payload = makeBootstrap();
 		vi.spyOn(apiClient, "fetchBootstrap").mockResolvedValue(payload);
