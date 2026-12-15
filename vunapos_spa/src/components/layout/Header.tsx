@@ -55,15 +55,6 @@ export function Header({
         </div>
         <div className="flex min-w-0 items-center gap-2">
           {actions}
-          <button
-            type="button"
-            className="hidden lg:flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
-            onClick={() => navigateToPosPage("Profile")}
-            aria-label="Open user profile"
-            title="User profile"
-          >
-            <CircleUserRound className="size-5" />
-          </button>
           {salespersonPinEnabled ? (
             <div className="hidden items-center gap-2 rounded-md bg-surface-container-low px-2 py-1 text-xs sm:flex">
               <span className="text-on-surface-variant">Sales Person</span>
@@ -92,7 +83,8 @@ export function Header({
               <span className="hidden sm:inline">Order Type</span>
               <span className="relative">
                 <select
-                  className="h-8 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-xs font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8 sm:text-sm"
+                  aria-label="Order type"
+                  className="h-11 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-sm font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8"
                   disabled={orderTypes.length < 2}
                   value={orderType}
                   onChange={(event) =>
@@ -109,6 +101,15 @@ export function Header({
               </span>
             </label>
           ) : null}
+          <button
+            type="button"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={() => navigateToPosPage("Profile")}
+            aria-label="Open user profile"
+            title="User profile"
+          >
+            <CircleUserRound className="size-6" />
+          </button>
         </div>
       </div>
     </header>

@@ -14,7 +14,7 @@ it("uses the orange app logo and links directly to Desk", async () => {
   document.body.append(node);
   const root = createRoot(node);
   try {
-    await act(async () => root.render(<Header />));
+    await act(async () => root.render(<Header orderType="Sales Invoice" onOrderTypeChange={vi.fn()} />));
     const link = node.querySelector('a[aria-label="Go to Desk"]');
     expect(link?.getAttribute("href")).toBe("/desk");
     expect(link?.querySelector("img")?.getAttribute("src")).toBe(
@@ -23,6 +23,10 @@ it("uses the orange app logo and links directly to Desk", async () => {
     expect(
       node.querySelector('button[aria-label="Open user profile"]')
     ).not.toBeNull();
+    const profile = node.querySelector('button[aria-label="Open user profile"]')!;
+    expect(profile.className).not.toContain("hidden");
+    const order = node.querySelector('select[aria-label="Order type"]')!;
+    expect(order.compareDocumentPosition(profile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   } finally {
     await act(async () => root.unmount());
     node.remove();
