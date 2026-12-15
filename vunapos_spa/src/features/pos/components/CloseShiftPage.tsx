@@ -9,6 +9,7 @@ import {
   ShiftBalanceCard,
   ShiftBalanceList,
   ShiftFrame,
+  ShiftProfileField,
   ShiftDialog,
   ShiftMoneyInput,
 } from "./ShiftFrame";
@@ -434,12 +435,7 @@ export function ClosingShiftForm({
               </Button>
             }
           >
-            <div>
-              <p className="mb-2 font-medium">POS profile</p>
-              <p className="rounded-md border border-outline-variant p-3">
-                {posProfile}
-              </p>
-            </div>
+            <ShiftProfileField value={posProfile} />
             {preview ? (
               <div className="space-y-3 text-sm">
                 {blocker || error ? (
@@ -470,7 +466,7 @@ export function ClosingShiftForm({
                         detail={
                           <>
                             Expected {money(row.expected_amount, currency)}
-                            <br />
+                            <br className="hidden sm:block" /><span className="sm:hidden"> · </span>
                             <span
                               className={
                                 difference !== null &&

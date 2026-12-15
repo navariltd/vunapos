@@ -6,6 +6,7 @@ import { Button } from "../../../components/ui/Button";
 import { SearchSelect } from "../../../components/ui/SearchSelect";
 import {
   ShiftFrame,
+  ShiftProfileField,
   ShiftDialog,
   ShiftMoneyInput,
   ShiftBalanceCard,
@@ -139,6 +140,7 @@ export function OpeningShiftForm({
       <ShiftFrame
         title="Open your shift"
         description="Confirm your opening balances to start selling."
+        hideMobileDescription
         cashier={cashier}
         stickyFooter
         compact
@@ -159,13 +161,7 @@ export function OpeningShiftForm({
         {step === "form" ? (
           <div className="space-y-5">
             {profiles.length > 1 ? (
-              <div>
-                <label
-                  htmlFor="opening-pos-profile"
-                  className="text-sm font-medium text-on-surface"
-                >
-                  POS Profile
-                </label>
+              <ShiftProfileField controlId="opening-pos-profile" value={posProfile}>
                 <SearchSelect
                   id="opening-pos-profile"
                   popover
@@ -184,14 +180,9 @@ export function OpeningShiftForm({
                       void handleProfileChange(name);
                   }}
                 />
-              </div>
+              </ShiftProfileField>
             ) : (
-              <div>
-                <p className="mb-2 font-medium">POS profile</p>
-                <p className="rounded-md border border-outline-variant p-3">
-                  {posProfile}
-                </p>
-              </div>
+              <ShiftProfileField value={posProfile} />
             )}
             <section>
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
@@ -212,9 +203,6 @@ export function OpeningShiftForm({
                       key={method.mode_of_payment}
                       name={method.mode_of_payment}
                       type={method.type}
-                      detail={
-                        method.type !== method.mode_of_payment && method.type
-                      }
                     >
                       <ShiftMoneyInput
                         fill
