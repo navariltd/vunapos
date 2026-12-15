@@ -13,11 +13,15 @@ class TestPOSStartup(TestCase):
 				"vunapos.api.profile.resolve_pos_profile", return_value=frappe._dict(name="Till")
 			) as resolve,
 			patch("vunapos.api.profile.get_pos_session", return_value={"ready": True}) as session,
+			patch("vunapos.api.profile.frappe.get_cached_value", return_value="Test Cashier") as full_name,
 			patch("vunapos.services.profile_service.profile_to_dict") as serialize,
 		):
 			response = get_pos_session_status("Till")
 			self.assertTrue(response["ok"])
-			self.assertEqual(response["data"], {"session": {"ready": True}})
+			self.assertEqual(
+				response["data"], {"session": {"ready": True, "cashier_full_name": "Test Cashier"}}
+			)
+			full_name.assert_called_once_with("User", frappe.session.user, "full_name")
 			resolve.assert_called_once_with("Till")
 			self.assertEqual(session.call_args.args[:2], (frappe.session.user, "Till"))
 			serialize.assert_not_called()
