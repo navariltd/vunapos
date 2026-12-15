@@ -377,7 +377,7 @@ def _selling_uom_rates(items, price_list, customer, uoms):
 	default_flat = frappe.get_cached_value("Price List", fallback, "price_not_uom_dependent")
 	result = {}
 	for item in items:
-		factors = {row["uom"]: flt(row.get("conversion_factor")) or 1 for row in uoms.get(item.name, [])}
+		factors = {row.get("uom"): flt(row.get("conversion_factor")) or 1 for row in uoms.get(item.name, [])}
 		factors[item.stock_uom] = 1
 		result[item.name] = {}
 		for uom, factor in factors.items():
