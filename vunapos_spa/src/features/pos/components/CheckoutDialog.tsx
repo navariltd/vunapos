@@ -1739,7 +1739,7 @@ function InvoiceSummary({
                 <span className="block truncate">{item.item_name}</span>
                 {Number(item.distributed_discount_amount) > 0 ? (
                   <span className="block text-xs text-on-surface-variant">
-                    Additional discount (excl. tax): {formatCurrency(item.distributed_discount_amount, currency, precision)}
+                    Additional discount (excl.): {formatCurrency(item.distributed_discount_amount, currency, precision)}
                   </span>
                 ) : null}
               </span>

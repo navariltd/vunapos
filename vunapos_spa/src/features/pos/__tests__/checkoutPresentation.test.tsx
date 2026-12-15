@@ -41,7 +41,7 @@ describe("controlled restaurant checkout", () => {
       presentation={{ invoice: bill, isSubmitting: false }}
       modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }]} currency="KES"
       onClose={vi.fn()} onClear={vi.fn()} onHold={vi.fn()} onConfirm={vi.fn()} onPreviewLoyalty={vi.fn()} />);
-    expect(html).toContain("Additional discount (excl. tax)");
+    expect(html).toContain("Additional discount (excl.)");
     expect(html).toContain("100.00");
   });
 

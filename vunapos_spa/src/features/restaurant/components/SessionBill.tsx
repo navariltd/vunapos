@@ -508,7 +508,7 @@ export function SessionBill({
                     {row.qty} {row.uom} × {row.item_name}
                     {Number(row.distributed_discount_amount) > 0 ? (
                       <span className="block text-xs text-on-surface-variant">
-                        Additional discount (excl. tax):{" "}
+                        Additional discount (excl.):{" "}
                         {formatCurrency(
                           row.distributed_discount_amount,
                           currency

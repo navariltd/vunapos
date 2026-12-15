@@ -45,6 +45,6 @@ describe("shared selling card interactions", () => {
     await act(() => root.render(<ItemCard item={{ ...item, item_tax: tax }} onAdd={() => {}} />));
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector('[role="button"]')!.firstElementChild!.textContent).toBe("");
-    expect(host.textContent).toContain("Tax excl. · 0%");
+    expect(host.textContent).toContain("Excl. · 0%");
   });
 });

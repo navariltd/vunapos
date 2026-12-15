@@ -30,8 +30,8 @@ export function ItemTaxLabel({
       {tax.inclusive_tax_rate > 0 && tax.exclusive_tax_rate > 0
         ? `Mixed tax · ${tax.tax_rate}%`
         : tax.inclusive
-          ? `Tax incl. · ${tax.tax_rate}%`
-          : `Tax excl. · ${tax.tax_rate}%`}
+          ? `Incl. · ${tax.tax_rate}%`
+          : `Excl. · ${tax.tax_rate}%`}
     </p>
   );
 }
