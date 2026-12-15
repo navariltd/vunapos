@@ -1201,7 +1201,7 @@ export function POSHomePage({
       ) : activePage === "Profile" ? (
         <UserProfilePage bootstrap={bootstrap.data} />
       ) : (
-        <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
+        <SellingWorkspace className="retail-theme" scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
           checkoutShortcut
@@ -1268,7 +1268,7 @@ export function POSHomePage({
       {activePage === "Home" ? (
         <button
           type="button"
-          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
+          className="retail-theme fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
           onClick={() => setIsCartOpen(true)}
           aria-label="Open cart"
         >
@@ -1282,15 +1282,15 @@ export function POSHomePage({
       ) : null}
 
       {isCartOpen ? (
-        <div role="dialog" aria-modal="true" aria-label="Cart" className="fixed inset-0 z-50 xl:hidden">
+        <div role="dialog" aria-modal="true" aria-label="Cart" className="retail-theme fixed inset-0 z-50 xl:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/30"
             onClick={() => setIsCartOpen(false)}
             aria-label="Close cart"
           />
-          <div className="absolute bottom-0 right-0 top-0 flex w-[min(92vw,32rem)] flex-col border-l border-outline-variant bg-surface shadow-lg">
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-outline-variant px-4">
+          <div className="absolute bottom-[env(safe-area-inset-bottom)] right-0 top-[env(safe-area-inset-top)] flex w-[min(88vw,32rem)] flex-col rounded-l-xl border border-outline-variant bg-surface">
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-outline-variant px-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-on-surface">
                 <ShoppingCart className="size-4 text-primary" />
                 Cart

@@ -156,7 +156,7 @@ export function CartItemRow({
 
   return (
     <article
-      className={`overflow-hidden rounded-md border bg-surface-container-low transition-colors ${
+      className={`overflow-hidden rounded-lg border bg-surface-container-low transition-colors ${
         expanded ? "border-primary shadow-sm" : "border-outline-variant"
       }`}
     >
@@ -168,7 +168,7 @@ export function CartItemRow({
             data-sale-unit
             aria-keyshortcuts={unitHint}
             aria-label={`Selling unit for ${item.item_name}`}
-            className="h-11 min-w-24 max-w-40 cursor-pointer rounded-md border border-outline-variant bg-surface px-3 text-base font-medium focus-visible:outline-primary disabled:cursor-default"
+            className="h-11 min-[600px]:min-w-24 max-w-40 cursor-pointer rounded-lg border border-outline-variant bg-surface px-2 min-[600px]:px-3 text-[13px] min-[600px]:text-base font-medium focus-visible:outline-primary disabled:cursor-default"
             disabled={itemDisabled || changingUom}
             value={item.uom || item.stock_uom}
             onChange={async (event) => {

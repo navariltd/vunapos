@@ -62,7 +62,7 @@ describe("one selling interface", () => {
         <aside>Cart</aside>
       </SellingWorkspace>
     );
-    expect(html).toContain("Search by item name, code, or barcode");
+    expect(html).toContain("Search items");
     expect(html).toContain("Menu sections");
     expect(html).toContain("Switch to list view");
   });

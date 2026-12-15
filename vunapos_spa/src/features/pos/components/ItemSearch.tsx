@@ -1,4 +1,4 @@
-import { Camera, Grid2X2, List } from "lucide-react";
+import { Camera, Grid2X2, List, Search, Loader2 } from "lucide-react";
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
 import { SellingShortcutHelp } from "./SellingShortcutHelp";
 
@@ -34,9 +34,10 @@ export function ItemSearch({
     scannerEnabled && !!onScan,
   );
   return (
-    <div className="sticky top-0 z-20 border-b border-outline-variant bg-surface pb-4">
-      <div className="flex items-center gap-3">
+    <div className="sticky top-0 z-20 shrink-0 border-b border-outline-variant bg-background py-2 min-[600px]:pb-4 min-[600px]:pt-0">
+      <div className="flex items-center gap-2 min-[600px]:gap-3">
         <div className="relative min-w-0 flex-1">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-on-surface-variant" />
         <input
           id="item-search"
           aria-keyshortcuts={shortcuts ? "F2" : undefined}
@@ -44,12 +45,8 @@ export function ItemSearch({
           aria-label={
             scannerEnabled ? "Search or scan barcode" : "Search items"
           }
-          className={`h-touch w-full rounded-md border border-outline-variant bg-surface-container-low px-3 text-sm text-on-surface outline-none focus:border-primary ${shortcuts ? "sm:pr-12" : ""}`}
-          placeholder={
-            scannerEnabled
-              ? "Search by item name, code, or barcode"
-              : "Search by item name or code"
-          }
+          className={`h-11 w-full rounded-lg border border-outline-variant bg-surface pl-10 pr-3 text-sm text-on-surface outline-none focus:border-primary ${shortcuts ? "xl:pr-12" : ""}`}
+          placeholder="Search items"
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
@@ -59,7 +56,7 @@ export function ItemSearch({
             }
           }}
         />
-        {shortcuts && <kbd aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-outline-variant px-1 text-xs text-on-surface-variant sm:inline">F2</kbd>}
+        {shortcuts && <kbd aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-outline-variant px-1 text-xs text-on-surface-variant xl:inline">F2</kbd>}
         </div>
         {onViewChange ? (
           <button
@@ -70,7 +67,7 @@ export function ItemSearch({
             title={
               view === "grid" ? "Switch to list view" : "Switch to grid view"
             }
-            className="flex h-touch w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border border-outline-variant bg-surface-container-low text-on-surface-variant hover:bg-surface-container"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container"
             onClick={() => onViewChange(view === "grid" ? "list" : "grid")}
           >
             {view === "grid" ? (
@@ -83,17 +80,17 @@ export function ItemSearch({
         {onOpenCamera && (
           <button
             type="button"
-            className="flex h-touch shrink-0 cursor-pointer items-center gap-2 rounded-md border border-outline-variant bg-surface-container-low px-3 text-sm font-medium text-on-surface hover:bg-surface-container"
+            className="flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-outline-variant bg-surface px-3 text-sm font-medium text-on-surface hover:bg-surface-container"
             onClick={onOpenCamera}
             aria-label="Scan with camera"
           >
-            <Camera className="size-4" />{" "}
+            <Camera className="size-5" />{" "}
             <span className="hidden sm:inline">Scan</span>
           </button>
         )}
         {shortcuts && <SellingShortcutHelp checkout={checkoutShortcut} />}
         {isLoading ? (
-          <span className="text-sm text-on-surface-variant">Searching...</span>
+          <span role="status" className="shrink-0 text-on-surface-variant"><Loader2 aria-hidden="true" className="size-4 animate-spin" /><span className="sr-only">Searching...</span></span>
         ) : null}
       </div>
     </div>

@@ -8,6 +8,7 @@ import { ItemGrid } from "./ItemGrid";
 import { ItemSearch, type CatalogueView } from "./ItemSearch";
 
 type Props = {
+  className?: string;
   shortcutsEnabled?: boolean;
   checkoutShortcut?: boolean;
   revealCart?: () => void;
@@ -48,9 +49,9 @@ export function SellingWorkspace(props: Props) {
     <UnitShortcutContext.Provider value={props.shortcutsEnabled === false ? "Disabled" : "F6"}>
       <div
         ref={root}
-        className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
+        className={`${props.className ?? ""} grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-background ${props.children ? "pb-[68px] md:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
       >
-        <section className="flex min-w-0 min-h-0 flex-col p-4">
+        <section className="flex min-w-0 min-h-0 flex-col px-4 pt-0 min-[600px]:pt-4">
           <ItemSearch
             shortcuts={props.shortcutsEnabled !== false}
             checkoutShortcut={props.checkoutShortcut}
@@ -66,7 +67,7 @@ export function SellingWorkspace(props: Props) {
           {props.categories}
           <div
             data-pos-scroll
-            className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1"
+            className="mt-3 min-h-0 flex-1 overflow-y-auto pb-20 xl:pb-4"
           >
             <ItemGrid
               besideCart={Boolean(props.children)}

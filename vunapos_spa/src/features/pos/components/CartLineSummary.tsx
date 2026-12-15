@@ -86,7 +86,7 @@ export function CartLineSummary({
         >
           <span className="min-w-0">
             <span className="flex items-center gap-2">
-              <span className="block truncate text-sm font-semibold text-on-surface">
+              <span className="block line-clamp-2 text-sm font-semibold text-on-surface">
                 {item.item_name}
               </span>
               {item.is_free_item ? (
@@ -122,7 +122,7 @@ export function CartLineSummary({
         </Title>
         <button
           type="button"
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-error hover:bg-error-container disabled:opacity-50"
+          className="flex size-11 shrink-0 items-center justify-center rounded-lg text-error hover:bg-error-container disabled:opacity-50"
           disabled={itemDisabled}
           onClick={() => onRemove(lineId)}
           aria-label={`Remove ${item.item_name}`}
@@ -131,12 +131,12 @@ export function CartLineSummary({
         </button>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex min-w-min flex-1 flex-wrap items-center gap-2">
+        <div className="contents min-[600px]:flex min-[600px]:min-w-min min-[600px]:flex-1 min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:gap-2">
         <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
           <button
             type="button"
             disabled={itemDisabled || quantityLocked || item.qty <= 1}
-            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex size-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty - 1), item.qty - 1);
               void updateQuantity(item.qty - 1);
@@ -150,7 +150,7 @@ export function CartLineSummary({
             aria-keyshortcuts={lastAdded && !quantityLocked && !itemDisabled ? "F4" : undefined}
             title={lastAdded && !quantityLocked && !itemDisabled ? "F4: Edit quantity · Enter: Apply · Esc: Cancel" : undefined}
             aria-label={`${item.item_name} quantity`}
-            className="h-10 w-20 border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
+            className="h-11 w-[52px] min-[600px]:w-20 tabular-nums border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
             disabled={itemDisabled || quantityLocked}
             inputMode="decimal"
             min="0.000001"
@@ -175,7 +175,7 @@ export function CartLineSummary({
           <button
             type="button"
             disabled={itemDisabled || quantityLocked}
-            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex size-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty + 1), item.qty + 1);
               void updateQuantity(item.qty + 1);
@@ -186,14 +186,14 @@ export function CartLineSummary({
           </button>
         </div>
         {unitPicker || (
-          <span data-sale-unit={!itemDisabled && lastAdded ? true : undefined} tabIndex={-1} className="group inline-flex h-11 min-w-24 items-center rounded-md px-3 text-base font-medium text-on-surface-variant focus:outline-primary">
+          <span data-sale-unit={!itemDisabled && lastAdded ? true : undefined} tabIndex={-1} className="group inline-flex h-11 min-[600px]:min-w-24 items-center rounded-lg px-2 text-sm min-[600px]:text-base font-medium text-on-surface-variant focus:outline-primary">
             <span className="mr-1 hidden text-xs group-focus:inline">Only sold in</span>
             <span className="sr-only">Selling unit: </span>
             <span className="truncate">{item.uom || item.stock_uom || item.uoms?.[0]?.uom || "—"}</span>
           </span>
         )}
         </div>
-        <div className="ml-auto shrink-0 text-right">
+        <div className="ml-auto shrink-0 text-right tabular-nums">
           <p className="text-xs text-on-surface-variant">
             {item.qty} × {formatCurrency(item.rate, currency)}
           </p>

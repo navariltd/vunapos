@@ -304,7 +304,7 @@ export function CartPanel({
         {totalsNote ? (
           <p className="mb-2 text-xs text-on-surface-variant">{totalsNote}</p>
         ) : null}
-        <div className="space-y-1.5 text-xs">
+        <div className="space-y-1.5 text-sm tabular-nums">
           <div className="flex justify-between">
             <span className="text-on-surface-variant">Subtotal</span>
             <span className="font-medium">
@@ -326,11 +326,11 @@ export function CartPanel({
               </span>
             </div>
           ) : null}
-          <div className="flex justify-between text-sm">
+          <div className="flex justify-between gap-2 border-t border-outline-variant pt-2 text-base">
             <span className="font-semibold text-on-surface">
               {estimated ? "Estimated total" : "Grand total"}
             </span>
-            <span className="font-semibold text-on-surface">
+            <span className="text-right text-xl font-semibold text-on-surface">
               {formatCurrency(total, currency)}
             </span>
           </div>
@@ -339,8 +339,8 @@ export function CartPanel({
         <div className="mt-5 grid grid-cols-2 gap-2">
           {!hideHold ? (
             <Button
-              variant="ghost"
-              className="gap-2 bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container"
+              variant="outline"
+              className="h-12 gap-2 rounded-lg font-semibold"
               disabled={isMutating || !items.length}
               onClick={onHold}
               data-hold-sale
@@ -352,8 +352,8 @@ export function CartPanel({
             </Button>
           ) : null}
           <Button
-            variant="danger"
-            className="gap-2"
+            variant="dangerOutline"
+            className="h-12 gap-2 rounded-lg font-semibold"
             disabled={isMutating || !items.length}
             onClick={onClearCart}
             data-clear-cart
@@ -365,7 +365,7 @@ export function CartPanel({
           </Button>
           <div className="col-span-2">
             <Button
-              className="w-full"
+              className="h-12 w-full rounded-lg font-semibold"
               data-review-checkout={presentation ? undefined : true}
               aria-keyshortcuts={presentation ? undefined : "F8"}
               disabled={
