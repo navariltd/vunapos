@@ -1,3 +1,4 @@
+import { profileNavigation } from "../../components/layout/profileNavigation";
 import { KitchenPrinting } from "./components/KitchenPrinting";
 import { useKitchenSound } from "./hooks/useKitchenSound";
 import { RestaurantPinProvider } from "./components/RestaurantPinProvider";
@@ -132,13 +133,12 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   const { stock, loading: loadingStock, stockScope } = useStockAccess(bootstrap.data, !kitchenOnly);
   const waitingForStock = activePage === "End Transit" && loadingStock;
   const features = {
-    allowStockReceiving: Boolean(stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry),
+    allowStockReceiving: Boolean(stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry),
     canTakePayment,
     canManageShift,
     kitchenOnly,
-    allowCustomerManagement:
-      bootstrap.data?.allow_customer_management !== false,
-    allowCustomerPayments: bootstrap.data?.allow_customer_payments !== false,
+    ...profileNavigation(bootstrap.data,canTakePayment),
+    canManageRestaurant: Boolean(bootstrap.data?.can_manage_restaurant),
     allowCustomerCreation: bootstrap.data?.allow_customer_creation !== false,
   };
   const isAllowedPage = isRestaurantPageAllowed(
@@ -149,8 +149,8 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
 
   useEffect(() => {
     // Disabled profile features and pages the user can't use return to selling.
-    if (!isAllowedPage && !waitingForStock) replacePosPage(kitchenOnly ? "Kitchen" : "Home");
-  }, [isAllowedPage, kitchenOnly, waitingForStock]);
+    if (!isAllowedPage && !waitingForStock) replacePosPage(kitchenOnly ? (features.allowKitchen ? "Kitchen" : "Profile") : "Home");
+  }, [isAllowedPage, kitchenOnly, features.allowKitchen, waitingForStock]);
 
   const posProfile = bootstrap.data?.pos_profile;
 

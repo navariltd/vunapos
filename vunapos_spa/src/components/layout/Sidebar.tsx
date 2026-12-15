@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Ellipsis,
+
   PanelLeftClose,
   PanelLeftOpen,
   UserRound,
@@ -13,7 +13,7 @@ import {
   useNavigationStore,
 } from "../../lib/stores/navigationStore";
 import {
-  bottomNavItems,
+
   isItemActive,
   sidebarFooterItems,
   sidebarItems,
@@ -60,7 +60,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "hidden border-r border-outline-variant bg-surface-container-low p-2 transition-[width] lg:flex lg:flex-col",
+        "workspace-desktop-sidebar flex-col border-r border-outline-variant bg-surface-container-low p-2 transition-[width]",
         isCollapsed ? "w-[72px]" : "w-60"
       )}
     >
@@ -183,122 +183,4 @@ export function Sidebar({
   );
 }
 
-export function BottomNav({
-  features,
-  mode = "Retail",
-}: {
-  features?: NavFeatureFlags;
-  mode?: PosMode;
-}) {
-  const activePage = useNavigationStore((s) => s.activePage);
-  const navItems = bottomNavItems(features, mode);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const overflow = mode === "Restaurant" && navItems.length > 5;
-  const primaryItems = overflow ? navItems.slice(0, 4) : navItems;
-  const secondaryItems = overflow ? navItems.slice(4) : [];
-
-  useEffect(() => {
-    const unsubscribe = useNavigationStore.subscribe(() => setMoreOpen(false));
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMoreOpen(false);
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      unsubscribe();
-      window.removeEventListener("keydown", dismiss);
-    };
-  }, []);
-
-  return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-outline-variant bg-surface px-2 pb-2 pt-1 lg:hidden">
-      {moreOpen ? (
-        <>
-          <button
-            type="button"
-            aria-label="Close more navigation"
-            className="fixed inset-0 -z-10 bg-black/20"
-            onClick={() => setMoreOpen(false)}
-          />
-          <div
-            id="pos-more-navigation"
-            className="absolute bottom-full right-2 mb-2 w-56 rounded-xl border border-outline-variant bg-surface p-2 shadow-xl"
-          >
-            {secondaryItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <a
-                  key={item.label}
-                  href={getPosPagePath(item.label)}
-                  className={cn(
-                    "flex min-h-touch items-center gap-3 rounded-md px-3 text-sm",
-                    isItemActive(item, activePage)
-                      ? activeLinkClass
-                      : inactiveLinkClass
-                  )}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    setMoreOpen(false);
-                    navigateToPosPage(item.label);
-                  }}
-                >
-                  <Icon className="size-4" aria-hidden="true" />
-                  {item.title}
-                </a>
-              );
-            })}
-          </div>
-        </>
-      ) : null}
-      <div
-        className="grid gap-1"
-        style={{
-          gridTemplateColumns: `repeat(${
-            primaryItems.length + (secondaryItems.length ? 1 : 0)
-          }, minmax(0, 1fr))`,
-        }}
-      >
-        {primaryItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = isItemActive(item, activePage);
-          return (
-            <a
-              key={item.label}
-              href={getPosPagePath(item.label)}
-              className={cn(
-                "flex min-h-touch flex-col items-center justify-center gap-1 rounded-md px-1 text-[11px] font-medium transition-colors",
-                isActive
-                  ? activeLinkClass
-                  : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
-              )}
-              onClick={(event) => {
-                event.preventDefault();
-                navigateToPosPage(item.label);
-              }}
-            >
-              <Icon className="size-4" aria-hidden="true" />
-              <span className="max-w-full truncate">{item.label === "Orders" || item.label === "End Transit" ? item.title : item.label}</span>
-            </a>
-          );
-        })}
-        {secondaryItems.length ? (
-          <button
-            type="button"
-            aria-expanded={moreOpen}
-            aria-controls="pos-more-navigation"
-            className={cn(
-              "flex min-h-touch flex-col items-center justify-center gap-1 rounded-md px-1 text-[11px] font-medium",
-              moreOpen ||
-                secondaryItems.some((item) => isItemActive(item, activePage))
-                ? activeLinkClass
-                : inactiveLinkClass
-            )}
-            onClick={() => setMoreOpen((open) => !open)}
-          >
-            <Ellipsis className="size-4" aria-hidden="true" />
-            <span>More</span>
-          </button>
-        ) : null}
-      </div>
-    </nav>
-  );
-}
+export { MobilePrimaryNav as BottomNav } from "./MobileNavigation";

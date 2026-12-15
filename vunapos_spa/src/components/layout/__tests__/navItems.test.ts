@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bottomNavItems, sidebarFooterItems, sidebarItems } from "../navItems";
+import { mobileDestinations, bottomNavItems, sidebarFooterItems, sidebarItems } from "../navItems";
 
 const labels = (items: Array<{ label: string }>) =>
   items.map((item) => item.label);
@@ -26,7 +26,7 @@ describe("retail navigation", () => {
       expected
     );
     expect(labels(bottomNavItems({ canTakePayment: false }, "Retail"))).toEqual(
-      expected
+      ["Home", "Invoices", "Payments", "Close Shift"]
     );
     expect(sidebarFooterItems({ canTakePayment: true }, "Retail")).toEqual([]);
   });
@@ -84,32 +84,12 @@ describe("restaurant navigation", () => {
     ]);
   });
 
-  it("keeps all shared and secondary pages reachable on mobile", () => {
-    expect(
-      labels(bottomNavItems({ canTakePayment: true }, "Restaurant"))
-    ).toEqual([
-      "Home",
-      "Orders",
-      "Kitchen",
-      "Invoices",
-      "Payments",
-      "Customers",
-      "Close Shift",
-      "Floor",
-      "Profile",
-    ]);
-    expect(
-      labels(bottomNavItems({ canTakePayment: false }, "Restaurant"))
-    ).toEqual([
-      "Home",
-      "Orders",
-      "Kitchen",
-      "Invoices",
-      "Payments",
-      "Customers",
-      "Floor",
-      "Profile",
-    ]);
+  it("keeps restaurant operations available without duplicating primary destinations", () => {
+    const nav = mobileDestinations({canManageShift:true}, "Restaurant");
+    expect(labels(nav.primary)).toEqual(["Home","Orders","Kitchen","Close Shift"]);
+    expect(labels(nav.secondary)).toEqual(["Invoices","Payments","Customers","Floor","Profile"]);
+    expect(labels(mobileDestinations({canManageShift:false}, "Restaurant").primary)).not.toContain("Close Shift");
+    expect(mobileDestinations({allowStockReceiving:true}).primary.map(item=>item.title)).toEqual(["Home","Sales","Payments","Stock","Shift"]);
   });
 
   it("respects profile feature switches without hiding Floor", () => {
@@ -142,7 +122,7 @@ describe("restaurant navigation", () => {
     ]);
     expect(sidebarFooterItems({ kitchenOnly: true }, "Restaurant")).toEqual([]);
     expect(labels(bottomNavItems({ kitchenOnly: true }, "Restaurant"))).toEqual(
-      ["Kitchen", "Profile"]
+      ["Kitchen"]
     );
   });
 });

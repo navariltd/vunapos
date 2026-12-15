@@ -1,3 +1,4 @@
+import { profileNavigation } from "../../components/layout/profileNavigation";
 import { requiresManualSelection } from "../../lib/catalogueSearch";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrappeContext, useFrappePostCall } from "frappe-react-sdk";
@@ -188,16 +189,17 @@ export function POSHomePage({
     () => normalizeDefaultCustomer(bootstrap.data),
     [bootstrap.data],
   );
+  const navAccess = profileNavigation(bootstrap.data, true);
   const paymentModes = useMemo(
     () => getPaymentModes(bootstrap.data),
     [bootstrap.data],
   );
   const allowCustomerManagement =
-    bootstrap.data?.allow_customer_management !== false;
+    navAccess.allowCustomerManagement;
   const allowCustomerCreation =
     bootstrap.data?.allow_customer_creation !== false;
   const allowCustomerPayments =
-    bootstrap.data?.allow_customer_payments !== false;
+    navAccess.allowCustomerPayments;
 
   const selectedPriceList = useCartStore((s) => s.selectedPriceList);
   const cartInvoice = useCartStore((s) => s.invoice);
@@ -1144,11 +1146,9 @@ export function POSHomePage({
       ) : activePage === "Payments" ? (
         allowCustomerPayments ? (
           <PaymentsPage
-            allowHistory={bootstrap.data?.allow_payment_history !== false}
-            allowReceive={allowCustomerPayments}
-            allowReconciliation={
-              bootstrap.data?.allow_payment_reconciliation !== false
-            }
+            allowHistory={navAccess.history}
+            allowReceive={navAccess.receive}
+            allowReconciliation={navAccess.reconcile}
             posProfile={bootstrap.data?.pos_profile}
             currency={bootstrap.data?.currency}
             paymentModes={paymentModes}
