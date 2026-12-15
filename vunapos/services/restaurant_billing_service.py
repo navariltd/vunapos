@@ -458,6 +458,23 @@ def render_bill(session, pos_profile, fingerprint):
 	if not fingerprint or fingerprint != _review_fingerprint(orders, bill):
 		fail("SESSION_BILL_CHANGED", _("The bill changed. Refresh the bill before printing it."))
 	print_format = resolve_print_format(bill.doctype, profile.get("print_format"))
+	if print_format != "Standard":
+		from frappe.www import printview
+
+		# The legacy builder reloads the audit reference from the database and
+		# would render a Restaurant Session instead of the supplied bill.
+		is_legacy = getattr(printview, "uses_legacy_weasyprint", None)
+		if (
+			is_legacy
+			and frappe.get_cached_value("Print Format", print_format, "pdf_generator") == "WeasyPrint"
+			and is_legacy(frappe.get_cached_doc("Print Format", print_format))
+		):
+			fail(
+				"PREBILL_FORMAT_UNSUPPORTED",
+				_(
+					"Use an invoice print format that supports draft previews instead of the legacy WeasyPrint builder."
+				),
+			)
 	# Give the unsaved snapshot a printable visit reference, not an invoice number.
 	# It remains docstatus 0 and is never inserted or submitted.
 	bill.name = session.name
@@ -466,8 +483,11 @@ def render_bill(session, pos_profile, fingerprint):
 		# The session's read/print permissions and profile access were checked
 		# above. Waiters can print this snapshot without invoice permissions.
 		frappe.flags.ignore_print_permissions = True
+		# The visit is the persisted print/audit reference. The profile's
+		# invoice format still renders the explicitly supplied invoice snapshot.
 		html = frappe.get_print(
-			bill.doctype,
+			session.doctype,
+			name=session.name,
 			doc=bill,
 			print_format=print_format,
 			settings={"allow_print_for_draft": 1},

@@ -121,7 +121,10 @@ class TestRestaurantBilling(IntegrationTestCase):
 		with patch("frappe.get_print", wraps=frappe.get_print) as render:
 			response = restaurant.render_session_bill(self.session, self.profile.name, preview["fingerprint"])
 		self.assertTrue(response["ok"], response)
+		self.assertEqual(render.call_args.args, ("Restaurant Session",))
+		self.assertEqual(render.call_args.kwargs["name"], self.session)
 		snapshot = render.call_args.kwargs["doc"]
+		self.assertEqual(snapshot.doctype, "Sales Invoice")
 		self.assertEqual(snapshot.docstatus, 0)
 		self.assertEqual(snapshot.paid_amount, 0)
 		self.assertGreater(snapshot.outstanding_amount, 0)
