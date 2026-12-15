@@ -27,11 +27,18 @@ export function SellingShortcutHelp({ checkout }: { checkout: boolean }) {
     <>
       <button type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"
         aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}
-        className="inline-flex h-touch shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-on-surface-variant hover:bg-surface-container hover:text-on-surface">
+        className="hidden size-11 shrink-0 items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface min-[600px]:inline-flex">
         <Keyboard aria-hidden="true" className="size-4" />
-        <span className="hidden lg:inline">Shortcuts</span>
       </button>
       <dialog ref={dialog} aria-labelledby={title}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) {
+            event.currentTarget.close();
+          }
+        }}
         className="fixed inset-0 m-auto max-h-[85dvh] w-[min(24rem,92vw)] overflow-y-auto rounded-lg border border-outline-variant bg-surface p-5 text-on-surface shadow-lg backdrop:bg-black/40">
         <div className="flex items-center justify-between gap-3">
           <h2 id={title} className="font-semibold">Keyboard shortcuts</h2>

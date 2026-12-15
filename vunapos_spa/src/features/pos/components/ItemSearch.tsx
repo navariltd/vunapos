@@ -67,7 +67,7 @@ export function ItemSearch({
             title={
               view === "grid" ? "Switch to list view" : "Switch to grid view"
             }
-            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container"
+            className="hidden size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container min-[600px]:flex"
             onClick={() => onViewChange(view === "grid" ? "list" : "grid")}
           >
             {view === "grid" ? (
