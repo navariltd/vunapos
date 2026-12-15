@@ -22,7 +22,7 @@ export function useErpNextRecord() {
   async function openRecord(record: ErpNextRecord) {
     if (isOpening) return;
     if (!companyUrl) {
-      setError('Set a company URL before opening ERPNext.');
+      setError('Set a company URL before opening Desk.');
       return;
     }
 
@@ -31,7 +31,7 @@ export function useErpNextRecord() {
     try {
       await WebBrowser.openBrowserAsync(erpNextRecordUrl(companyUrl, record));
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : 'Could not open ERPNext on this device.');
+      setError(openError instanceof Error ? openError.message : 'Could not open Desk on this device.');
     } finally {
       setIsOpening(false);
     }

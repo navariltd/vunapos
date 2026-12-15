@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { searchCatalogue } from "../catalogueSearch";
 import type { CachedItem } from "../types";
 
 function isUnavailable(item: CachedItem): boolean {
@@ -29,14 +30,14 @@ export const itemRepository = {
 		await db.items.put({ ...item, actual_qty: actualQty });
 	},
 
-	async search(query: string, limit = 50, options?: { hideUnavailable?: boolean }): Promise<CachedItem[]> {
-		const needle = query.trim().toLowerCase();
-		const items = (await db.items.toArray()).filter((item) => !options?.hideUnavailable || !isUnavailable(item));
-		if (!needle) return items.slice(0, limit);
-		return items
-			.filter((item) => item.item_code.toLowerCase().includes(needle) || item.item_name.toLowerCase().includes(needle))
-			.sort((a, b) => Number(b.item_code.toLowerCase().startsWith(needle)) - Number(a.item_code.toLowerCase().startsWith(needle)))
-			.slice(0, limit);
+	async search(query: string, limit = 50, options?: { hideUnavailable?: boolean; watchUnavailable?: boolean }): Promise<CachedItem[]> {
+		const all = await db.items.toArray();
+		if (options?.hideUnavailable && options.watchUnavailable) {
+			const matches = searchCatalogue(all, query);
+			// Preserve a full page of sellable matches and watch nearby hidden rows for receipts.
+			return [...matches.filter(i => !isUnavailable(i)).slice(0, limit), ...matches.filter(isUnavailable).slice(0, limit)];
+		}
+		return searchCatalogue(all.filter(item => !options?.hideUnavailable || !isUnavailable(item)), query).slice(0, limit);
 	},
 
 	async getByBarcode(barcode: string): Promise<CachedItem | undefined> {

@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { CheckoutDialog } from "../components/CheckoutDialog";
+import type { GatewayPaymentLinkDTO, InvoiceDTO } from "../types";
+
+let notify: (link: GatewayPaymentLinkDTO) => void;
+vi.mock("../hooks/useGatewayPaymentRealtime", () => ({
+  useGatewayPaymentRealtime: (listener: typeof notify) => { notify = listener; },
+}));
+vi.mock("../stores/cartStore", () => ({ useCartStore: () => false }));
+let cleanup: () => Promise<void>;
+afterEach(async () => { await cleanup?.(); });
+
+async function setup(openGateway = true) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanup = async () => { await act(async () => root.unmount()); node.remove(); };
+  const confirm = vi.fn();
+  const pending = { name: "LINK-1", mode_of_payment: "Mobile", source_name: "REQ-1",
+    source_doctype: "KE Payment Request", status: "Pending", amount: 100 } as GatewayPaymentLinkDTO;
+  const initiate = vi.fn(async ({ amount }: { amount: number }) => ({ ...pending, amount }));
+  const attach = vi.fn(async () => ({ ...pending, source_doctype: "KE C2B Payment Register", status: "Paid" }));
+  await act(async () => root.render(<CheckoutDialog isOpen presentation={{
+    invoice: { name: "TEST", doctype: "Sales Invoice", items: [], taxes: [], totals: { grand_total: 100 } } as unknown as InvoiceDTO,
+    isSubmitting: false,
+  }} modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }, { mode_of_payment: "Mobile", payment_gateway: "Gateway" }]}
+    onInitiateGatewayPayment={initiate} onAttachC2bGatewayPayment={attach}
+    onSearchC2bGatewayPayments={async () => [{ name: "R1", transaction_id: "TEST-C2B", amount: 100 }]}
+    onConfirm={confirm} onClear={vi.fn()} onClose={vi.fn()}
+    onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
+  const button = (label: string) => [...node.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
+  if (openGateway) await act(async () => node.querySelector<HTMLButtonElement>('button[data-checkout-payment="F2"]')!.click());
+  const input = node.querySelector<HTMLInputElement>('[aria-label="Mobile gateway amount"]')!;
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return { node, button, input, type, confirm, initiate, attach, pending };
+}
+
+it("only mounts the payment form after validation and accepts Back while waiting", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  // jsdom doesn't implement the browser's modal top layer.
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperties(proto, {
+    showModal: { configurable: true, value() { this.setAttribute("open", ""); } },
+    close: { configurable: true, value() { this.removeAttribute("open"); } },
+  });
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+    node.remove();
+  };
+  const onClose = vi.fn(), onConfirm = vi.fn(), initiate = vi.fn();
+  const render = (validating: boolean) => act(async () => root.render(<CheckoutDialog isOpen validating={validating}
+    presentation={{ invoice: { name: "Draft", doctype: "Sales Invoice", items: [], totals: { grand_total: 100 } } as unknown as InvoiceDTO, isSubmitting: false }}
+    modesOfPayment={[{ mode_of_payment: "Mobile", payment_gateway: "Gateway" }]} onInitiateGatewayPayment={initiate}
+    onConfirm={onConfirm} onClear={vi.fn()} onClose={onClose} onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
+  await render(true);
+  expect(node.querySelector("dialog[open]")).not.toBeNull();
+  expect(node.querySelector("[data-checkout-payment]")).toBeNull();
+  await act(async () => node.querySelector("button")!.click());
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(initiate).not.toHaveBeenCalled();
+  expect(onConfirm).not.toHaveBeenCalled();
+  await render(false);
+  expect(node.querySelector("[data-checkout-payment]")).not.toBeNull();
+});
+
+it("jumps directly to payment rows, preserving a split without prompting or submitting", async () => {
+  const { node, confirm, initiate } = await setup(false);
+  const press = async (key: string) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  await press("F1");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Cash amount");
+  await press("Enter");
+  expect(confirm).not.toHaveBeenCalled();
+  await press("F8");
+  expect(document.activeElement?.hasAttribute("data-checkout-complete")).toBe(true);
+  await press("F1");
+  const cash = document.activeElement as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cash, "40");
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("F2");
+  expect(Number(node.querySelector<HTMLInputElement>('[aria-label="Mobile gateway amount"]')!.value)).toBe(60);
+  expect(Number(cash.value)).toBe(40);
+  expect(initiate).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("submits the verified full gateway payment once, never while pending", async () => {
+  const { button, input, confirm, pending } = await setup();
+  expect(input.value).toBe("100.00");
+  await act(async () => button("Send STK").click());
+  expect(input.isConnected).toBe(false);
+  expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toContain("Waiting for payment confirmation");
+  expect(button("Cancel request").disabled).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+  const paid = { ...pending, status: "Paid" };
+  await act(async () => notify(paid));
+  await act(async () => notify(paid));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(confirm.mock.calls[0][0]).toEqual([expect.objectContaining({
+    mode_of_payment: "Mobile", amount: 100, gateway_payment_link: pending.name,
+  })]);
+});
+
+it("completes a sale when a matching full C2B receipt is attached", async () => {
+  const { node, button, confirm, attach } = await setup();
+  await act(async () => button("C2B Payment").click());
+  const search = node.querySelector<HTMLInputElement>('[aria-label="Mobile C2B search"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "TEST");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  const receipt = [...node.querySelectorAll("button")].find(b => b.textContent?.includes("TEST-C2B"))!;
+  await act(async () => receipt.click());
+  expect(attach).toHaveBeenCalledWith(expect.objectContaining({ amount: 100 }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it("rejects excess and invalid amounts and keeps a partial receipt when selecting cash", async () => {
+  const { node, button, type, initiate, confirm, pending } = await setup();
+  for (const value of ["0", "101", "1.005"]) {
+    await type(value);
+    expect(button("Send STK").disabled).toBe(true);
+  }
+  await type("40");
+  await act(async () => button("Send STK").click());
+  expect(initiate).toHaveBeenCalledWith(expect.objectContaining({ amount: 40 }));
+  await act(async () => notify({ ...pending, status: "Paid", amount: 40 }));
+  expect(confirm).not.toHaveBeenCalled();
+  await act(async () => node.querySelector<HTMLButtonElement>('button[aria-pressed]')!.click());
+  expect(node.querySelector<HTMLInputElement>('[aria-label="Cash amount"]')!.value).toBe("60");
+  expect(node.querySelector<HTMLInputElement>('[aria-label="Mobile amount"]')!.value).toBe("40");
+});

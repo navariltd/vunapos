@@ -51,8 +51,8 @@ describe("restaurant automatic sound activation", () => {
       finish();
     });
     const pending = activation.activate();
-    await activation.activate(true);
-    expect(await pending).toBe(true);
+    expect(await activation.activate(true)).toBe(true);
+    expect(await pending).toBe(false);
     expect(context.resume).toHaveBeenCalledTimes(2);
     expect(change.mock.lastCall?.[0].enabled).toBe(true);
     expect(playKitchenChime).not.toHaveBeenCalled();
@@ -77,6 +77,7 @@ describe("restaurant automatic sound activation", () => {
       expect(change.mock.lastCall?.[0]).toMatchObject({
         busy: false,
         enabled: false,
+        error: null,
       });
       expect(await activation.activate(true)).toBe(true);
     } finally {
@@ -142,10 +143,22 @@ describe("restaurant automatic sound activation", () => {
     const { activation, context, change } = fixture();
     context.resume.mockRejectedValueOnce(new Error("blocked"));
     expect(await activation.activate()).toBe(false);
-    expect(change.mock.lastCall?.[0].error).toContain("Tap anywhere");
+    expect(change.mock.lastCall?.[0].error).toBeNull();
     expect(await activation.activate()).toBe(false);
     expect(context.resume).toHaveBeenCalledOnce();
     expect(await activation.activate(true)).toBe(true);
+  });
+
+  it("shows guidance only after an explicit failure, and clears it on success", async () => {
+    const { activation, context, change } = fixture();
+    context.resume.mockRejectedValueOnce(new Error("blocked"));
+    expect(await activation.activate(true, false, false)).toBe(false);
+    expect(change.mock.lastCall?.[0].error).toBeNull();
+    context.resume.mockRejectedValueOnce(new Error("blocked"));
+    expect(await activation.activate(true)).toBe(false);
+    expect(change.mock.lastCall?.[0].error).toContain("Allow sound");
+    expect(await activation.activate(true)).toBe(true);
+    expect(change.mock.lastCall?.[0].error).toBeNull();
   });
 
   it("reads current settings and cannot enable after disabling settings or unmounting", async () => {

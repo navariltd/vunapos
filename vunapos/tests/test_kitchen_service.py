@@ -112,7 +112,16 @@ class TestKitchenService(IntegrationTestCase):
 		)
 
 	def test_sending_round_creates_submitted_snapshot(self):
-		result = self._send()
+		from erpnext.manufacturing.doctype.bom import bom
+
+		with patch.object(bom, "get_bom_items_as_dict", wraps=bom.get_bom_items_as_dict) as expand:
+			result = self._send()
+		planning_calls = [
+			c
+			for c in expand.call_args_list
+			if c.kwargs == {"qty": 2, "fetch_exploded": 1, "fetch_qty_in_stock_uom": True}
+		]
+		self.assertEqual(len(planning_calls), 1, expand.call_args_list)
 		self.assertTrue(result["ok"], result)
 		ticket = frappe.get_doc("Kitchen Order Ticket", self._tickets()[0])
 		self.assertEqual(ticket.docstatus, 1)

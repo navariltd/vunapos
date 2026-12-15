@@ -6,6 +6,8 @@ Manufacture remains ERPNext's job; its Work Order reserves output to this order.
 """
 
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from math import isfinite
 
 import frappe
@@ -13,6 +15,251 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from vunapos.services.kitchen_service import fail, route_lines
+
+_round_recipes = ContextVar("vunapos_round_recipes", default=None)
+
+
+@contextmanager
+def round_recipe_scope():
+	"""Share only native BOM expansions between preflight and the submit hook."""
+	token = _round_recipes.set({})
+	try:
+		yield
+	finally:
+		_round_recipes.reset(token)
+
+
+def annotate_menu_recipe_stock(profile, items, floor):
+	"""Advisory stock for one selling unit of the base dish; never expose ingredient balances."""
+	from vunapos.services.kitchen_service import allowed_stations, station_matches
+
+	dishes = {
+		i["item_code"]: i
+		for i in items
+		if i.get("is_qsr")
+		and i.get("is_stock_item")
+		and not i.get("has_variants")
+		and not i.get("ordering_paused")
+	}
+	if not dishes or not frappe.has_permission("Kitchen Station", "read"):
+		return
+	restaurant, branch = profile.vunapos_restaurant, profile.vunapos_branch
+	permitted = {s.name for s in allowed_stations(restaurant, branch, floor)}
+	matches = station_matches(restaurant, dishes, branch, floor)
+	warehouses = (
+		dict(
+			frappe.get_all(
+				"Kitchen Station",
+				filters={"name": ["in", list(permitted)]},
+				fields=["name", "raw_material_warehouse"],
+				as_list=True,
+			)
+		)
+		if permitted
+		else {}
+	)
+	routed = {}
+	for code, stations in matches.items():
+		candidates = stations & permitted
+		if len(candidates) == 1 and (warehouse := warehouses.get(next(iter(candidates)))):
+			routed[code] = warehouse
+	if not routed:
+		return
+	recipes = frappe.get_all(
+		"BOM",
+		filters={
+			"item": ["in", list(routed)],
+			"company": profile.company,
+			"is_default": 1,
+			"is_active": 1,
+			"docstatus": 1,
+			"track_semi_finished_goods": 0,
+		},
+		fields=["name", "item", "quantity"],
+	)
+	if not recipes:
+		return
+	# The same exploded stock rows used by plan_stock, fetched once for the menu.
+	row, material = frappe.qb.DocType("BOM Explosion Item"), frappe.qb.DocType("Item")
+	ingredients = (
+		frappe.qb.from_(row)
+		.join(material)
+		.on(material.name == row.item_code)
+		.select(
+			row.parent,
+			row.item_code,
+			row.stock_qty,
+			row.sourced_by_supplier,
+			row.include_item_in_manufacturing,
+		)
+		.where(
+			row.parent.isin([r.name for r in recipes]) & (row.docstatus < 2) & (material.is_stock_item == 1)
+		)
+	).run(as_dict=True)
+	demand = defaultdict(lambda: defaultdict(float))
+	unsupported = set()
+	for part in ingredients:
+		if part.stock_qty <= 0:
+			continue
+		if part.sourced_by_supplier or not part.include_item_in_manufacturing:
+			unsupported.add(part.parent)
+		demand[part.parent][part.item_code] += flt(part.stock_qty)
+	if not demand:
+		return
+	balances = {
+		(b.item_code, b.warehouse): flt(b.actual_qty) - flt(b.reserved_stock)
+		for b in frappe.get_all(
+			"Bin",
+			filters={
+				"item_code": ["in", list({p.item_code for p in ingredients})],
+				"warehouse": ["in", list(set(routed.values()))],
+			},
+			fields=["item_code", "warehouse", "actual_qty", "reserved_stock"],
+		)
+	}
+	for recipe in recipes:
+		if recipe.name in unsupported or not demand[recipe.name] or not recipe.quantity:
+			continue
+		item = dishes[recipe.item]
+		factor = flt(item.get("conversion_factor") or 1)
+		item["recipe_available"] = all(
+			balances.get((code, routed[recipe.item]), 0) + 0.000001 >= qty * factor / recipe.quantity
+			for code, qty in demand[recipe.name].items()
+		)
+	return {
+		r.item: (r.name, routed[r.item], {code: qty / r.quantity for code, qty in demand[r.name].items()})
+		for r in recipes
+		if r.name not in unsupported and demand[r.name] and r.quantity > 0
+	}
+
+
+def _can_read_balances():
+	from frappe.model import get_permitted_fields
+
+	can_read = frappe.has_permission("Bin", "read")
+	return can_read and {"item_code", "warehouse", "actual_qty", "reserved_stock"}.issubset(
+		get_permitted_fields("Bin")
+	)
+
+
+def _readable_boms(names):
+	from frappe.model import get_permitted_fields
+
+	if not names:
+		return set()
+	can_read_bom = frappe.has_permission("BOM", "read")
+	if (
+		can_read_bom
+		and "quantity" in get_permitted_fields("BOM")
+		and frappe.get_meta("BOM").get_field("exploded_items").permlevel
+		in frappe.get_meta("BOM").get_permlevel_access()
+		and {"item_code", "stock_qty"}.issubset(get_permitted_fields("BOM Explosion Item", parenttype="BOM"))
+	):
+		return set(
+			frappe.get_list(
+				"BOM",
+				filters={"name": ["in", list(names)]},
+				pluck="name",
+				limit_page_length=0,
+			)
+		)
+	return set()
+
+
+def menu_stock_snapshot(profile, items, groups, recipes, *, scope=None):
+	"""Only export balances and recipes visible to the cashier. Missing facts mean live validation."""
+	from time import time
+
+	if not _can_read_balances():
+		return None
+	allowed = _readable_boms({recipe[0] for recipe in recipes.values()})
+	pools = {}
+	specs = {}
+
+	def pool(code, warehouse):
+		return pools.setdefault((code, warehouse), str(len(pools)))
+
+	for item in items:
+		code = item["item_code"]
+		if (
+			item.get("ordering_paused")
+			or item.get("has_variants")
+			or item.get("is_product_bundle")
+			or item.get("has_batch_no")
+			or item.get("has_serial_no")
+		):
+			continue
+		warehouse = profile.warehouse
+		base = {}
+		if item.get("is_qsr"):
+			recipe = recipes.get(code)
+			if not recipe or recipe[0] not in allowed:
+				continue
+			_, warehouse, parts = recipe
+			base = {pool(material, warehouse): qty for material, qty in parts.items()}
+		elif item.get("is_stock_item") and not item.get("allow_negative_stock"):
+			base[pool(code, warehouse)] = 1
+		units = {
+			row["uom"]: row["conversion_factor"]
+			for row in item.get("uoms") or []
+			if row.get("conversion_factor")
+		}
+		if item.get("stock_uom"):
+			units[item["stock_uom"]] = 1
+		if item.get("uom") and item.get("conversion_factor"):
+			units[item["uom"]] = item["conversion_factor"]
+		options = {}
+		required = {}
+		for group in groups.get(code, []):
+			required[group["name"]] = [group["min_selections"], group["max_selections"]]
+			options[group["name"]] = {}
+			for option in group["options"]:
+				if not option["available"] or option.get("tracked_addon"):
+					continue
+				parts = {}
+				if (
+					option["addon_item"]
+					and option.get("stock_addon")
+					and (item.get("is_qsr") or not option.get("negative_addon"))
+				):
+					if not option.get("stock_factor"):
+						continue
+					parts[pool(option["addon_item"], warehouse)] = (
+						option["addon_qty"] * option["stock_factor"]
+					)
+				options[group["name"]][option["name"]] = parts
+		specs[code] = {"units": units, "base": base, "options": options, "limits": required}
+	snapshot = {
+		"version": 1,
+		"expires": int(time() * 1000) + 60000,
+		"balances": _read_pool_balances(pools),
+		"items": specs,
+	}
+	if scope and pools:
+		from vunapos.services.restaurant_balance_subscription import subscribe
+
+		revision = subscribe(profile, scope, pools, allowed, list(specs))
+		if revision:
+			snapshot["mapping_revision"] = revision
+	return snapshot
+
+
+def _read_pool_balances(pools):
+	balances = {}
+	if pools:
+		for row in frappe.get_list(
+			"Bin",
+			filters={
+				"warehouse": ["in", list({wh for _, wh in pools if wh})],
+				"item_code": ["in", list({code for code, _ in pools})],
+			},
+			fields=["item_code", "warehouse", "actual_qty", "reserved_stock"],
+			limit_page_length=0,
+		):
+			key = pools.get((row.item_code, row.warehouse))
+			if key is not None and row.actual_qty is not None and row.reserved_stock is not None:
+				balances[key] = max(0, flt(row.actual_qty) - flt(row.reserved_stock))
+	return balances
 
 
 def validate_quantity_unit(qty, uom, item_code, dish=None, bom=None):
@@ -53,6 +300,9 @@ def plan_stock(profile, lines):
 	from vunapos.services.invoice_service import _resolve_item_uom
 
 	demand, production, direct = defaultdict(float), [], []
+	recipes = _round_recipes.get()
+	if recipes is None:
+		recipes = {}  # standalone cart validation or later submission of a draft
 	for line in lines:
 		source = line.get("source") or line
 		item = frappe.get_cached_doc("Item", line.item_code)
@@ -66,7 +316,7 @@ def plan_stock(profile, lines):
 			frappe.get_cached_doc("Kitchen Station", line.routed_station) if line.routed_station else None
 		)
 		if station and not line.get("parent_line_id"):
-			bom = frappe.db.get_value(
+			bom_row = frappe.db.get_value(
 				"BOM",
 				{
 					"item": item.name,
@@ -75,15 +325,16 @@ def plan_stock(profile, lines):
 					"is_active": 1,
 					"docstatus": 1,
 				},
-				"name",
+				["name", "modified"],
 			)
-			if not item.is_stock_item or not bom:
+			if not item.is_stock_item or not bom_row:
 				fail(
 					"QSR_BOM_REQUIRED",
 					_("QSR item {0} needs an active, submitted default BOM and must be a stock item.").format(
 						item.item_name
 					),
 				)
+			bom, modified = bom_row
 			if not station.raw_material_warehouse:
 				fail(
 					"QSR_WAREHOUSE_REQUIRED",
@@ -94,9 +345,12 @@ def plan_stock(profile, lines):
 					"QSR_BOM_UNSUPPORTED",
 					_("QSR currently requires a BOM without semi-finished-goods tracking: {0}.").format(bom),
 				)
-			materials = get_bom_items_as_dict(
-				bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
-			)
+			key = (profile.company, bom, modified, qty)
+			if key not in recipes:
+				recipes[key] = get_bom_items_as_dict(
+					bom, profile.company, qty=qty, fetch_exploded=1, fetch_qty_in_stock_uom=True
+				)
+			materials = recipes[key]
 			# Native BOM expansion already excludes non-stock inputs. Keys can
 			# include operation identifiers; always aggregate by row.item_code.
 			stock_materials = [row for row in materials.values() if flt(row.qty) > 0]
@@ -238,10 +492,7 @@ def preview_cart(
 	_append_cart_items(
 		doc,
 		profile,
-		[
-			{"item_code": line.item_code, "qty": line.qty, "uom": line.uom, "item_note": line.note}
-			for line in lines
-		],
+		[{**line, "item_note": line.note} for line in lines],
 	)
 	for row, line in zip(doc.items, lines, strict=True):
 		row.vunapos_line_id = line.line_id
@@ -280,6 +531,7 @@ def validate_cart(
 		floor=resolve_table_floor(profile.name, table),
 	)
 	plan = plan_stock(profile, lines)
+	selected_tracking(profile, lines)
 	check_stock(plan)
 	return {
 		"valid": True,
@@ -288,6 +540,85 @@ def validate_cart(
 			pos_profile, service_type, items, table, customer, price_list, prepared=lines
 		),
 	}
+
+
+def selected_tracking(profile, lines):
+	"""Validate manual selections in stock UOM against the order warehouse."""
+	from vunapos.services.batch_service import validate_serial_allocation
+	from vunapos.services.invoice_service import _manual_batch_allocations, _resolve_item_uom
+
+	selected, serials, totals = {}, set(), defaultdict(float)
+	for line in lines:
+		batches, units = line.get("batch_allocations"), line.get("serial_allocations")
+		if not (batches or units):
+			continue
+		allocations = units or batches
+		if not isinstance(allocations, list) or not all(isinstance(row, dict) for row in allocations):
+			fail("INVALID_TRACKING", _("Provide a list of batch or serial selections."))
+		item = frappe.get_cached_doc("Item", line.item_code)
+		if (
+			line.get("routed_station")
+			or not item.is_stock_item
+			or bool(units) != bool(item.has_serial_no)
+			or (batches and (units or not item.has_batch_no))
+		):
+			fail(
+				"INVALID_TRACKING",
+				_("Cannot select these batches or serial numbers for {0}.").format(item.name),
+			)
+		qty = flt(line.qty) * _resolve_item_uom(item.name, line.uom)[1]
+		entries = []
+		if units:
+			# The validator fills in batch numbers; keep the original retry payload unchanged.
+			for row in validate_serial_allocation(
+				item.name, qty, [dict(unit) for unit in units], warehouse=profile.warehouse
+			):
+				if row["serial_no"] in serials:
+					fail(
+						"DUPLICATE_SERIAL",
+						_("Serial number {0} is already on this order.").format(row["serial_no"]),
+					)
+				serials.add(row["serial_no"])
+				entries.append({"serial_no": row["serial_no"], "batch_no": row.get("batch_no"), "qty": 1})
+		else:
+			for row in _manual_batch_allocations(item.name, qty, profile.warehouse, batches):
+				key = (item.name, row["batch_no"])
+				totals[key] += row["qty"]
+				if totals[key] > row["available_qty"] + 0.000001:
+					fail(
+						"INSUFFICIENT_BATCH",
+						_("Not enough stock in batch {0} for this order.").format(row["batch_no"]),
+					)
+				entries.append({"batch_no": row["batch_no"], "qty": row["qty"]})
+		selected[line.line_id] = entries
+	return selected
+
+
+def _reserve_selection(order, entry, entries):
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+		get_available_qty_to_reserve,
+	)
+
+	row = entry.line.source
+	sre = frappe.get_doc(
+		{
+			"doctype": "Stock Reservation Entry",
+			"item_code": row.item_code,
+			"warehouse": entry.warehouse,
+			"voucher_type": order.doctype,
+			"voucher_no": order.name,
+			"voucher_detail_no": row.name,
+			"company": order.company,
+			"stock_uom": row.stock_uom,
+			"voucher_qty": entry.qty,
+			"available_qty": get_available_qty_to_reserve(row.item_code, entry.warehouse),
+			"reserved_qty": entry.qty,
+			"reservation_based_on": "Serial and Batch",
+			"sb_entries": [{**detail, "warehouse": entry.warehouse} for detail in entries],
+		}
+	)
+	sre.insert(ignore_permissions=True)
+	sre.submit()
 
 
 def reserve_round(order, profile, lines):
@@ -347,18 +678,26 @@ def reserve_round(order, profile, lines):
 		for entry in plan.direct:
 			entry.line.source.reserve_stock = 1
 			entry.line.source.db_set("reserve_stock", 1, update_modified=False)
-		order._create_stock_reservation_entries(
-			items_details=[
-				{
-					"sales_order_item": entry.line.source.name,
-					"warehouse": entry.warehouse,
-					"qty_to_reserve": entry.qty,
-					"conversion_factor": 1,
-				}
-				for entry in plan.direct
-			],
-			notify=False,
-		)
+		automatic = []
+		for entry in plan.direct:
+			selection = (order.flags.restaurant_tracking or {}).get(entry.line.line_id)
+			if selection:
+				_reserve_selection(order, entry, selection)
+			else:
+				automatic.append(entry)
+		if automatic:
+			order._create_stock_reservation_entries(
+				items_details=[
+					{
+						"sales_order_item": entry.line.source.name,
+						"warehouse": entry.warehouse,
+						"qty_to_reserve": entry.qty,
+						"conversion_factor": 1,
+					}
+					for entry in automatic
+				],
+				notify=False,
+			)
 		for entry in plan.direct:
 			reserved = flt(
 				frappe.db.get_value("Sales Order Item", entry.line.source.name, "stock_reserved_qty")

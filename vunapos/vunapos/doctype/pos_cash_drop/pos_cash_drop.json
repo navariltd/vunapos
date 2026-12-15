@@ -1,0 +1,181 @@
+{
+ "actions": [],
+ "autoname": "format:CD-{YYYY}-{#####}",
+ "creation": "2026-12-05 23:01:00.732396",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "amount",
+  "currency",
+  "received_by",
+  "bag_reference",
+  "context_section",
+  "pos_profile",
+  "opening_entry",
+  "cashier",
+  "company",
+  "mode_of_payment",
+  "approved_by",
+  "posting_section",
+  "drawer_account",
+  "safe_account",
+  "transfer_entry",
+  "bank_entry",
+  "request_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "In safe\nBanked\nReversed",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "label": "Amount",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "received_by",
+   "label": "Received by",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "bag_reference",
+   "label": "Bag reference",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "context_section",
+   "label": "Till and shift",
+   "fieldtype": "Section Break",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pos_profile",
+   "label": "POS Profile",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "POS Profile",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "opening_entry",
+   "label": "Opening entry",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "POS Opening Entry",
+   "search_index": 1
+  },
+  {
+   "fieldname": "cashier",
+   "label": "Cashier",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "mode_of_payment",
+   "label": "Cash payment mode",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Mode of Payment"
+  },
+  {
+   "fieldname": "approved_by",
+   "label": "Approved by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Sales Person"
+  },
+  {
+   "fieldname": "posting_section",
+   "label": "Accounting",
+   "fieldtype": "Section Break",
+   "read_only": 1
+  },
+  {
+   "fieldname": "drawer_account",
+   "label": "Drawer account",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Account"
+  },
+  {
+   "fieldname": "safe_account",
+   "label": "Safe account",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Account",
+   "search_index": 1
+  },
+  {
+   "fieldname": "transfer_entry",
+   "label": "Handover transfer",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Payment Entry",
+   "unique": 1
+  },
+  {
+   "fieldname": "bank_entry",
+   "label": "Bank deposit",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Payment Entry",
+   "search_index": 1
+  },
+  {
+   "fieldname": "request_key",
+   "label": "Request key",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-05 23:01:00.732396",
+ "modified_by": "Administrator",
+ "module": "VunaPOS",
+ "name": "POS Cash Drop",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

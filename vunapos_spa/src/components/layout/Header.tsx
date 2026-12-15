@@ -6,15 +6,12 @@ import { DEFAULT_POS_LOGO, getPosBranding } from "../../lib/branding";
 import { navigateToPosPage } from "../../lib/stores/navigationStore";
 
 export type OrderType = "Sales Invoice" | "Sales Order";
-export type WorkspaceMode = OrderType | "Material Request";
 
 type HeaderProps = {
   actions?: ReactNode;
   allowOrderTypeChange?: boolean;
-  orderType?: WorkspaceMode;
-  onOrderTypeChange?: (orderType: WorkspaceMode) => void;
-  allowMaterialRequests?: boolean;
-  defaultOrderType?: OrderType;
+  orderType?: OrderType;
+  onOrderTypeChange?: (orderType: OrderType) => void;
   salesperson?: { name: string; displayName: string; token: string } | null;
   salespersonPinEnabled?: boolean;
   salespersonLocked?: boolean;
@@ -26,8 +23,6 @@ export function Header({
   allowOrderTypeChange = true,
   orderType,
   onOrderTypeChange,
-  allowMaterialRequests = false,
-  defaultOrderType = "Sales Invoice",
   salesperson,
   salespersonPinEnabled,
   salespersonLocked,
@@ -36,12 +31,11 @@ export function Header({
   useThemeSync();
   const branding = getPosBranding();
   const [logoSrc, setLogoSrc] = useState(branding.logo);
-  const orderTypes: WorkspaceMode[] = allowOrderTypeChange
+  const orderTypes: OrderType[] = allowOrderTypeChange
     ? ["Sales Invoice", "Sales Order"]
     : orderType
-    ? [orderType === "Material Request" ? defaultOrderType : orderType]
+    ? [orderType]
     : [];
-  if (allowMaterialRequests && orderType) orderTypes.push("Material Request");
 
   return (
     <header className="sticky top-0 z-40 h-12 shrink-0 border-b border-outline-variant bg-surface px-2 sm:px-3">
@@ -108,16 +102,12 @@ export function Header({
                   disabled={orderTypes.length < 2}
                   value={orderType}
                   onChange={(event) =>
-                    onOrderTypeChange(event.target.value as WorkspaceMode)
+                    onOrderTypeChange(event.target.value as OrderType)
                   }
                 >
                   {orderTypes.map((type) => (
                     <option key={type} value={type}>
-                      {type === "Sales Invoice"
-                        ? "Invoice"
-                        : type === "Material Request"
-                        ? "Request"
-                        : "Order"}
+                      {type === "Sales Invoice" ? "Invoice" : "Order"}
                     </option>
                   ))}
                 </select>

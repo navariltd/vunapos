@@ -62,6 +62,7 @@ export function readKitchenCommand(
     ![
       "Accept",
       "Start",
+      "Start cooking",
       "Ready",
       "Serve",
       "Undo Serve",

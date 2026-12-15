@@ -13,6 +13,7 @@ class TestRestaurantStop(IntegrationTestCase):
 		from vunapos.tests.helpers import set_invoice_mode
 
 		fixtures.TestRestaurantItemCancellation.setUp(self)
+		self.enterContext(self.change_settings("Manufacturing Settings", material_consumption=1))
 		set_invoice_mode("Sales Invoice")
 		frappe.db.set_value("POS Profile", self.profile.name, "vunapos_cancellation_charge_item", None)
 		frappe.clear_document_cache("POS Profile", self.profile.name)

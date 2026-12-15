@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CheckoutDialog } from "../components/CheckoutDialog";
+import { kraPin } from "../kraPin";
 import type { InvoiceDTO, GatewayPaymentLinkDTO } from "../types";
 
 const state = vi.hoisted(() => ({ invoice: null as unknown, isMutating: false }));
@@ -10,6 +11,24 @@ vi.mock("../hooks/useGatewayPaymentRealtime", () => ({ useGatewayPaymentRealtime
 const invoice = (name: string, amount: number) => ({ doctype: "Sales Invoice", name, customer: "Guest", items: [
   { item_code: name, item_name: name, row_name: name, qty: 1, uom: "Nos", rate: amount, amount },
 ], taxes: [], payments: [], totals: { net_total: amount, grand_total: amount, rounded_total: amount } }) as unknown as InvoiceDTO;
+
+describe("walk-in receipt PIN", () => {
+  it("accepts only a complete plain PIN", () => {
+    expect(kraPin(" p051234567a ")).toBe("P051234567A");
+    for (const scan of ["1234567890123", "P05123456A", "https://example.org/P051234567A"])
+      expect(kraPin(scan)).toBeNull();
+  });
+
+  it.each([[true, null, true], [true, "", false], [true, "P051234567A", false], [false, null, false]] as const)(
+    "walk-in %s, choice %s: gate %s", (walkin, value, gated) => {
+      const html = renderToStaticMarkup(<CheckoutDialog isOpen
+        customer={{ customer: "Guest", customer_name: "Guest", is_walkin: walkin }}
+        walkInPin={{ value, choose: vi.fn() }} presentation={{ invoice: invoice("Meal", 200), isSubmitting: false }}
+        modesOfPayment={[]} onClose={vi.fn()} onClear={vi.fn()} onHold={vi.fn()} onConfirm={vi.fn()} onPreviewLoyalty={vi.fn()} />);
+      expect(html.includes("KRA PIN for this receipt?")).toBe(gated);
+      expect(html.includes("Meal")).toBe(!gated);
+    });
+});
 
 describe("controlled restaurant checkout", () => {
   it("shows the native additional discount so a charge waiver is not a hidden total change", () => {

@@ -70,10 +70,10 @@ export function KitchenTicketSheet({
   return (
     <Sheet
       isOpen
-      title={activeName}
+      title={ticket ? (ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name || activeName) : activeName}
       description={
         ticket
-          ? `${ticket.station_label} · ${ticket.status}`
+          ? [ticket.service_type, ticket.station_label, activeName].filter(Boolean).join(" · ")
           : "Kitchen order ticket"
       }
       onClose={onClose}
@@ -87,33 +87,22 @@ export function KitchenTicketSheet({
           Loading kitchen ticket…
         </p>
       ) : (
+        <div key={ticket.name} className="space-y-4">
         <KitchenActions
           key={ticket.name}
           ticket={ticket}
           onChanged={() => void response.mutate()}
         >
           <div className="space-y-4">
-            {ticket.can_print ? (
-              <div className="space-y-2">
-                <Button variant="ghost" disabled={printing} onClick={() => void printTicket()}>
-                  {printing ? "Opening print dialog…" : "Print ticket"}
-                </Button>
-                <p className="text-xs text-on-surface-variant">
-                  Prints a manual copy of the original order. Check current preparation activity before making food.
-                </p>
-              </div>
-            ) : null}
             {ticket.production_completed_at_billing ? (
               <p
                 role="status"
                 className="rounded-md bg-status-paid-container p-3 text-sm text-on-surface"
               >
-                Paid. This order was billed before it was made, so its stock has
-                already moved. Preparation actions record progress without
-                moving stock again.
+                Already billed. Updating preparation won’t move stock again.
               </p>
             ) : null}
-            <div className="rounded-lg bg-surface-container-low p-3 text-sm">
+            <div className="text-sm">
               {ticket.remake_of ? (
                 <div className="mb-3 border-b border-outline-variant pb-3">
                   <p className="font-semibold text-primary">
@@ -165,23 +154,10 @@ export function KitchenTicketSheet({
               >
                 {ticket.status}
               </span>
-              <p>
-                {ticket.sales_order} · {ticket.service_type}
-              </p>
-              <p>
-                {ticket.table_labels
-                  ? `Tables: ${ticket.table_labels}`
-                  : "No table"}
-              </p>
-              <p className="mt-1 text-xs text-on-surface-variant">
-                Sent{" "}
-                {new Date(ticket.sent_at.replace(" ", "T")).toLocaleString()} ·{" "}
-                {ticket.sent_by_name || ticket.sent_by}
-              </p>
               {ticket.waiter ? (
-                <p className="mt-1 text-sm">
+                <span className="ml-2 text-sm text-on-surface-variant">
                   Waiter: {ticket.waiter_name || ticket.waiter}
-                </p>
+                </span>
               ) : null}
             </div>
             {ticket.order_note ? (
@@ -190,6 +166,21 @@ export function KitchenTicketSheet({
               </p>
             ) : null}
             <KitchenDishes ticket={ticket} details onUpdated={() => void response.mutate()} />
+          </div>
+        </KitchenActions>
+        <details className="border-t border-outline-variant pt-3">
+          <summary className="cursor-pointer py-2 text-sm font-medium">Ticket information</summary>
+          <p className="text-sm">{ticket.sales_order}</p>
+          <p className="text-sm text-on-surface-variant">Sent {new Date(ticket.sent_at.replace(" ", "T")).toLocaleString()} · {ticket.sent_by_name || ticket.sent_by}</p>
+          {ticket.can_print && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button variant="ghost" disabled={printing} onClick={() => void printTicket()}>
+                {printing ? "Opening print dialog…" : "Print ticket"}
+              </Button>
+              <span className="text-xs text-on-surface-variant">Prints a manual copy of the original order.</span>
+            </div>
+          )}
+        </details>
             <KitchenTimings ticket={ticket} now={now} />
             {ticket.actions?.length ? (
               <details className="rounded-md border border-outline-variant p-3">
@@ -316,12 +307,7 @@ export function KitchenTicketSheet({
                 </ul>
               </details>
             ) : null}
-            <p className="text-xs text-on-surface-variant">
-              Preparation instructions remain an immutable snapshot. Progress
-              actions are recorded separately.
-            </p>
           </div>
-        </KitchenActions>
       )}
     </Sheet>
   );

@@ -9,6 +9,18 @@ DOMAIN_DATA_CHANGED_EVENT = "vunapos_domain_data_changed"
 CONFIGURATION_EVENT = "vunapos_configuration_changed"
 CHECKOUT_QUEUE_EVENT = "vunapos_checkout_queue_changed"
 GATEWAY_PAYMENT_EVENT = "vunapos_gateway_payment_changed"
+# Menu selection, routing, modifiers and availability are applied after the
+# permission-scoped item search, not stored in its cached rows.
+RESTAURANT_CONFIGURATION = frozenset(
+	{
+		"Restaurant",
+		"Restaurant Availability",
+		"Restaurant Menu",
+		"Menu Section",
+		"Restaurant Modifier Group",
+		"Kitchen Station",
+	}
+)
 COMPANY_SCOPED_CONFIGURATION_DOCTYPES = (
 	"Sales Taxes and Charges Template",
 	"Item Tax Template",
@@ -135,7 +147,8 @@ def _configuration_profile_names(doc: Document, method: str | None) -> list[str]
 
 def publish_configuration_change(doc: Document, method: str | None = None) -> None:
 	"""Invalidate VunaPOS reference data after a committed configuration change."""
-	invalidate_catalogue_cache(doc, method)
+	if doc.doctype != "Mode of Payment" and doc.doctype not in RESTAURANT_CONFIGURATION:
+		invalidate_catalogue_cache(doc, method)
 	if doc.doctype == "POS Profile":
 		flags = getattr(doc, "flags", None)
 		previous_users = set(getattr(flags, "vunapos_previous_profile_users", None) or set())
@@ -161,7 +174,10 @@ def publish_configuration_change(doc: Document, method: str | None = None) -> No
 			pluck="user",
 		)
 	)
-	_publish_configuration_events(doc, method, "referenceDataChanged", set(users))
+	resource = "paymentModesChanged" if doc.doctype == "Mode of Payment" else "referenceDataChanged"
+	if doc.doctype in RESTAURANT_CONFIGURATION:
+		resource = "restaurantConfigurationChanged"
+	_publish_configuration_events(doc, method, resource, set(users))
 
 
 def publish_checkout_queue_change(doc: Document) -> None:
@@ -180,6 +196,7 @@ def publish_checkout_queue_change(doc: Document) -> None:
 			"status": queue.status,
 			"attempts": cint(queue.attempts),
 			"error": queue.last_error or "",
+			"item_codes": sorted({row.item_code for row in doc.get("items") or [] if row.item_code}),
 		},
 		user=cashier,
 		after_commit=True,

@@ -18,6 +18,14 @@ vi.mock("../components/CustomerLoyaltyCard", () => ({
 }));
 
 describe("one selling interface", () => {
+  it("offers shortcut help only on enabled selling screens and lists checkout only when supported", () => {
+    const render = (shortcutsEnabled: boolean, checkoutShortcut: boolean) =>
+      renderToStaticMarkup(<SellingWorkspace query="" view="grid" onQueryChange={vi.fn()} {...{ shortcutsEnabled, checkoutShortcut }} />);
+    expect(render(false, true)).not.toContain("Keyboard shortcuts");
+    expect(render(true, false)).toContain("Edit the last added item");
+    expect(render(true, false)).not.toContain("Open checkout for review");
+    expect(render(true, true)).toContain("Open checkout for review");
+  });
   it("preserves scanner gating in the shared catalogue", () => {
     const onScan = vi.fn();
     for (const enabled of [false, true]) {

@@ -22,6 +22,7 @@ const cached: Required<CachedProfile> = {
   allow_credit_sales: false,
   auto_allocate_payment_balance: true,
   new_item_position: "Top",
+  ask_walkin_kra_pin: true,
   default_sale_type: "Cash Sale",
   allow_rate_change: false,
   allow_discount_change: false,
@@ -40,6 +41,7 @@ const cached: Required<CachedProfile> = {
   allow_customer_management: true,
   allow_customer_creation: true,
   customer_groups: null,
+  item_groups: null,
   phone_isd: "254",
   allow_customer_payments: true,
   allow_sales_order_payments: false,
@@ -95,6 +97,7 @@ const NOT_MAPPED = [
   "background_submission",
   "taxes_and_charges",
   "customer_groups",
+  "item_groups",
   "phone_isd",
 ];
 

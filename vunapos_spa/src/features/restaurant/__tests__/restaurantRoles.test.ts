@@ -35,6 +35,11 @@ describe("restaurantRoleLabel", () => {
 });
 
 describe("isRestaurantPageAllowed", () => {
+	it("requires warehouse access, not cashier privileges, for Stock", () => {
+		expect(isRestaurantPageAllowed("End Transit", true)).toBe(false);
+		expect(isRestaurantPageAllowed("End Transit", false, { allowStockReceiving: true })).toBe(true);
+		expect(isRestaurantPageAllowed("End Transit", true, { allowStockReceiving: true, kitchenOnly: true })).toBe(false);
+	});
 	it("allows the floor, order pages and Profile to everyone", () => {
 		// The QR Codes page itself shows managers only; the server checks every action.
 		for (const page of ["Home", "Floor", "Floor Editor", "QR Codes", "Orders", "Order", "Profile"] as const) {

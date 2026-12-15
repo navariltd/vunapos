@@ -76,6 +76,39 @@ class TestVunaPOSClosing(IntegrationTestCase):
 		self.assertGreaterEqual(flt(expected_by_mode[cash_mode]), cash_amount)
 		self.assertGreaterEqual(flt(expected_by_mode[second_mode]), flt(amount - cash_amount))
 
+	def test_close_includes_native_and_dual_origin_sales_once(self):
+		before = get_closing_preview(self.profile)
+		mode = frappe.get_doc("POS Profile", self.profile).payments[0].mode_of_payment
+		names = []
+		paid = 0
+		for native_only in (True, False):
+			invoice = create_invoice_with_item("Sales Invoice")
+			amount = invoice["totals"]["rounded_total"] or invoice["totals"]["grand_total"]
+			response = checkout_invoice(
+				"Sales Invoice", invoice["name"], payments=[{"mode_of_payment": mode, "amount": amount}]
+			)
+			self.assertTrue(response["ok"], response)
+			origin = {"is_created_using_pos": 1}
+			if native_only:
+				origin.update(vunapos_invoice=0, vunapos_opening_entry=None)
+			frappe.db.set_value("Sales Invoice", invoice["name"], origin)
+			names.append(invoice["name"])
+			paid += amount
+
+		preview = get_closing_preview(self.profile)
+		self.assertEqual(preview["invoice_count"], before["invoice_count"] + 2)
+		self.assertEqual(
+			preview["payment_activity"]["sales_collected"] - before["payment_activity"]["sales_collected"],
+			paid,
+		)
+		result = close_pos_session(self.profile, preview["payments"], opening_entry=self.opening_entry)
+		for name in names:
+			self.assertEqual(frappe.db.get_value("Sales Invoice", name, "pos_closing_entry"), result["name"])
+		self.assertFalse(frappe.db.get_value("Sales Invoice", names[0], "vunapos_closing_entry"))
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", names[1], "vunapos_closing_entry"), result["name"]
+		)
+
 	def test_preview_separates_customer_receipts_from_shift_sales(self):
 		profile = frappe.get_doc("POS Profile", self.profile)
 		mode = profile.get("payments")[0].mode_of_payment

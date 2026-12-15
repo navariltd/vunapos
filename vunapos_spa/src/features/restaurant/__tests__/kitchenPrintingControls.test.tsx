@@ -119,7 +119,7 @@ describe("shared kitchen printing sound controls", () => {
     );
   });
 
-  it("keeps setup and help text out of the kitchen workspace by default", () => {
+  it("renders no printer row outside the KDS", () => {
     const html = renderToStaticMarkup(
       <KitchenPrintWorker
         config={config}
@@ -127,19 +127,14 @@ describe("shared kitchen printing sound controls", () => {
         sound={mocks.sound()}
       />
     );
-    expect(html).not.toContain("Manage printer");
-    expect(html).toContain("Printer:");
-    expect(html).not.toContain("Start printing");
-    expect(html).not.toContain("Discover printers");
-    expect(html).not.toContain("Print orders for");
-    expect(html).not.toContain("Sound follows POS Settings");
-    expect(html).not.toContain('role="dialog"');
+    expect(html).toBe("");
   });
 
   it("opens configuration in a dismissible dialog instead of expanding the page", async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const node = document.createElement("div");
-    document.body.append(node);
+    const toolbar = document.createElement("div");
+    document.body.append(node, toolbar);
     const root = createRoot(node);
     try {
       await act(async () =>
@@ -148,14 +143,16 @@ describe("shared kitchen printing sound controls", () => {
             config={{ ...config, can_manage: true }}
             posProfile="Counter 1"
             sound={mocks.sound()}
+            kitchenPage
+            toolbarTarget={toolbar}
           />
         )
       );
-      const manage = Array.from(node.querySelectorAll("button")).find(
+      const manage = Array.from(toolbar.querySelectorAll("button")).find(
         (button) => button.getAttribute("aria-label") === "Manage printer"
       )!;
       await act(async () => manage.click());
-      const dialog = node.querySelector('[role="dialog"]')!;
+      const dialog = toolbar.querySelector('[role="dialog"]')!;
       expect(dialog.textContent).toContain("Discover printers");
       expect(dialog.textContent).toContain("Start printing");
       expect(
@@ -166,11 +163,12 @@ describe("shared kitchen printing sound controls", () => {
           .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
           .click()
       );
-      expect(node.querySelector('[role="dialog"]')).toBeNull();
-      expect(node.textContent).toContain("Printer:");
+      expect(toolbar.querySelector('[role="dialog"]')).toBeNull();
+      expect(toolbar.textContent).toContain("Printer:");
     } finally {
       await act(async () => root.unmount());
       node.remove();
+      toolbar.remove();
     }
   });
 
@@ -214,7 +212,7 @@ describe("shared kitchen printing sound controls", () => {
       )!;
       await act(async () => manage.click());
       expect(toolbar.querySelector('[role="dialog"]')).not.toBeNull();
-      // Moving the view must not reset the worker's open-dialog state.
+      // Leaving the KDS must not carry its toolbar or open dialog onto Home.
       await act(async () =>
         root.render(
           <KitchenPrintWorker
@@ -225,7 +223,7 @@ describe("shared kitchen printing sound controls", () => {
         )
       );
       expect(toolbar.textContent).toBe("");
-      expect(node.querySelector('[role="dialog"]')).not.toBeNull();
+      expect(node.innerHTML).toBe("");
     } finally {
       await act(async () => root.unmount());
       node.remove();

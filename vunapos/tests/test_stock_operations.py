@@ -9,6 +9,7 @@ from vunapos.api import stock
 from vunapos.tests.helpers import (
 	ensure_open_pos_opening_entry,
 	ensure_test_pos_profile,
+	ensure_test_restaurant,
 	ensure_test_stock_item,
 )
 
@@ -35,12 +36,344 @@ class TestPOSStockOperations(IntegrationTestCase):
 			row.default = 0
 		self.profile.set("item_groups", [])
 		self.profile.insert()
-		ensure_open_pos_opening_entry(self.profile.name)
+		self.opening = ensure_open_pos_opening_entry(self.profile.name)
 		self.item = ensure_test_stock_item(f"_Test Request Item {self.token}")
 		self.uom = frappe.get_cached_value("Item", self.item, "stock_uom")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+
+	def test_pos_repack_draft_and_submit(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 0)
+		self.assertFalse(stock.stock_entry_form(self.profile.name)["ok"])
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		form = stock.stock_entry_form(self.profile.name)
+		self.assertTrue(form["ok"], form)
+		self.assertIn("Repack", form["data"]["types"])
+		table = next(f for f in form["data"]["header"] if f["name"] == "items")
+		self.assertEqual(table["type"], "Table")
+		self.assertEqual(table["options"], "Stock Entry Detail")
+		for field in form["data"]["row"]:
+			native = frappe.get_meta("Stock Entry Detail").get_field(field["name"])
+			self.assertEqual(field["in_list_view"], bool(native.in_list_view))
+		self.assertIn("qty", [f["name"] for f in form["data"]["row"]])
+		make_stock_entry(item_code=self.item, to_warehouse=self.target, qty=10, rate=100)
+		output = ensure_test_stock_item(f"_Test Repacked {self.token}")
+		args = (self.profile.name, "Repack", {}, [{"item_code": self.item, "qty": 3}])
+		self.assertFalse(
+			stock.create_repack(*args, {"item_code": output, "qty": 1, "t_warehouse": self.source})["ok"]
+		)
+		# Model the new-document defaults Frappe supplies for a single-warehouse
+		# cashier. In particular, these defaults are reapplied to missing links on insert.
+		templates = {dt: frappe.new_doc(dt, as_dict=True) for dt in ("Stock Entry", "Stock Entry Detail")}
+		templates["Stock Entry"].update(from_warehouse=self.target, to_warehouse=self.target)
+		templates["Stock Entry Detail"].update(s_warehouse=self.target, t_warehouse=self.target)
+		with patch.dict(frappe.local.new_doc_templates, templates):
+			r = stock.create_repack(*args, {"item_code": output, "qty": 1})
+		self.assertTrue(r["ok"], r)
+		name, modified = r["data"]["name"], r["data"]["modified"]
+		draft = frappe.get_doc("Stock Entry", name)
+		self.assertFalse(draft.from_warehouse or draft.to_warehouse)
+		self.assertEqual(
+			[(row.s_warehouse or None, row.t_warehouse or None, row.is_finished_item) for row in draft.items],
+			[(self.target, None, 0), (None, self.target, 1)],
+		)
+		rows = stock.pos_stock_entries(self.profile.name)
+		self.assertTrue(rows["ok"], rows)
+		self.assertIn(name, [row.name for row in rows["data"]])
+		details = stock.pos_stock_entry_details(self.profile.name, name)
+		self.assertTrue(details["ok"], details)
+		self.assertCountEqual([row["item_code"] for row in details["data"]["items"]], [self.item, output])
+		self.assertEqual(r["data"]["docstatus"], 0)
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
+		self.assertFalse(stock.submit_repack(self.profile.name, name, "stale")["ok"])
+		definition = frappe._dict(
+			name="Approval",
+			workflow_state_field="stock_entry_type",
+			transitions=[
+				frappe.get_doc(
+					{
+						"doctype": "Workflow Transition",
+						"state": "Repack",
+						"action": "Send for approval",
+						"next_state": "Pending",
+						"allowed": "System Manager",
+						"allow_self_approval": 1,
+					}
+				)
+			],
+		)
+		with (
+			patch("vunapos.services.stock_entry_creation.get_workflow_name", return_value="Approval"),
+			patch("vunapos.services.stock_entry_creation.get_workflow", return_value=definition),
+			patch("vunapos.services.stock_entry_creation.apply_workflow") as advance,
+		):
+			self.assertFalse(stock.submit_repack(self.profile.name, name, modified)["ok"])
+			options = stock.pos_stock_entry_details(self.profile.name, name)["data"]["workflow"]["actions"]
+			self.assertEqual(options, [{"action": "Send for approval", "next_state": "Pending"}])
+			self.assertFalse(
+				stock.stock_entry_workflow_action(self.profile.name, name, "Submit", modified)["ok"]
+			)
+			self.assertFalse(
+				stock.stock_entry_workflow_action(self.profile.name, name, "Send for approval", "stale")["ok"]
+			)
+			advance.assert_not_called()
+			self.assertTrue(
+				stock.stock_entry_workflow_action(self.profile.name, name, "Send for approval", modified)[
+					"ok"
+				]
+			)
+			advance.assert_called_once()
+		for _attempt in range(2):
+			response = stock.submit_repack(self.profile.name, name, modified)
+			self.assertTrue(response["ok"], response)
+		self.assertNotIn(name, [row.name for row in stock.pos_stock_entries(self.profile.name)["data"]])
+		self.assertIn(
+			name, [row.name for row in stock.pos_stock_entries(self.profile.name, docstatus=1)["data"]]
+		)
+		self.assertCountEqual(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": name},
+				fields=["item_code", "actual_qty", "warehouse"],
+				as_list=True,
+			),
+			[(self.item, -3, self.target), (output, 1, self.target)],
+		)
+
+	def test_edit_pos_issue_updates_same_draft_only(self):
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		args = (
+			"Material Issue",
+			self.target,
+			"",
+			[{"item_code": self.item, "qty": 2}],
+			[],
+			{"remarks": "New"},
+		)
+		created = stock.create_stock_entry(self.profile.name, *args)
+		self.assertTrue(created["ok"], created)
+		name = created["data"]["name"]
+		original = frappe.get_doc("Stock Entry", name)
+		editor = stock.pos_stock_entry_details(self.profile.name, name)["data"]["editor"]
+		self.assertEqual(editor["inputs"][0]["name"], self.item)
+		args[3][0]["qty"] = 5
+		with (
+			patch("vunapos.services.stock_entry_creation.get_workflow_name", return_value="Review"),
+			patch(
+				"vunapos.services.stock_entry_creation.get_workflow",
+				return_value=frappe._dict(
+					workflow_state_field="stock_entry_type",
+					states=[frappe._dict(state="Material Issue", allow_edit="Not an assigned role")],
+				),
+			),
+		):
+			self.assertFalse(
+				stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)["ok"]
+			)
+		updated = stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)
+		self.assertTrue(updated["ok"], updated)
+		self.assertFalse(stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)["ok"])
+		doc = frappe.get_doc("Stock Entry", name)
+		self.assertEqual((doc.docstatus, doc.items[0].qty, doc.items[0].name), (0, 5, original.items[0].name))
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
+
+	def test_tracked_pos_stock_entries(self):
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+
+		def tracked(suffix, serial=False):
+			item = ensure_test_batch_item(f"POS-{self.token}-{suffix}", has_serial_no=int(serial))
+			batch = frappe.get_doc(
+				{"doctype": "Batch", "batch_id": f"B-{self.token}-{suffix}", "item": item}
+			).insert()
+			return {"item_code": item, "qty": 1, "tracking": [{"batch_no": batch.name, "qty": 1}]}
+
+		def assert_conversion_draft(name, inputs, outputs, source, target):
+			doc = frappe.get_doc("Stock Entry", name)
+			expected = [(r["item_code"], source, None, 0) for r in inputs]
+			expected.extend((r["item_code"], None, target, 1) for r in outputs)
+			self.assertEqual(
+				[
+					(r.item_code, r.s_warehouse or None, r.t_warehouse or None, r.is_finished_item)
+					for r in doc.items
+				],
+				expected,
+			)
+			for r in doc.items:
+				self.assertFalse(r.secondary_item_type or r.valuation_type)
+				self.assertEqual(
+					frappe.db.get_value(
+						"Serial and Batch Bundle", r.serial_and_batch_bundle, "type_of_transaction"
+					),
+					"Inward" if r.is_finished_item else "Outward",
+				)
+
+		row = tracked("input")
+		item = row["item_code"]
+		self.assertTrue(
+			any(i.name == item for i in stock.stock_entry_items(self.profile.name, self.target, item)["data"])
+		)
+		for purpose, source, target, qty, outputs in [
+			("Material Receipt", "", self.target, 8, []),
+			("Material Issue", self.target, "", 1, []),
+			("Material Transfer", self.target, self.source, 1, []),
+			("Repack", self.target, self.target, 1, [tracked("repack")]),
+			("Manufacture", self.target, self.target, 1, [tracked("manufacture")]),
+		]:
+			row["qty"] = row["tracking"][0]["qty"] = qty
+			inputs = [{**row, **({"manual_rate": 10} if not source else {})}]
+			args = (purpose, source, target, inputs, outputs, {})
+			created = stock.create_stock_entry(self.profile.name, *args)
+			self.assertTrue(created["ok"], (purpose, created))
+			name = created["data"]["name"]
+			if outputs:
+				assert_conversion_draft(name, inputs, outputs, source, target)
+			editor = stock.pos_stock_entry_details(self.profile.name, name)["data"]["editor"]
+			self.assertEqual(editor["inputs"][0]["tracking"][0]["batch_no"], row["tracking"][0]["batch_no"])
+			bundle = frappe.db.get_value(
+				"Stock Entry Detail", {"parent": name, "item_code": item}, "serial_and_batch_bundle"
+			)
+			self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": name}))
+			edited = stock.update_stock_entry(self.profile.name, name, editor["modified"], *args)
+			self.assertTrue(edited["ok"], (purpose, edited))
+			if outputs:
+				assert_conversion_draft(name, inputs, outputs, source, target)
+			self.assertEqual(
+				bundle,
+				frappe.db.get_value(
+					"Stock Entry Detail", {"parent": name, "item_code": item}, "serial_and_batch_bundle"
+				),
+			)
+			posted = stock.submit_stock_entry(self.profile.name, name, edited["data"]["modified"])
+			self.assertTrue(posted["ok"], (purpose, posted))
+
+	def test_manual_serial_transfer_keeps_identity(self):
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		code = ensure_test_batch_item(f"POS-SN-{self.token}", has_serial_no=1)
+		serial = f"SN-{self.token}"
+		row = {
+			"item_code": code,
+			"qty": 1,
+			"tracking": [{"qty": 1, "serial_no": serial, "batch_no": f"SNB-{self.token}"}],
+		}
+		receipt = stock.create_stock_entry(
+			self.profile.name, "Material Receipt", "", self.target, [{**row, "manual_rate": 10}], [], {}
+		)
+		self.assertTrue(receipt["ok"], receipt)
+		posted = stock.submit_stock_entry(
+			self.profile.name, receipt["data"]["name"], receipt["data"]["modified"]
+		)
+		self.assertTrue(posted["ok"], posted)
+		args = (self.profile.name, "Material Transfer", self.target, self.source, [row], [], {})
+		del row["tracking"][0]["batch_no"]  # the outward picker only needs the serial identity
+		row["qty"] = 2
+		self.assertFalse(stock.create_stock_entry(*args)["ok"])
+		row["qty"] = 1
+		draft = stock.create_stock_entry(*args)
+		self.assertTrue(draft["ok"], draft)
+		posted = stock.submit_stock_entry(self.profile.name, draft["data"]["name"], draft["data"]["modified"])
+		self.assertTrue(posted["ok"], posted)
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "warehouse"), self.source)
+
+	def test_competing_batch_drafts_do_not_reallocate_at_submit(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		from vunapos.tests.helpers import ensure_test_batch_item
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		code = ensure_test_batch_item(f"POS-RACE-{self.token}")
+		uom = f"Carton-{self.token}"
+		frappe.get_doc({"doctype": "UOM", "uom_name": uom}).insert()
+		item = frappe.get_doc("Item", code)
+		item.append("uoms", {"uom": uom, "conversion_factor": 24})
+		item.save()
+		batches = []
+		for suffix in ("A", "B"):
+			b = frappe.get_doc(
+				{"doctype": "Batch", "item": code, "batch_id": f"R-{self.token}-{suffix}"}
+			).insert()
+			make_stock_entry(item_code=code, to_warehouse=self.target, qty=30, rate=10, batch_no=b.name)
+			batches.append(b.name)
+		row = {
+			"item_code": code,
+			"qty": 2,
+			"uom": uom,
+			"tracking": [{"qty": 30, "batch_no": batches[0]}, {"qty": 18, "batch_no": batches[1]}],
+		}
+		args = (self.profile.name, "Material Issue", self.target, "", [row], [], {})
+		first, second = (stock.create_stock_entry(*args)["data"] for _ in range(2))
+		self.assertTrue(stock.submit_stock_entry(self.profile.name, first["name"], first["modified"])["ok"])
+		self.assertFalse(
+			stock.submit_stock_entry(self.profile.name, second["name"], second["modified"])["ok"]
+		)
+		self.assertEqual(frappe.db.get_value("Stock Entry", second["name"], "docstatus"), 0)
+		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": second["name"]}))
+
+	def test_manual_stock_entry_layouts(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		make_stock_entry(item_code=self.item, to_warehouse=self.target, qty=20, rate=25)
+		item = frappe.get_doc("Item", self.item)
+		barcode = f"ENTRY-{self.token}"
+		item.append("barcodes", {"barcode": barcode, "uom": self.uom})
+		item.save()
+		found = stock.stock_entry_items(self.profile.name, self.target, barcode)
+		self.assertTrue(found["ok"], found)
+		self.assertEqual(found["data"][0]["stock_uom"], self.uom)
+		output = ensure_test_stock_item(f"_Test Output {self.token}")
+		for purpose, source, target, outputs in [
+			("Material Issue", self.target, "", []),
+			("Material Receipt", "", self.target, []),
+			("Material Transfer", self.target, self.source, []),
+			("Manufacture", self.target, self.source, [{"item_code": output, "qty": 1}]),
+		]:
+			with self.subTest(purpose=purpose):
+				row = {"item_code": self.item, "qty": 1}
+				if purpose == "Material Receipt":
+					row["manual_rate"] = 25
+				response = stock.create_stock_entry(
+					self.profile.name, purpose, source, target, [row], outputs, {}
+				)
+				self.assertTrue(response["ok"], response)
+				doc = frappe.get_doc("Stock Entry", response["data"]["name"])
+				self.assertEqual(doc.docstatus, 0)
+				self.assertEqual(doc.items[0].s_warehouse or "", source)
+				self.assertEqual(doc.items[-1].t_warehouse or "", target)
+				posted = stock.submit_stock_entry(self.profile.name, doc.name, str(doc.modified))
+				self.assertTrue(posted["ok"], posted)
+		for purpose, source, target in [
+			("Material Transfer", self.target, self.target),
+			("Material Issue", self.source, ""),
+			("Send to Subcontractor", self.target, self.source),
+		]:
+			self.assertFalse(
+				stock.create_stock_entry(self.profile.name, purpose, source, target, [row], [], {})["ok"]
+			)
+		outputs = [
+			{"item_code": code, "qty": 1, "manual_rate": rate}
+			for code, rate in ((output, 20), (ensure_test_stock_item(f"_Test Byproduct {self.token}"), 5))
+		]
+		repack = stock.create_stock_entry(
+			self.profile.name,
+			"Repack",
+			self.target,
+			self.source,
+			[{"item_code": self.item, "qty": 1}],
+			outputs,
+			{},
+		)
+		self.assertTrue(repack["ok"], repack)
+		posted = stock.submit_stock_entry(
+			self.profile.name, repack["data"]["name"], repack["data"]["modified"]
+		)
+		self.assertTrue(posted["ok"], posted)
 
 	def test_request_barcode_resolves_item_and_barcode_uom_without_stock(self):
 		item = frappe.get_doc("Item", self.item)
@@ -49,6 +382,28 @@ class TestPOSStockOperations(IntegrationTestCase):
 		barcode = f"REQUEST-{self.token}"
 		item.append("barcodes", {"barcode": barcode, "uom": self.uom})
 		item.save()
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		found = stock.stock_entry_items(self.profile.name, self.target, self.item)
+		self.assertIn({"uom": "Box", "conversion_factor": 24}, found["data"][0]["uoms"])
+		row = {"item_code": self.item, "qty": 2, "manual_rate": 240}
+
+		def receipt(unit):
+			return stock.create_stock_entry(
+				self.profile.name, "Material Receipt", "", self.target, [{**row, "uom": unit}], [], {}
+			)
+
+		self.assertFalse(receipt("UNKNOWN")["ok"])
+		draft = receipt("Box")
+		self.assertTrue(draft["ok"], draft)
+		part = frappe.get_doc("Stock Entry", draft["data"]["name"]).items[0]
+		self.assertEqual(
+			(part.uom, part.qty, part.transfer_qty, part.basic_rate, part.basic_amount),
+			("Box", 2, 48, 10, 480),
+		)
+		request = self._request(qty=2, uom="Box")
+		self.assertTrue(request["ok"], request)
+		part = frappe.get_doc("Material Request", request["data"]["name"]).items[0]
+		self.assertEqual((part.uom, part.qty, part.stock_qty), ("Box", 2, 48))
 		response = stock.scan_request_item(self.profile.name, barcode)
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(response["data"]["item"]["item_code"], self.item)
@@ -56,6 +411,52 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertEqual(response["data"]["item"]["actual_qty"], 0)
 		self.assertTrue(stock.scan_request_item(self.profile.name, self.item)["ok"])
 		self.assertFalse(stock.scan_request_item(self.profile.name, "unknown-barcode")["ok"])
+
+	def test_restaurant_profile_requests_and_receives_into_its_warehouse(self):
+		# The shared fixture opened an unused retail shift. Start a fresh
+		# restaurant shift rather than changing the till mode mid-shift.
+		frappe.get_doc("POS Opening Entry", self.opening).cancel()
+		restaurant = ensure_test_restaurant()
+		self.profile.update(
+			{
+				"vunapos_pos_mode": "Restaurant",
+				"vunapos_restaurant": restaurant,
+				"vunapos_branch": f"{restaurant} Branch",
+			}
+		)
+		self.profile.save()
+		ensure_open_pos_opening_entry(self.profile.name)
+		access = stock.capabilities(self.profile.name)["data"]
+		self.assertTrue(access["can_request"] and access["can_receive"])
+		entry = self._dispatch()
+		request = entry.items[0].material_request
+		self.assertTrue(stock.request_details(self.profile.name, request)["ok"])
+		result = stock.end_transit(self.profile.name, entry.name, self._review(entry)["fingerprint"])
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(self._qty(self.target), 3)
+
+	def test_transfer_request_accepts_non_selling_non_purchase_stock(self):
+		from vunapos.api.item import search_items
+
+		item = frappe.get_doc("Item", self.item)
+		item.is_sales_item = item.is_purchase_item = 0
+		barcode = f"PACK-{self.token}"
+		item.append("barcodes", {"barcode": barcode, "uom": self.uom})
+		item.save()
+		self.profile.append("item_groups", {"item_group": item.item_group})
+		self.profile.save()
+		found = stock.catalogue(self.profile.name, self.item)
+		self.assertTrue(found["ok"], found)
+		self.assertIn(self.item, [row["item_code"] for row in found["data"]])
+		scan = stock.scan_request_item(self.profile.name, barcode)
+		self.assertTrue(scan["ok"], scan)
+		self.assertEqual(scan["data"]["item"]["item_code"], self.item)
+		sale = search_items(query=self.item, pos_profile=self.profile.name)
+		self.assertTrue(sale["ok"], sale)
+		self.assertNotIn(self.item, [row["item_code"] for row in sale["data"]])
+		request = self._request()
+		self.assertTrue(request["ok"], request)
+		self.assertEqual(frappe.db.get_value("Material Request", request["data"]["name"], "docstatus"), 1)
 
 	def test_request_barcode_enforces_profile_and_item_restrictions(self):
 		self.profile.db_set("vunapos_allow_stock_requests", 0)
@@ -80,6 +481,27 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertFalse(stock.end_transit(self.profile.name, "missing", "x")["ok"])
 		self.assertFalse(stock.list_requests(self.profile.name)["ok"])
 		self.assertFalse(stock.request_details(self.profile.name, "missing")["ok"])
+
+	def test_request_estimates_use_destination_valuation_on_search_scan_and_resume(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		make_stock_entry(item_code=self.item, to_warehouse=self.target, qty=10, rate=25)
+		make_stock_entry(item_code=self.item, to_warehouse=self.source, qty=10, rate=80)
+		rows = stock.catalogue(self.profile.name, self.item)["data"]
+		self.assertEqual(rows[0]["valuation_rate"], 25)
+		self.assertEqual(
+			stock.scan_request_item(self.profile.name, self.item)["data"]["item"]["valuation_rate"], 25
+		)
+		held = stock.create_request(
+			self.profile.name,
+			[{"item_code": self.item, "qty": 2, "uom": self.uom}],
+			nowdate(),
+			str(uuid4()),
+			hold=True,
+		)
+		self.assertTrue(held["ok"], held)
+		recovered = stock.held_request(self.profile.name, held["data"]["name"])
+		self.assertEqual(recovered["data"]["lines"][0]["item"]["valuation_rate"], 25)
 
 	def test_request_history_is_warehouse_scoped_and_includes_held_drafts(self):
 		name = stock.create_request(
@@ -331,12 +753,22 @@ class TestPOSStockOperations(IntegrationTestCase):
 	def test_profile_workflow_option_does_not_bypass_native_approval(self):
 		self.profile.set("vunapos_workflow_configuration", [])
 		self.profile.save()
-		with patch("vunapos.services.stock_service.get_workflow_name", return_value="Approval required"):
-			self.assertIsNone(stock.capabilities(self.profile.name)["data"]["request_workflow"])
+		with (
+			patch("vunapos.services.stock_service.get_workflow_name", return_value="Approval required"),
+			patch(
+				"vunapos.services.stock_service.get_workflow",
+				return_value=frappe._dict(
+					name="Approval required", workflow_state_field="status", transitions=[]
+				),
+			),
+		):
+			self.assertEqual(
+				stock.capabilities(self.profile.name)["data"]["request_workflow"], "Approval required"
+			)
 			response = self._request()
 			self.assertTrue(response["ok"], response)
 			self.assertEqual(response["data"]["docstatus"], 0)
-			self.assertNotIn("workflow", response["data"])
+			self.assertEqual(response["data"]["workflow"]["actions"], [])
 			self.assertFalse(
 				stock.request_workflow_action(
 					self.profile.name, response["data"]["name"], "Approve", response["data"]["modified"]
@@ -1240,6 +1672,62 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertFalse(stock.scan_request_item(self.profile.name, self.item)["ok"])
 		self.assertFalse(self._request()["ok"])
 
+	def test_stock_entry_item_group_scope(self):
+		parent = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": f"Packaging {self.token}",
+				"is_group": 1,
+				"parent_item_group": frappe.db.get_value("Item Group", {"is_group": 1}, "name"),
+			}
+		).insert()
+		child = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": f"Cups {self.token}",
+				"parent_item_group": parent.name,
+			}
+		).insert()
+		self.profile.vunapos_allow_stock_entry_creation = 1
+		self.profile.append("item_groups", {"item_group": parent.name})
+		self.profile.save()
+		item = frappe.get_doc("Item", self.item)
+		barcode = f"PACKAGE-{self.token}"
+		item.append("barcodes", {"barcode": barcode, "uom": self.uom})
+		item.save()
+
+		def receipt():
+			return stock.create_stock_entry(
+				self.profile.name,
+				"Material Receipt",
+				"",
+				self.target,
+				[{"item_code": self.item, "qty": 2, "manual_rate": 5}],
+				[],
+				{},
+			)
+
+		for query in (self.item, barcode):
+			self.assertEqual(stock.stock_entry_items(self.profile.name, self.target, query)["data"], [])
+		self.assertFalse(receipt()["ok"])
+		original_group = item.item_group
+		item.item_group = child.name
+		item.is_sales_item = 0
+		item.save()
+		for query in (self.item, barcode):
+			self.assertEqual(
+				stock.stock_entry_items(self.profile.name, self.target, query)["data"][0]["name"], self.item
+			)
+		draft = receipt()
+		self.assertTrue(draft["ok"], draft)
+		item.item_group = original_group
+		item.save()
+		self.assertFalse(
+			stock.submit_stock_entry(self.profile.name, draft["data"]["name"], draft["data"]["modified"])[
+				"ok"
+			]
+		)
+
 	def test_invalid_quantity_and_uom_are_rejected(self):
 		for qty in (0, -1, float("nan"), True):
 			self.assertFalse(self._request(qty)["ok"])
@@ -1691,7 +2179,39 @@ class TestPOSStockOperations(IntegrationTestCase):
 			}
 		)
 		opening.submit()
+		self.profile.db_set("vunapos_allow_stock_entry_creation", 1)
+		args = (
+			self.profile.name,
+			"Material Issue",
+			self.target,
+			"",
+			[{"item_code": self.item, "qty": 1}],
+			[],
+			{},
+		)
+		shared, private = (stock.create_stock_entry(*args)["data"] for _ in range(2))
+		from frappe.share import add_docshare
+
+		add_docshare("Stock Entry", shared["name"], user, read=1)
+		add_docshare("POS Profile", self.profile.name, user, read=1)
+		add_docshare("Warehouse", self.target, user, read=1)
 		frappe.set_user(user)
+		capabilities = stock.capabilities(self.profile.name)
+		self.assertTrue(capabilities["ok"], capabilities)
+		caps = capabilities["data"]
+		self.assertTrue(caps["can_view_entries"])
+		self.assertFalse(caps["can_create_entry"])
+		listing = stock.pos_stock_entries(self.profile.name)
+		self.assertTrue(listing["ok"], listing)
+		self.assertEqual([row.name for row in listing["data"]], [shared["name"]])
+		details = stock.pos_stock_entry_details(self.profile.name, shared["name"])
+		self.assertTrue(details["ok"], details)
+		self.assertFalse(details["data"]["can_submit"])
+		self.assertFalse(stock.pos_stock_entry_details(self.profile.name, private["name"])["ok"])
+		self.assertFalse(stock.create_stock_entry(*args)["ok"])
+		self.assertFalse(
+			stock.submit_stock_entry(self.profile.name, shared["name"], shared["modified"])["ok"]
+		)
 		response = self._request()
 		self.assertFalse(response["ok"], response)
 		self.assertEqual(response["errors"][0]["code"], "PermissionError")

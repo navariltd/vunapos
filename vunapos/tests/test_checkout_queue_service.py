@@ -372,26 +372,25 @@ class TestCheckoutQueueService(TestCase):
 		self.assertEqual(result["terminal_reservations_released"], [])
 		log_error.assert_called_once()
 
-	@patch(
-		"erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.cancel_stock_reservation_entries"
-	)
+	@patch("vunapos.services.stock_reservation_service.fulfill_invoice_stock_reservations")
 	@patch("frappe.db.get_value")
 	@patch("frappe.get_doc")
 	@patch("vunapos.services.queue_state.active_rows", return_value=[])
 	@patch("frappe.get_all", return_value=["ACC-SINV-SUBMITTED-1"])
 	def test_integrity_audit_releases_only_terminal_reservation_leaks(
-		self, _get_all, _active, get_doc, get_value, cancel_reservations
+		self, _get_all, _active, get_doc, get_value, fulfill
 	):
 		get_value.return_value = QUEUE_STATUS_SUBMITTED
-		doc = Mock()
+		doc = self._invoice(QUEUE_STATUS_SUBMITTED)
+		doc.docstatus = 1
+		doc.add_comment = Mock()
+		from vunapos.services import queue_state
+
+		queue_state.write(doc, reservation_fingerprint="verified")
 		get_doc.return_value = doc
 
 		result = audit_checkout_queue_integrity()
 
 		self.assertEqual(result["terminal_reservations_released"], ["ACC-SINV-SUBMITTED-1"])
-		cancel_reservations.assert_called_once_with(
-			voucher_type="Sales Invoice",
-			voucher_no="ACC-SINV-SUBMITTED-1",
-			notify=False,
-		)
+		fulfill.assert_called_once_with(doc)
 		doc.add_comment.assert_called_once()

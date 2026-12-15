@@ -381,7 +381,7 @@ def get_invoice_history(
 	}
 
 
-def get_invoice_details(pos_profile=None, invoice_name=None, invoice_doctype=None):
+def _permitted_history_invoice(pos_profile, invoice_name, invoice_doctype):
 	profile = resolve_pos_profile(pos_profile)
 	doctype = invoice_doctype or get_invoice_mode()
 	if doctype not in (get_invoice_mode(), "Sales Order"):
@@ -395,6 +395,19 @@ def get_invoice_details(pos_profile=None, invoice_name=None, invoice_doctype=Non
 		or doc.get(profile_field) != profile.name
 	):
 		frappe.throw(_("Invoice is not available for this POS Profile"), frappe.PermissionError)
+	return doc, profile, profile_field
+
+
+def receipt_status(pos_profile, invoice_name, invoice_doctype):
+	from vunapos.services import queue_state
+
+	doc, _, _ = _permitted_history_invoice(pos_profile, invoice_name, invoice_doctype)
+	return {"docstatus": doc.docstatus, "queue_status": queue_state.read(doc).status}
+
+
+def get_invoice_details(pos_profile=None, invoice_name=None, invoice_doctype=None):
+	doc, profile, profile_field = _permitted_history_invoice(pos_profile, invoice_name, invoice_doctype)
+	doctype = doc.doctype
 
 	returns = []
 	if doctype != "Sales Order":

@@ -7,6 +7,23 @@ import type { BootstrapPayload, CachedPosSession } from "./types";
 
 export class BootstrapVerificationError extends Error { }
 
+/** Update checkout choices without advancing the catalogue watermark or rerunning item searches. */
+export async function refreshPaymentModes(profile: string) {
+	const previous = profileRepository.getActiveSnapshot();
+	if (previous?.name !== profile) return;
+	const payload = await fetchBootstrapConfig(profile);
+	if (profileRepository.getActiveSnapshot() !== previous) return;
+	if (payload.pos_profile?.name !== profile || !Array.isArray(payload.payment_modes) ||
+		!Array.isArray(payload.pos_profile.modes_of_payment)) {
+		throw new BootstrapVerificationError("Payment configuration is incomplete");
+	}
+	await Promise.all([
+		db.paymentModes.clear(), db.paymentModes.bulkPut(payload.payment_modes),
+		db.profile.put({ ...previous, modes_of_payment: payload.pos_profile.modes_of_payment }),
+	]);
+	useRuntimeCacheStore.getState().touchPayments();
+}
+
 export async function cachePosSession(session: CachedPosSession): Promise<void> {
 	await metaRepository.set(META_KEYS.posSession, session);
 }
@@ -33,7 +50,7 @@ function verify(payload: BootstrapPayload): void {
 	if (!payload.pos_profile?.name) {
 		throw new BootstrapVerificationError("Bootstrap payload is missing a POS profile");
 	}
-	if (payload.items.length < 1) {
+	if (payload.items.length < 1 && payload.pos_profile.item_groups == null) {
 		throw new BootstrapVerificationError("Bootstrap payload has no sellable items");
 	}
 	if (payload.payment_modes.length < 1) {
@@ -58,6 +75,7 @@ async function writeFullSnapshot(payload: BootstrapPayload): Promise<void> {
 		db.meta.put({ key: META_KEYS.lastFullSync, value: payload.server_time }),
 		db.meta.put({ key: META_KEYS.lastDeltaSync, value: payload.server_time }),
 		db.meta.put({ key: META_KEYS.bootstrapVersion, value: payload.bootstrap_version }),
+		db.meta.put({ key: META_KEYS.catalogueItemGroups, value: payload.pos_profile.item_groups ?? null }),
 		db.meta.put({ key: META_KEYS.taxSettings, value: payload.tax_settings }),
 		db.meta.put({ key: META_KEYS.posSession, value: payload.pos_session }),
 	]);
@@ -123,6 +141,7 @@ async function applyDeltaInternal(posProfile?: string): Promise<BootstrapPayload
 
 	const lastKnownVersion = await metaRepository.get<number>(META_KEYS.bootstrapVersion);
 	const lastKnownGroups = (await profileRepository.getActive())?.customer_groups;
+	const snapshotItemGroups = await metaRepository.get<string[] | null>(META_KEYS.catalogueItemGroups);
 	const delta = await fetchBootstrap(activePosProfile, since);
 
 	if (lastKnownVersion !== undefined && delta.bootstrap_version !== lastKnownVersion) {
@@ -132,6 +151,9 @@ async function applyDeltaInternal(posProfile?: string): Promise<BootstrapPayload
 	}
 	if (!sameCustomerGroups(lastKnownGroups, delta.pos_profile.customer_groups)) {
 		// The till's Customer Groups changed, so its customer snapshot holds the wrong set.
+		return hydrate(activePosProfile);
+	}
+	if (JSON.stringify(snapshotItemGroups ?? null) !== JSON.stringify(delta.pos_profile.item_groups ?? null)) {
 		return hydrate(activePosProfile);
 	}
 

@@ -1,5 +1,13 @@
 import type { BootstrapData, CustomerDTO, InvoiceDTO, ItemDTO } from "./types";
 
+export function isCatalogueItemOutOfStock(item: ItemDTO) {
+	return (
+		!item.is_qsr && !item.has_variants && !item.is_product_bundle &&
+		Boolean(item.is_stock_item ?? true) && !item.allow_negative_stock &&
+		item.actual_qty !== undefined && Number(item.actual_qty || 0) <= 0
+	);
+}
+
 function formatQuantity(value: number) {
 	return new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value);
 }

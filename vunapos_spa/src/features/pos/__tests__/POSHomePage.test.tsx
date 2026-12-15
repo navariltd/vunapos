@@ -23,7 +23,8 @@ const { apiCall, fetchAddresses, commits } = vi.hoisted(() => ({
   commits: vi.fn(),
 }));
 
-vi.mock("frappe-react-sdk", () => ({
+vi.mock("frappe-react-sdk", async () => ({
+  FrappeContext: (await import("react")).createContext(null),
   useFrappePostCall: () => ({
     call: apiCall,
     loading: false,

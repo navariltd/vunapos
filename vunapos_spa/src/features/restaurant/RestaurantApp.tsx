@@ -2,7 +2,14 @@ import { KitchenPrinting } from "./components/KitchenPrinting";
 import { useKitchenSound } from "./hooks/useKitchenSound";
 import { RestaurantPinProvider } from "./components/RestaurantPinProvider";
 import { useRestaurantPin } from "./pinContext";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { StockOperationsPage } from "../stock/StockOperationsPage";
+import { useStockAccess } from "../stock/useStockAccess";
+import { useCheckoutQueueRealtime } from "../pos/hooks/useCheckoutQueueRealtime";
+import { useConfigurationRealtime } from "../pos/hooks/useConfigurationRealtime";
+import { refreshPaymentModes } from "../../lib/cacheEngine";
+import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
+import { pendingBillMessage } from "./billQueue";
 
 import { AppShell } from "../../components/layout/AppShell";
 import {
@@ -11,6 +18,8 @@ import {
   useNavigationStore,
   getRestaurantSessionFromPath,
   getOrderFromPath,
+  navigateToOrder,
+  navigateToRestaurantSession,
 } from "../../lib/stores/navigationStore";
 import { InstallPrompt } from "../../components/InstallPrompt";
 import { ConnectivityMonitor } from "../../app/ConnectivityMonitor";
@@ -27,6 +36,7 @@ import { OrdersPage } from "./components/OrdersPage";
 import { KitchenPage } from "./components/KitchenPage";
 import { RestaurantToast } from "./components/RestaurantToast";
 import { WaiterReadyAlerts } from "./components/WaiterReadyAlerts";
+import { SoundActivationButton } from "./components/SoundActivationButton";
 import { SharedRestaurantPages } from "./components/SharedRestaurantPages";
 import { draftScope, useOrderDraftStore } from "./stores/orderDraftStore";
 import {
@@ -73,6 +83,27 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   );
   const user = bootstrap.data?.current_user;
   const profile = bootstrap.data?.pos_profile;
+  useConfigurationRealtime(async events => {
+    if (!canTakePayment || !profile || !events.some(e => e.doctype === "Mode of Payment")) return;
+    try {
+      await refreshPaymentModes(profile);
+    } catch {
+      useUiFeedbackStore.getState().showToast({ type: "error", message: "Could not refresh checkout payment methods." });
+    }
+  });
+  useCheckoutQueueRealtime(event => {
+    if (!canTakePayment || !profile || event.pos_profile !== profile) return;
+    if (event.opening_entry && bootstrap.data?.session?.opening_entry &&
+      event.opening_entry !== bootstrap.data.session.opening_entry) return;
+    if (event.status === "Queued" || event.status === "Processing") return;
+    useOrderDraftStore.getState().markOrdersChanged();
+    const submitted = event.status === "Submitted";
+    useUiFeedbackStore.getState().showToast({
+      type: submitted ? "info" : "error",
+      message: submitted ? `Bill ${event.invoice_name} submitted. The receipt is available in Sales History.`
+        : pendingBillMessage({ name: event.invoice_name, docstatus: 0, queue_status: event.status }),
+    });
+  });
   const scope = useOrderDraftStore((state) => state.scope);
   const storageError = useOrderDraftStore((state) => state.storageError);
   const savedDraft = useOrderDraftStore((state) => state.draft);
@@ -83,6 +114,11 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
   const activePage = useNavigationStore((s) => s.activePage);
   const currentPath = useNavigationStore((s) => s.currentPath);
   const sessionName = getRestaurantSessionFromPath(currentPath);
+  const lastOrderPath = useRef("");
+  useEffect(() => {
+    if (activePage === "Order" || activePage === "Home") lastOrderPath.current = currentPath;
+    else if (activePage !== "End Transit") lastOrderPath.current = "";
+  }, [activePage, currentPath]);
   const roles = bootstrap.data?.restaurant_roles || [];
   const canManageShift = needsRestaurantShift(
     roles,
@@ -93,7 +129,10 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
     roles,
     bootstrap.data?.can_manage_restaurant
   );
+  const { stock, loading: loadingStock, stockScope } = useStockAccess(bootstrap.data, !kitchenOnly);
+  const waitingForStock = activePage === "End Transit" && loadingStock;
   const features = {
+    allowStockReceiving: Boolean(stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry),
     canTakePayment,
     canManageShift,
     kitchenOnly,
@@ -110,8 +149,8 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
 
   useEffect(() => {
     // Disabled profile features and pages the user can't use return to selling.
-    if (!isAllowedPage) replacePosPage(kitchenOnly ? "Kitchen" : "Home");
-  }, [isAllowedPage, kitchenOnly]);
+    if (!isAllowedPage && !waitingForStock) replacePosPage(kitchenOnly ? "Kitchen" : "Home");
+  }, [isAllowedPage, kitchenOnly, waitingForStock]);
 
   const posProfile = bootstrap.data?.pos_profile;
 
@@ -123,13 +162,17 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
       <ConnectivityMonitor />
       <AppShell
         headerActions={
-          !kitchenOnly ? (
-            <WaiterReadyAlerts
-              key={`${user}:${profile}`}
-              user={user}
-              soundSettings={bootstrap.data?.restaurant?.sound_settings}
-            />
-          ) : undefined
+          <>
+            {activePage === "Kitchen" && <SoundActivationButton sound={kitchenSound} />}
+            {!kitchenOnly && (
+              <WaiterReadyAlerts
+                showActivation={activePage !== "Kitchen"}
+                key={`${user}:${profile}`}
+                user={user}
+                soundSettings={bootstrap.data?.restaurant?.sound_settings}
+              />
+            )}
+          </>
         }
         mode="Restaurant"
         kitchenPrintWorker={
@@ -168,7 +211,24 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
           <p role="alert" className="p-6 text-error">
             {storageError}
           </p>
-        ) : !isAllowedPage ? null : [
+        ) : waitingForStock ? (
+          <p role="status" className="p-4">Checking stock access…</p>
+        ) : !isAllowedPage ? null : activePage === "End Transit" && stock ? (
+          <StockOperationsPage key={stockScope} profile={profile} warehouse={stock.warehouse}
+            canReceive={stock.can_receive} canViewRequests={stock.can_view_requests}
+            canCreateEntry={stock.can_create_entry}
+            canViewEntries={stock.can_view_entries}
+            canStartRequest={stock.can_request} workflow={stock.request_workflow}
+            user={user} atTop={bootstrap.data?.new_item_position !== "Bottom"}
+            backToPOS={() => {
+              const session = getRestaurantSessionFromPath(lastOrderPath.current);
+              const order = getOrderFromPath(lastOrderPath.current);
+              if (session) navigateToRestaurantSession(session, { resumeRound: true });
+              else if (order) navigateToOrder(order);
+              else navigateToPosPage("Home");
+            }}
+          />
+        ) : [
             "Invoices",
             "Payments",
             "Customers",

@@ -3,6 +3,25 @@ const VUNAPOS_WORKFLOW_DOCTYPES = [...VUNAPOS_CHECKOUT_DOCTYPES, "Material Reque
 
 frappe.ui.form.on("POS Profile", {
 	setup(frm) {
+		frm.set_query("vunapos_drop_cash_mode", () => ({
+			filters: {
+				type: "Cash",
+				name: ["in", (frm.doc.payments || []).map((row) => row.mode_of_payment)],
+			},
+		}));
+		for (const [field, type] of [
+			["vunapos_drop_safe", "Cash"],
+			["vunapos_drop_bank", "Bank"],
+		]) {
+			frm.set_query(field, () => ({
+				filters: {
+					company: frm.doc.company,
+					account_type: type,
+					is_group: 0,
+					disabled: 0,
+				},
+			}));
+		}
 		frm.set_query("vunapos_cancellation_charge_item", () => ({
 			filters: { disabled: 0, is_stock_item: 0, is_sales_item: 1, has_variants: 0 },
 		}));

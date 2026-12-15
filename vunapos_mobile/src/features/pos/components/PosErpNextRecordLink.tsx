@@ -18,9 +18,9 @@ export function PosErpNextRecordLink({ doctype, name }: PosErpNextRecordLinkProp
 
   return (
     <View style={styles.content}>
-      <Pressable accessibilityLabel="Open in ERPNext" disabled={isOpening} onPress={() => void openRecord({ doctype, name })} style={[styles.button, isOpening && styles.buttonDisabled]}>
+      <Pressable accessibilityLabel="Open in Desk" disabled={isOpening} onPress={() => void openRecord({ doctype, name })} style={[styles.button, isOpening && styles.buttonDisabled]}>
         <MaterialCommunityIcons color={palette.onSurface} name="open-in-new" size={18} />
-        <Text style={styles.buttonLabel}>{isOpening ? 'Opening ERPNext…' : 'Open in ERPNext'}</Text>
+        <Text style={styles.buttonLabel}>{isOpening ? 'Opening Desk…' : 'Open in Desk'}</Text>
       </Pressable>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     </View>

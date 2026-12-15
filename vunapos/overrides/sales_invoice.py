@@ -1,10 +1,10 @@
-from vunapos.services.stock_reservation_service import release_invoice_stock_reservations
+from vunapos.services.stock_reservation_service import fulfill_invoice_stock_reservations
 
 
 class VunaPOSSalesInvoiceReservationMixin:
 	def before_submit(self):
 		super().before_submit()
-		release_invoice_stock_reservations(self)
+		fulfill_invoice_stock_reservations(self)
 
 	def update_stock_reservation_entries(self):
 		if not self.get("is_consolidated") or self.get("is_return"):

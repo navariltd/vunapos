@@ -90,6 +90,10 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 			frappe.db.set_single_value("Stock Settings", field, value)
 		if hasattr(self, "invoice_type_before"):
 			set_invoice_mode(self.invoice_type_before)
+		if hasattr(self, "material_consumption_before"):
+			frappe.db.set_single_value(
+				"Manufacturing Settings", "material_consumption", self.material_consumption_before
+			)
 		if getattr(self, "profile", None) and frappe.db.exists("POS Profile", self.profile.name):
 			for name in frappe.get_all(
 				"POS Opening Entry",
@@ -151,6 +155,10 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 		return results
 
 	def _stop_review(self):
+		self.material_consumption_before = frappe.db.get_single_value(
+			"Manufacturing Settings", "material_consumption"
+		)
+		frappe.db.set_single_value("Manufacturing Settings", "material_consumption", 1)
 		placed = self._send([{"item_code": self.item, "qty": 4, "line_id": "meal"}])
 		self.assertTrue(placed["ok"], placed)
 		ticket = self._tickets(placed["data"]["name"])[0]
@@ -177,6 +185,32 @@ class RestaurantConcurrencyFixture(IntegrationTestCase):
 
 
 class TestRestaurantConcurrency(RestaurantConcurrencyFixture):
+	def test_last_serving_between_visits_reports_shortage(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		make_stock_entry(item_code=self.ingredient, from_warehouse=self.profile.warehouse, qty=999)
+		service = frappe.db.get_value("Restaurant Session", self.session, "service_type")
+		other = restaurant.open_session(self.profile.name, str(uuid4()), service_type=service)
+		self.assertTrue(other["ok"], other)
+
+		def place(session):
+			return restaurant.create_session_round(
+				session, [{"item_code": self.item, "qty": 1}], str(uuid4())
+			)
+
+		results = self._race(lambda: place(self.session), lambda: place(other["data"]["name"]))
+		self.assertEqual(sum(result["ok"] for result in results), 1, results)
+		rejected = next(result for result in results if not result["ok"])
+		self.assertEqual(rejected["errors"][0]["code"], "RESTAURANT_STOCK_SHORTAGE", rejected)
+		self.assertIn(self.ingredient, rejected["errors"][0]["message"])
+		self.assertEqual(
+			frappe.db.count(
+				"Sales Order",
+				{"vunapos_restaurant_session": ["in", [self.session, other["data"]["name"]]], "docstatus": 1},
+			),
+			1,
+		)
+
 	def test_simultaneous_stop_retries_consume_ingredients_once(self):
 		quote = self._stop_review()
 		key = str(uuid4())

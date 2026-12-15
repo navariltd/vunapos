@@ -50,7 +50,7 @@ describe('useErpNextRecord', () => {
       await hook.result.current.openRecord({ doctype: 'POS Invoice', name: 'POS-INV-0001' });
     });
 
-    await waitFor(() => expect(hook.result.current.error).toBe('Set a company URL before opening ERPNext.'));
+    await waitFor(() => expect(hook.result.current.error).toBe('Set a company URL before opening Desk.'));
     expect(mockOpenBrowserAsync).not.toHaveBeenCalled();
   });
 
