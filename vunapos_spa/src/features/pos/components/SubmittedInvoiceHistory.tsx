@@ -161,6 +161,7 @@ export function SubmittedInvoiceHistory({
   documentType = "Invoice",
   renderActions,
   onRetry,
+  searchVisible = true,
 }: {
   filters: Filters;
   update: (key: keyof Filters, value: string) => void;
@@ -176,6 +177,7 @@ export function SubmittedInvoiceHistory({
   documentType?: "Invoice" | "Order" | "Draft Order" | "Draft Invoice";
   renderActions?: (row: HistoryInvoice) => ReactNode;
   onRetry?: () => void;
+  searchVisible?: boolean;
 }) {
   const isOrder = documentType.includes("Order");
   const isDraft = documentType.startsWith("Draft");
@@ -239,7 +241,7 @@ export function SubmittedInvoiceHistory({
     navigateToInvoice(row.name, row.doctype);
   return (
     <div className="retail-theme space-y-4">
-      <div className="flex items-center gap-2">
+      <div data-history-search className={`sticky top-8 z-20 flex items-center gap-2 bg-surface py-1 md:static ${searchVisible || dialog ? "" : "max-md:pointer-events-none max-md:invisible"}`}>
         <label className={`${field} flex flex-1 items-center gap-2`}>
           <Search size={16} className="shrink-0 text-on-surface-variant" />
           <input
@@ -315,18 +317,18 @@ export function SubmittedInvoiceHistory({
             </p>
           ) : (
             <>
-              <table className="hidden w-full table-fixed text-left text-sm sm:table">
+              <table className="hidden w-full table-fixed text-left text-sm md:table">
                 <thead className="text-xs font-normal text-on-surface-variant">
                   <tr>
-                    <th className="w-[35%] pb-3 font-normal">
+                    <th className={`${renderActions ? "" : "w-[35%]"} pb-3 font-normal`}>
                       Customer / {isOrder ? "Order" : "Invoice"}
                     </th>
-                    <th className="w-[23%] font-normal">Date &amp; time</th>
-                    <th className="w-[23%] pr-4 text-right font-normal">
+                    <th className={`${renderActions ? "w-28" : "w-[23%]"} font-normal`}>Date &amp; time</th>
+                    <th className={`${renderActions ? "w-36" : "w-[23%]"} pr-4 text-right font-normal`}>
                       Total ({currency})
                     </th>
-                    <th className="font-normal">Status</th>
-                    {renderActions ? <th className="w-40"><span className="sr-only">Actions</span></th> : null}
+                    <th className={`${renderActions ? "w-24" : ""} font-normal`}>Status</th>
+                    {renderActions ? <th className="w-24 lg:w-52 text-right font-normal">Actions</th> : null}
                     <th className="w-8">
                       <span className="sr-only">Open</span>
                     </th>
@@ -379,7 +381,7 @@ export function SubmittedInvoiceHistory({
                   ))}
                 </tbody>
               </table>
-              <div className="sm:hidden">
+              <div className="md:hidden">
                 {history.invoices.map((row, index) => (
                   <div key={row.name}>
                     {index === 0 ||
@@ -389,10 +391,11 @@ export function SubmittedInvoiceHistory({
                         {date(row.posting_date)}
                       </h3>
                     ) : null}
+                    <div className="border-b border-outline-variant py-3">
                     <button
                       onClick={() => open(row)}
                       aria-label={`Open ${row.name}`}
-                      className="w-full space-y-2 border-b border-outline-variant py-4 text-left text-sm focus-visible:outline-primary"
+                      className="w-full space-y-2 py-1 text-left text-sm focus-visible:outline-primary"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <span className="min-w-0 flex-1 break-words">
@@ -402,17 +405,22 @@ export function SubmittedInvoiceHistory({
                           {money(row.grand_total, row.currency || currency)}
                         </strong>
                       </div>
-                      <div className="break-all text-xs text-on-surface-variant">
-                        {row.name}
-                      </div>
                       <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 break-all text-xs text-on-surface-variant">{row.name}</span>
+                        {renderActions ? status(row) : null}
+                      </div>
+                      {!renderActions ? <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-on-surface-variant">
                           {date(row.posting_date)}{time(row.posting_time) ? ` · ${time(row.posting_time)}` : ""}
                         </span>
                         {status(row)}
-                      </div>
+                      </div> : null}
                     </button>
-                    {renderActions ? <div className="flex justify-end gap-2 py-2">{renderActions(row)}</div> : null}
+                    {renderActions ? <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-on-surface-variant">{date(row.posting_date)}{time(row.posting_time) ? ` · ${time(row.posting_time)}` : ""}</span>
+                      {renderActions(row)}
+                    </div> : null}
+                    </div>
                   </div>
                 ))}
               </div>

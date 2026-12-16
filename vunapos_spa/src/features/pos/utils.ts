@@ -86,6 +86,7 @@ export function statusBadgeClass(value: string, workflow = false) {
 		return "bg-error-container text-on-error-container";
 	}
 	if ([
+		"Draft",
 		"Unpaid",
 		"Partly Paid",
 		"Pending",

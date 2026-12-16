@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, ShoppingCart } from "lucide-react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
@@ -121,7 +121,10 @@ export function InvoicesPage({
     window.localStorage.setItem(INVOICE_FILTERS_STORAGE_KEY, JSON.stringify(filters));
   }, [filters]);
   const [start, setStart] = useState(0);
+  const [searchVisible, setSearchVisible] = useState(true);
+  const lastScroll = useRef(0);
   const selectTab = (next: InvoiceTab) => {
+    setSearchVisible(true);
     setTab(next);
     setStart(0);
     setFilters(current => ({ ...current, status: "", payment_mode: "", sale_type: "" }));
@@ -219,6 +222,13 @@ export function InvoicesPage({
   return (
     <section
       onClick={openDetails}
+      onScroll={event => {
+        const y = Math.max(0, event.currentTarget.scrollTop);
+        if (Math.abs(y - lastScroll.current) < 8 && y > 16) return;
+        const focused = document.activeElement?.closest("[data-history-search]");
+        setSearchVisible(window.innerWidth >= 768 || !!focused || y < 64 || y < lastScroll.current);
+        lastScroll.current = y;
+      }}
       className={`min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4 ${tab !== "queue" ? "retail-theme" : ""}`}
     >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
@@ -235,7 +245,7 @@ export function InvoicesPage({
           </div>
           <div className={tab !== "queue" ? "hidden sm:block" : undefined}><Button variant={tab !== "queue" ? "ghost" : "primary"} onClick={onBack}>Back to POS</Button></div>
         </div>
-        <div className="flex min-w-0 items-center border-b border-outline-variant">
+        <div className="sticky -top-4 z-30 flex h-12 min-w-0 shrink-0 items-center border-b border-outline-variant bg-surface md:static">
           <button aria-label="Scroll tabs left" disabled={!tabScroll.left} className="flex size-11 shrink-0 items-center justify-center disabled:opacity-30 lg:hidden" onClick={() => tabsRef.current?.scrollBy({ left: -220, behavior: "smooth" })}><ChevronLeft size={20}/></button>
         <div ref={tabsRef} role="tablist" aria-label="Sales documents" className="flex min-w-0 flex-1 overflow-x-auto">
           <Tab active={tab === "history"} onClick={() => selectTab("history")}>
@@ -261,6 +271,7 @@ export function InvoicesPage({
 
         ) : tab === "issues" ? (
           <SubmittedInvoiceHistory key="draft-invoices"
+            searchVisible={searchVisible}
             documentType="Draft Invoice" filters={draftFilters}
             update={(key, value) => setDraftFilters(current => ({ ...current, [key]: value }))}
             clearFilters={() => setDraftFilters(EMPTY_DRAFT_FILTERS)}
@@ -280,13 +291,14 @@ export function InvoicesPage({
             renderActions={row => {
               const invoice = filteredHeldInvoices.find(item => item.name === row.name)!;
               return <div className="flex justify-end gap-2">
-                {onRestoreHeld ? <Button variant="ghost" onClick={() => onRestoreHeld(invoice)}>Edit</Button> : null}
-                {onCheckoutHeld ? <Button variant="ghost" onClick={() => onCheckoutHeld(invoice)}>Checkout</Button> : null}
+                {onRestoreHeld ? <Button variant="ghost" className="gap-2 max-lg:w-11 max-lg:p-0 max-md:bg-transparent" aria-label={`Edit ${invoice.name}`} title="Edit" onClick={() => onRestoreHeld(invoice)}><Pencil size={18}/><span className="hidden lg:inline">Edit</span></Button> : null}
+                {onCheckoutHeld ? <Button variant="tonal" className="gap-2 max-lg:w-11 max-lg:p-0" aria-label={`Checkout ${invoice.name}`} title="Checkout" onClick={() => onCheckoutHeld(invoice)}><ShoppingCart size={18}/><span className="hidden lg:inline">Checkout</span></Button> : null}
               </div>;
             }}
           />
         ) : (
           <SubmittedInvoiceHistory key={tab} filters={filters} update={update} clearFilters={clearFilters}
+            searchVisible={searchVisible}
             documentType={tab === "orders" ? "Order" : tab === "draft-orders" ? "Draft Order" : "Invoice"}
             paymentModes={paymentModes} currentShiftAvailable={currentShiftAvailable}
             history={accumulated.data} error={error} loading={!error && (call.isLoading || accumulated.loadedStart !== start)} currency={currency}
