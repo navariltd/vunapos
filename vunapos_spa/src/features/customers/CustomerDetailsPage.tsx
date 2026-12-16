@@ -8,6 +8,7 @@ import {
   UserRound,
 } from "lucide-react";
 
+import { LinkedPaymentEntryDetails } from "../pos/components/LinkedPaymentEntryDetails";
 import { statusBadgeClass } from "../pos/utils";
 import { Button } from "../../components/ui/Button";
 import { CustomerAddresses } from "./CustomerAddresses";
@@ -39,6 +40,7 @@ export function CustomerDetailsPage({
   onStartSale,
   allowReceivePayment = false,
 }: Props) {
+  const [selectedPayment, setSelectedPayment] = useState<CustomerDetailsDTO["payments"][number] | null>(null);
   const [invoiceCount, setInvoiceCount] = useState(5);
   const [paymentCount, setPaymentCount] = useState(5);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -88,7 +90,9 @@ export function CustomerDetailsPage({
   const paymentPrimary = allowReceivePayment && knownBalance && details.balance > 0;
   const invoiceStatus = (status: string) => <span className={`inline-flex rounded-full px-2 py-0.5 text-xs ${statusBadgeClass(status)}`}>{status}</span>;
   return (
-    <section className="retail-theme min-h-0 flex-1 overflow-y-auto bg-surface p-4 pb-6">
+    <>
+    {selectedPayment && <div className="retail-theme flex min-h-0 flex-1 flex-col bg-surface"><LinkedPaymentEntryDetails payment={selectedPayment} backLabel="Back to customer" money={amount => money(amount, row.currency)} onBack={() => setSelectedPayment(null)} /></div>}
+    <section style={selectedPayment ? { display: "none" } : undefined} className="retail-theme min-h-0 flex-1 overflow-y-auto bg-surface p-4 pb-6">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
         <header className="flex min-w-0 items-start gap-3">
           <button className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-low"
@@ -143,11 +147,25 @@ export function CustomerDetailsPage({
         </section>
         {details.invoices.length > 5 && <Button variant="ghost" onClick={() => setInvoiceCount(invoiceCount >= details.invoices.length ? 5 : invoiceCount + 5)}>{invoiceCount >= details.invoices.length ? "Show fewer invoices" : "Show more invoices"}</Button>}
         <section className="border-t border-outline-variant pt-4">
-          <h3 className="mb-3 font-semibold">Recent payments</h3>
-          {details.payments.length ? details.payments.slice(0, paymentCount).map(payment => <div key={payment.name} className="flex flex-wrap justify-between gap-2 border-b border-outline-variant py-3 text-sm">
-            <div className="min-w-0"><p className="break-all font-medium">{payment.name}</p><p className="text-xs text-on-surface-variant">{formatDate(payment.posting_date)} · {payment.mode_of_payment || "Unspecified"}</p></div>
-            <div className="text-right tabular-nums"><p>{money(payment.received_amount, row.currency)}</p><p className="text-xs text-on-surface-variant">Unallocated {money(payment.unallocated_amount, row.currency)}</p></div>
-          </div>) : <p className="text-sm text-on-surface-variant">No permitted Payment Entries available.</p>}
+          <h3 className="mb-3 flex items-center gap-2 font-semibold"><CreditCard className="size-4" />Recent payments</h3>
+          {details.payments.length ? <>
+            <table aria-label="Recent payments" className="hidden w-full table-fixed text-left text-sm md:table">
+              <thead className="text-xs text-on-surface-variant"><tr>
+                <th className="w-[30%] pb-3 font-medium">Payment reference</th><th className="pb-3 font-medium">Date</th><th className="pb-3 font-medium">Mode</th><th className="pb-3 text-right font-medium">Received</th><th className="pb-3 text-right font-medium">Unallocated</th>
+              </tr></thead>
+              <tbody>{details.payments.slice(0, paymentCount).map(payment => <tr key={payment.name} className="border-t border-outline-variant">
+                <td className="break-all py-3 pr-3"><button className="text-left font-medium text-primary hover:underline" onClick={() => setSelectedPayment(payment)}>{payment.name}</button></td>
+                <td className="text-xs text-on-surface-variant">{formatDate(payment.posting_date)}</td>
+                <td className="break-words pr-3">{payment.mode_of_payment || "Unspecified"}</td>
+                <td className="break-words text-right tabular-nums">{money(payment.received_amount, row.currency)}</td>
+                <td className="break-words text-right tabular-nums">{money(payment.unallocated_amount, row.currency)}</td>
+              </tr>)}</tbody>
+            </table>
+            <div className="md:hidden">{details.payments.slice(0, paymentCount).map(payment => <button key={payment.name} onClick={() => setSelectedPayment(payment)} className="flex w-full flex-wrap justify-between gap-2 border-b border-outline-variant py-3 text-left text-sm">
+              <span className="min-w-0 flex-1"><span className="block break-all font-medium">{payment.name}</span><span className="text-xs text-on-surface-variant">{formatDate(payment.posting_date)} · {payment.mode_of_payment || "Unspecified"}</span></span>
+              <span className="max-w-[50%] text-right tabular-nums"><span className="block break-words font-semibold">{money(payment.received_amount, row.currency)}</span><span className="block break-words text-xs text-on-surface-variant">Unallocated {money(payment.unallocated_amount, row.currency)}</span></span>
+            </button>)}</div>
+          </> : <p className="py-3 text-sm text-on-surface-variant">No permitted Payment Entries available.</p>}
         </section>
         {details.payments.length > 5 && <Button variant="ghost" onClick={() => setPaymentCount(paymentCount >= details.payments.length ? 5 : paymentCount + 5)}>{paymentCount >= details.payments.length ? "Show fewer payments" : "Show more payments"}</Button>}
         <section className="border-t border-outline-variant pt-4">
@@ -159,6 +177,7 @@ export function CustomerDetailsPage({
         </section>
       </div>
     </section>
+    </>
   );
 }
 
