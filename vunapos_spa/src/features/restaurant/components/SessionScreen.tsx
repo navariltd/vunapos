@@ -805,6 +805,52 @@ export function SessionScreen({
         onChanged={() => void result.refresh()}
       />
     ) : null;
+  const guestControls = (
+        <label>
+          Guests{" "}
+          <input
+            aria-label="Guests"
+            className="ml-1 w-16 rounded-md border border-outline-variant bg-surface px-2 py-1"
+            type="number"
+            min={0}
+            disabled={readOnly}
+            value={guestEdit ?? session?.guest_count ?? header?.pax ?? 0}
+            onChange={(event) => {
+              if (!session)
+                updateDraft((current) =>
+                  setHeader(current, {
+                    pax: Math.max(
+                      0,
+                      Math.floor(Number(event.target.value) || 0)
+                    ),
+                  })
+                );
+              else setGuestEdit(event.target.value);
+            }}
+            onBlur={() => {
+              if (session && guestEdit !== null) {
+                const value = Math.max(0, Math.floor(Number(guestEdit) || 0));
+                void updateVisit({
+                  session: session.name,
+                  guest_count: value,
+                })
+                  .then(async () => {
+                    markChanged();
+                    await result.refresh();
+                    setGuestEdit(null);
+                  })
+                  .catch((caught: unknown) =>
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "Unable to update guests."
+                    )
+                  );
+              }
+            }}
+          />
+        </label>
+  );
   const context = (
     <div className="mb-3 space-y-2">
       {storageError ? (
@@ -924,50 +970,6 @@ export function SessionScreen({
             </Button>
           </>
         ) : null}
-        <label>
-          Guests{" "}
-          <input
-            aria-label="Guests"
-            className="ml-1 w-16 rounded-md border border-outline-variant bg-surface px-2 py-1"
-            type="number"
-            min={0}
-            disabled={readOnly}
-            value={guestEdit ?? session?.guest_count ?? header?.pax ?? 0}
-            onChange={(event) => {
-              if (!session)
-                updateDraft((current) =>
-                  setHeader(current, {
-                    pax: Math.max(
-                      0,
-                      Math.floor(Number(event.target.value) || 0)
-                    ),
-                  })
-                );
-              else setGuestEdit(event.target.value);
-            }}
-            onBlur={() => {
-              if (session && guestEdit !== null) {
-                const value = Math.max(0, Math.floor(Number(guestEdit) || 0));
-                void updateVisit({
-                  session: session.name,
-                  guest_count: value,
-                })
-                  .then(async () => {
-                    markChanged();
-                    await result.refresh();
-                    setGuestEdit(null);
-                  })
-                  .catch((caught: unknown) =>
-                    setError(
-                      caught instanceof Error
-                        ? caught.message
-                        : "Unable to update guests."
-                    )
-                  );
-              }
-            }}
-          />
-        </label>
         {session ? (
           <Button variant="ghost" onClick={() => setRoundsOpen(true)}>
             View orders ({session.rounds.length})
@@ -1006,7 +1008,7 @@ export function SessionScreen({
   const renderCart = (className: string) => (
     <CartPanel
       lastAddedLine={lastAddedLine}
-      className={className}
+      className={`retail-theme ${className}`}
       presentation={{
         invoice,
         customer: header?.customer
@@ -1017,7 +1019,7 @@ export function SessionScreen({
           : null,
         isMutating: readOnly,
       }}
-      beforeCustomer={context}
+      beforeCustomer={<>{context}<div className="mb-3">{guestControls}</div></>}
       renderItemFooter={(id) => {
         const line = activeDraft.unsent.find((row) => row.line_id === id);
         const item = [...(menu.menu?.items || []), ...knownItems].find(
@@ -1049,14 +1051,14 @@ export function SessionScreen({
       customerDisabled={customerControls.disabled}
       primaryActionLabel={busy ? "Placing order…" : "Place Order"}
       hideHold
-      totalsNote="Current order totals. Prices and taxes are recalculated when the order is placed."
       currency={currency}
       posProfile={posProfile}
       isOnline={navigator.onLine}
       allowCustomerCreation={customerControls.allowCreate}
       warehouse={bootstrap.data?.warehouse}
-      allowRateChange={bootstrap.data?.allow_rate_change}
-      allowDiscountChange={bootstrap.data?.allow_discount_change}
+      showPricingDetails={Boolean(bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant)}
+      allowRateChange={Boolean((bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant) && bootstrap.data?.allow_rate_change)}
+      allowDiscountChange={Boolean((bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant) && bootstrap.data?.allow_discount_change)}
       allowPriceListSwitching={!session && !activeDraft.restaurant_session && bootstrap.data?.allow_price_list_switching}
       allowedPriceLists={bootstrap.data?.allowed_price_lists}
       defaultPriceList={type?.price_list || bootstrap.data?.price_list}

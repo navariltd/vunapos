@@ -41,6 +41,7 @@ type CartPanelProps = {
   allowedPriceLists?: Array<{ name: string; currency?: string }>;
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
+  showPricingDetails?: boolean;
   className?: string;
   currency?: string;
   customerLoyalty?: CustomerLoyaltyDTO | null;
@@ -106,6 +107,7 @@ export function CartPanel({
   allowDiscountChange,
   allowCustomerCreation,
   allowRateChange,
+  showPricingDetails = true,
   allowPriceListSwitching,
   allowedPriceLists = [],
   className,
@@ -259,6 +261,7 @@ export function CartPanel({
                   currency={currency}
                   allowDiscountChange={allowDiscountChange}
                   allowRateChange={allowRateChange}
+                  showPricingDetails={showPricingDetails}
                   disabled={isMutating}
                   expanded={expandedRow === rowIdentity}
                   lastAdded={lastAddedLine === rowIdentity}

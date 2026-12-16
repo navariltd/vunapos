@@ -24,6 +24,7 @@ import { getCartLineId } from "../stores/cartStore";
 type CartItemRowProps = {
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
+  showPricingDetails?: boolean;
   currency?: string;
   disabled?: boolean;
   expanded: boolean;
@@ -70,6 +71,7 @@ function plainDescription(description?: string) {
 export function CartItemRow({
   allowDiscountChange,
   allowRateChange,
+  showPricingDetails = true,
   currency,
   disabled,
   expanded,
@@ -217,6 +219,7 @@ export function CartItemRow({
           ) : null}
 
           <PricingEditor
+            showFields={showPricingDetails}
             actions={onDuplicateItem ? <div>
             <button type="button" disabled={itemDisabled || duplicating}
               className="flex min-h-11 items-center gap-2 rounded-md px-2 text-sm text-on-surface hover:bg-surface-container disabled:opacity-50"
@@ -549,6 +552,7 @@ function SerialAllocationEditor({
 }
 
 function PricingEditor({
+  showFields = true,
   actions,
   allowDiscountChange,
   allowRateChange,
@@ -558,6 +562,7 @@ function PricingEditor({
   onUpdate,
 }: {
   actions?: ReactNode;
+  showFields?: boolean;
   allowDiscountChange: boolean;
   allowRateChange: boolean;
   currency?: string;
@@ -648,6 +653,7 @@ function PricingEditor({
     );
   };
 
+  if (!showFields) return <>{actions}</>;
   return (
     <div className="space-y-2">
       <div className={taxRate > 0 ? "grid grid-cols-2 gap-3" : ""}>
