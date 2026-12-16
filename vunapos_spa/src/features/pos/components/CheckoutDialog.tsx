@@ -1003,7 +1003,7 @@ function CheckoutDialogContent({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface lg:bg-black/30 lg:p-4">
+    <div className="retail-theme fixed inset-0 z-50 flex items-center justify-center bg-surface lg:bg-black/30 lg:p-4">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Checkout" tabIndex={-1}
         onKeyDown={!isSubmitting && !activeGatewayMode ? checkoutShortcut : undefined}
         inert={Boolean(activeGatewayMode)} className="flex h-dvh w-full max-w-7xl flex-col overflow-hidden bg-surface outline-none lg:h-[calc(100dvh-2rem)] lg:max-h-[52rem] lg:rounded-lg lg:border lg:border-outline-variant lg:shadow-lg">
@@ -1513,7 +1513,8 @@ function CheckoutDialogContent({
                               });
                             }}
                           >
-                            <Check aria-hidden="true" className="size-5 shrink-0" />
+                            <Check aria-hidden="true" className="size-5 shrink-0 lg:hidden" />
+                            <span className="hidden min-w-0 break-words lg:inline">{mode.mode_of_payment}</span>
                           </button>
                           {isGatewayControlled && (gatewayPaid || gatewayLink || gatewayError) ? (
                             <div className={`order-4 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-on-surface-variant [overflow-wrap:anywhere] ${showReferenceColumn ? "md:col-span-3" : "md:col-span-2"}`}>
@@ -1623,13 +1624,13 @@ function CheckoutDialogContent({
             data-checkout-complete aria-keyshortcuts="F8" title="F8 to focus, Enter to confirm"
           >
             <span className="sm:hidden">
-              {isSubmitting ? "Processing…" : isSalesOrder ? "Create Sales Order" : "Complete sale"}
+              {isSubmitting ? "Processing…" : isSalesOrder ? "Complete Order" : "Complete sale"}
             </span>
             <span className="hidden sm:inline">
               {isSubmitting
                 ? "Processing…"
                 : isSalesOrder
-                  ? "Create Sales Order"
+                  ? "Complete Order"
                   : isCreditSale
                     ? "Complete credit sale"
                     : "Complete sale"}
@@ -1772,22 +1773,29 @@ function InvoiceSummary({
           ))}
         </div>
       </div>
-      <div className="mt-5 space-y-2 border-t border-outline-variant pt-4 text-sm">
+      <div className="mt-4 space-y-1 border-t border-outline-variant pt-3 text-sm">
         <SummaryRow
           label="Subtotal"
           value={formatCurrency(invoice?.totals.net_total, currency, precision)}
+          compact
         />
-        {taxes.map((tax, index) => (
+        {taxes.length || invoice?.totals.total_taxes_and_charges ? (
           <SummaryRow
-            key={`${tax.account_head || tax.description}-${index}`}
-            label={`${tax.description || tax.account_head || "Tax"}${tax.rate ? ` ${tax.rate}%` : ""}`}
-            value={formatCurrency(tax.tax_amount, currency, precision)}
+            label="Taxes"
+            value={formatCurrency(
+              invoice?.totals.total_taxes_and_charges ??
+                taxes.reduce((sum, tax) => sum + Number(tax.tax_amount || 0), 0),
+              currency,
+              precision,
+            )}
+            compact
           />
-        ))}
+        ) : null}
         <SummaryRow
           label="Grand total"
           value={formatCurrency(getInvoiceTotal(invoice), currency, precision)}
           strong
+          prominent
         />
         {loyaltyAmountMinor ? (
           <SummaryRow
@@ -1811,6 +1819,7 @@ function InvoiceSummary({
         <SummaryRow
           label="Paid"
           value={formatCurrency(allocatedMinor / scale, currency, precision)}
+          strong
         />
         <SummaryRow
           label={excessCollection ? "Excess" : remainingMinor < 0 ? "Change" : "Balance"}
@@ -1898,7 +1907,7 @@ export function GatewayPaymentDialog({
 
   const maskedPhone = phone.length > 4 ? `•••• ${phone.slice(-4)}` : phone;
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-scrim/50 sm:items-center sm:p-4">
+    <div className="retail-theme fixed inset-0 z-[60] flex items-end justify-center bg-scrim/50 sm:items-center sm:p-4">
       <section ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Gateway payment"
         onKeyDown={event => {
           if (event.key === "Escape") { event.stopPropagation(); if (!blocking) onClose(); }
@@ -2000,17 +2009,21 @@ function SummaryRow({
   label,
   value,
   strong = false,
+  compact = false,
+  prominent = false,
 }: {
   label: string;
   value: string;
   strong?: boolean;
+  compact?: boolean;
+  prominent?: boolean;
 }) {
   return (
     <div
-      className={`flex justify-between gap-4 ${strong ? "font-semibold text-on-surface" : "text-on-surface-variant"}`}
+      className={`flex justify-between gap-4 ${compact ? "text-xs leading-4" : "leading-6"} ${prominent ? "mt-2 border-t border-outline-variant pt-2 text-base" : ""} ${strong ? "font-semibold text-on-surface" : "text-on-surface-variant"}`}
     >
       <span>{label}</span>
-      <span className="min-w-0 text-right tabular-nums text-on-surface [overflow-wrap:anywhere]">{value}</span>
+      <span className="min-w-0 text-right tabular-nums [overflow-wrap:anywhere]">{value}</span>
     </div>
   );
 }

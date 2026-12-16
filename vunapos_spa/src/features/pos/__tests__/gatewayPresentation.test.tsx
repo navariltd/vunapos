@@ -20,6 +20,7 @@ it("keeps C2B matching, amount editing and pending dismissal safeguards in the s
     gatewayLink={status ? { name: "L1", amount: 40, status } as GatewayPaymentLinkDTO : undefined} />));
   try {
     await render();
+    expect(node.querySelector('[role="dialog"]')?.closest(".retail-theme")).not.toBeNull();
     const tabs = node.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     await act(async () => tabs[1].click());
     expect(tabs[1].getAttribute("aria-selected")).toBe("true");

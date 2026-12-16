@@ -25,7 +25,7 @@ async function setup(openGateway = true) {
   const initiate = vi.fn(async ({ amount }: { amount: number }) => ({ ...pending, amount }));
   const attach = vi.fn(async () => ({ ...pending, source_doctype: "KE C2B Payment Register", status: "Paid" }));
   await act(async () => root.render(<CheckoutDialog isOpen allowCreditSales presentation={{
-    invoice: { name: "TEST", doctype: "Sales Invoice", items: [], taxes: [], totals: { grand_total: 100 } } as unknown as InvoiceDTO,
+    invoice: { name: "TEST", doctype: "Sales Invoice", items: [], taxes: [{ description: "VAT account", tax_amount: 12 }, { description: "Levy account", tax_amount: 8 }], totals: { net_total: 80, total_taxes_and_charges: 20, grand_total: 100 } } as unknown as InvoiceDTO,
     isSubmitting: false,
   }} modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }, { mode_of_payment: "Mobile", payment_gateway: "Gateway" }]}
     onInitiateGatewayPayment={initiate} onAttachC2bGatewayPayment={attach}
@@ -75,8 +75,24 @@ it("only mounts the payment form after validation and accepts Back while waiting
   expect(node.querySelector("[data-checkout-payment]")).not.toBeNull();
 });
 
+it("shows compact aggregated taxes and emphasizes checkout totals", async () => {
+  const { node } = await setup(false);
+  const row = (label: string) => [...node.querySelectorAll("span")].find(span => span.textContent === label)!.parentElement!;
+  expect(row("Subtotal").classList.contains("text-xs")).toBe(true);
+  expect(row("Taxes").textContent).toContain("20.00");
+  expect(node.textContent).not.toContain("VAT account");
+  expect(node.textContent).not.toContain("Levy account");
+  expect(row("Grand total").classList.contains("text-base")).toBe(true);
+  expect(row("Paid").classList.contains("font-semibold")).toBe(true);
+  expect(row("Balance").classList.contains("font-semibold")).toBe(true);
+  const paymentButton = node.querySelector('[aria-label="Allocate all to Cash"]')!;
+  expect(paymentButton.querySelector("span.lg\\:inline")?.textContent).toBe("Cash");
+  expect(paymentButton.querySelector("svg.lg\\:hidden")).not.toBeNull();
+});
+
 it("jumps directly to payment rows, preserving a split without prompting or submitting", async () => {
   const { node, confirm, initiate } = await setup(false);
+  expect(node.querySelector('[data-checkout-complete]')?.closest(".retail-theme")).not.toBeNull();
   const press = async (key: string) => act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
