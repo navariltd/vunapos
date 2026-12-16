@@ -13,6 +13,12 @@ beforeEach(async () => {
 });
 
 describe("customer search by POS Profile Customer Groups", () => {
+	it("matches customer IDs and emails locally without bypassing group restrictions", async () => {
+		await db.customers.put({ customer: "C-1", customer_name: "Asha Retail", customer_group: "Retail", modified: "2026-01-01", email_id: "asha@example.com" });
+		expect((await customerRepository.search("c-1", 20, ["Retail"])).map(row => row.customer)).toEqual(["C-1"]);
+		expect((await customerRepository.search("asha@example.com", 20, ["Retail"])).map(row => row.customer)).toEqual(["C-1"]);
+		expect(await customerRepository.search("asha@example.com", 20, ["Wholesale"])).toEqual([]);
+	});
 	it("shows every customer when the profile has no Customer Groups", async () => {
 		for (const groups of [undefined, null, []]) {
 			const rows = await customerRepository.search("asha", 20, groups);
