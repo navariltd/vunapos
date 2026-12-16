@@ -1,4 +1,5 @@
 import { AddressFields } from "./AddressFields";
+import { Plus, Pencil } from "lucide-react";
 import { useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
@@ -36,7 +37,8 @@ export function CustomerAddresses({
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">Addresses</h3>
         {details.can_add_address && (
-          <Button variant="ghost" size="sm" onClick={() => open("new")}>
+          <Button variant="outline" size="sm" className="min-h-11 shrink-0 gap-2" onClick={() => open("new")}>
+            <Plus size={16} aria-hidden />
             Add address
           </Button>
         )}
@@ -52,12 +54,13 @@ export function CustomerAddresses({
           </div>
           {row.can_edit && (
             <Button
-              variant="ghost"
+              variant="tonal"
               size="sm"
+              className="min-h-11 shrink-0 gap-2"
               aria-label={`Edit ${row.name}`}
               onClick={() => open(row)}
             >
-              Edit
+              <Pencil size={16} aria-hidden /> Edit
             </Button>
           )}
         </div>
