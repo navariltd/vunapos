@@ -1,3 +1,4 @@
+import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -5,7 +6,6 @@ import {
   Award,
   Check,
   CheckCircle2,
-  CreditCard,
   Loader2,
   Pause,
   Smartphone,
@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
+import { GatewayDialogFrame, GatewayMethodTabs, GatewayInteractionPanel, gatewayInputClass } from "./GatewayDialogFrame";
 import { CheckoutSection } from "./CheckoutSection";
 import { checkoutShortcut } from "../checkoutShortcuts";
 import { useGatewayPaymentRealtime } from "../hooks/useGatewayPaymentRealtime";
@@ -1069,9 +1070,8 @@ function CheckoutDialogContent({
                     Credit sale
                   </div>
                   {isCreditSale ? (
-                    <label className="flex min-w-48 flex-1 items-center gap-2 text-sm font-medium text-on-surface">
-                      Due date
-                      <input
+                    <MobileFieldLabel className="flex min-w-48 flex-1 items-center gap-2 text-sm font-medium text-on-surface" label={<> Due date </>}>
+                    <input
                         type="date"
                         min={today}
                         required
@@ -1079,15 +1079,14 @@ function CheckoutDialogContent({
                         onChange={(event) => setDueDate(event.target.value)}
                         className={`h-touch min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm ${isCreditSale ? "border-error" : "border-outline-variant"}`}
                       />
-                    </label>
+                    </MobileFieldLabel>
                   ) : null}
                 </div>
               ) : null}
               {isSalesOrder ? (
                 <div className="order-3 my-3 rounded-md bg-surface-container-low px-3 py-2">
-                  <label className="flex min-w-48 items-center gap-2 text-sm font-medium text-on-surface">
-                    Delivery date
-                    <input
+                  <MobileFieldLabel className="flex min-w-48 items-center gap-2 text-sm font-medium text-on-surface" label={<> Delivery date </>}>
+                  <input
                       type="date"
                       min={today}
                       required
@@ -1096,7 +1095,7 @@ function CheckoutDialogContent({
                       onChange={(event) => setDueDate(event.target.value)}
                       className="h-touch min-w-0 flex-1 rounded-md border border-outline-variant bg-surface px-3 text-sm"
                     />
-                  </label>
+                  </MobileFieldLabel>
                 </div>
               ) : null}
               {(isWalkinCustomer || (allowDeliveryCharges && deliveryChargeItem) || configuredFields.length > 0) && (
@@ -1230,9 +1229,8 @@ function CheckoutDialogContent({
               ) : null}
               {customerAddressesLoading || customerAddresses?.length ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
-                  <label className="block text-sm font-medium text-on-surface">
-                    Shipping address
-                    <select
+                  <MobileFieldLabel className="block text-sm font-medium text-on-surface" label={<> Shipping address </>}>
+                  <select
                       aria-label="Shipping address"
                       value={shippingAddressName}
                       disabled={customerAddressesLoading}
@@ -1249,7 +1247,7 @@ function CheckoutDialogContent({
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </MobileFieldLabel>
                   {selectedShippingAddress?.formatted_address ? (
                     <p className="mt-1 text-xs text-on-surface-variant">
                       {selectedShippingAddress.formatted_address}
@@ -1880,12 +1878,6 @@ export function GatewayPaymentDialog({
 }) {
   const scale = currencyScale(precision);
   const paid = isSuccessfulGatewayLink(gatewayLink);
-  const frame = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    frame.current?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
-  }, []);
   const [activeTab, setActiveTab] = useState<"stk" | "c2b">(
     gatewayLink?.source_doctype === "KE C2B Payment Register" ? "c2b" : "stk",
   );
@@ -1907,27 +1899,7 @@ export function GatewayPaymentDialog({
 
   const maskedPhone = phone.length > 4 ? `•••• ${phone.slice(-4)}` : phone;
   return (
-    <div className="retail-theme fixed inset-0 z-[60] flex items-end justify-center bg-scrim/50 sm:items-center sm:p-4">
-      <section ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Gateway payment"
-        onKeyDown={event => {
-          if (event.key === "Escape") { event.stopPropagation(); if (!blocking) onClose(); }
-          if (event.key === "Tab") {
-            const controls = Array.from(frame.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary') || []);
-            const first = controls[0], last = controls.at(-1);
-            if (event.shiftKey && (document.activeElement === first || document.activeElement === frame.current)) { event.preventDefault(); last?.focus(); }
-            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-          }
-        }}
-        className="flex max-h-[100dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-outline-variant bg-surface text-on-surface outline-none sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-xl">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-outline-variant p-4 sm:px-6 sm:py-5">
-          <div className="min-w-0">
-            <h3 className="text-lg font-semibold">M-PESA payment</h3>
-            <p className="break-words text-sm text-on-surface-variant">{mode.mode_of_payment}</p>
-          </div>
-          <button type="button" aria-label="Close gateway payment" disabled={blocking} onClick={onClose}
-            className="flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-surface-container disabled:opacity-40"><X className="size-5" /></button>
-        </header>
-        <div className="min-h-0 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6">
+    <GatewayDialogFrame channel={mode.mode_of_payment} locked={blocking} onClose={onClose}>
           {blocking || paid ? (
             <div role="status" aria-live="polite" className="space-y-3 py-3">
               <div className="flex items-center gap-2">
@@ -1944,19 +1916,12 @@ export function GatewayPaymentDialog({
             </div>
           ) : (
             <div className="space-y-5 sm:space-y-6">
-              <div role="tablist" aria-label="Payment method" className="grid grid-cols-2 border-b border-outline-variant">
-                {(["stk", "c2b"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
-                  onClick={() => setActiveTab(tab)}
-                  className={`flex min-h-12 items-center justify-center gap-2 rounded-t-lg border border-b-0 px-3 py-3 text-sm font-medium ${activeTab === tab ? "border-outline-variant bg-surface-container text-primary" : "border-transparent text-on-surface-variant hover:bg-surface-container-low"}`}>
-                  {tab === "stk" ? <Smartphone aria-hidden="true" className="size-4" /> : <CreditCard aria-hidden="true" className="size-4" />}
-                  {tab === "stk" ? "STK Push" : "C2B Payment"}
-                </button>)}
-              </div>
-              <label className="block text-sm font-medium">Amount {currency ? `(${currency})` : ""}
-                <input aria-label={`${mode.mode_of_payment} gateway amount`} inputMode="decimal" value={inputAmount}
-                  className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 text-base tabular-nums focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              <GatewayMethodTabs value={activeTab} onChange={setActiveTab} />
+              <MobileFieldLabel className="block text-sm font-medium" label={<> Amount {currency ? `(${currency})` : ""} </>}>
+              <input aria-label={`${mode.mode_of_payment} gateway amount`} inputMode="decimal" value={inputAmount}
+                  className={gatewayInputClass}
                   onChange={event => onAmountChange(event.target.value)} />
-              </label>
+              </MobileFieldLabel>
               {!validAmount && <p role="alert" className="text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>}
               {gatewayLink && <div role="status" className="space-y-1 text-sm">
                 <p className={gatewayLink.status === "Failed" ? "font-semibold text-error" : "font-semibold text-on-surface"}>
@@ -1964,19 +1929,19 @@ export function GatewayPaymentDialog({
                 </p>
                 <p className="text-on-surface-variant">{gatewayLink.status === "Expired" ? "Check the payment outcome before retrying." : "You can retry or find an existing payment."}</p>
               </div>}
-              {activeTab === "stk" ? <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-4 sm:p-5">
-                <label className="block text-sm font-medium">Customer phone number
-                  <input aria-label={`${mode.mode_of_payment} phone number`} inputMode="tel" placeholder="Phone number" value={phone}
+              {activeTab === "stk" ? <GatewayInteractionPanel>
+                <MobileFieldLabel className="block text-sm font-medium" label={<> Customer phone number </>}>
+                <input aria-label={`${mode.mode_of_payment} phone number`} inputMode="tel" placeholder="Phone number" value={phone}
                     onChange={event => onPhoneChange(event.target.value)}
-                    className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 font-normal focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
-                </label>
+                    className={gatewayInputClass} />
+                </MobileFieldLabel>
                 <Button className="w-full" disabled={!validAmount} onClick={onInitiateStk}>Send payment request</Button>
-              </div> : <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-4 sm:p-5">
-                <label className="block text-sm font-medium">Reference, name or phone
-                  <input aria-label={`${mode.mode_of_payment} C2B search`} placeholder="Search payments" value={c2bQuery}
+              </GatewayInteractionPanel> : <GatewayInteractionPanel>
+                <MobileFieldLabel className="block text-sm font-medium" label={<> Reference, name or phone </>}>
+                <input aria-label={`${mode.mode_of_payment} C2B search`} placeholder="Search payments" value={c2bQuery}
                     onChange={event => onSearchChange(event.target.value)}
-                    className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 font-normal focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
-                </label>
+                    className={gatewayInputClass} />
+                </MobileFieldLabel>
                 {!c2bSearchReady ? <p className="text-xs text-on-surface-variant">Enter at least 3 characters.</p> : c2bLoading ? <p role="status" className="text-sm text-on-surface-variant">Searching…</p> : c2bResults.length ? (
                   <div className="divide-y divide-outline-variant">{c2bResults.map(payment => {
                     const matchesAmount = totalToMinorUnits(Number(payment.amount || 0), precision) === amountMinor;
@@ -1993,15 +1958,13 @@ export function GatewayPaymentDialog({
                     </button>;
                   })}</div>
                 ) : <p className="text-sm text-on-surface-variant">No matching payments found.</p>}
-              </div>}
+              </GatewayInteractionPanel>}
             </div>
           )}
           {error && <p role="alert" className="mt-3 text-sm text-error">{error}</p>}
           {gatewayLink && !blocking && !paid && <Button className="mt-3" variant="ghost" onClick={onCancel}>Cancel request</Button>}
           {mode.payment_gateway && <details className="mt-5 border-t border-outline-variant pt-3 text-xs text-on-surface-variant"><summary className="cursor-pointer py-2">Payment details</summary><p className="break-words">{mode.payment_gateway}</p></details>}
-        </div>
-      </section>
-    </div>
+    </GatewayDialogFrame>
   );
 }
 

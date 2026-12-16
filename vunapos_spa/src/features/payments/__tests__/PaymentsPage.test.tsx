@@ -79,6 +79,42 @@ describe("PaymentsPage tab selection", () => {
     ).find((button) => button.textContent?.trim() === name);
   }
 
+  it("uses a compact numeric currency input for the amount to receive", () => {
+    renderPage();
+    const amount = container.querySelector<HTMLInputElement>('[aria-label="Amount to receive"]')!;
+    expect(amount.type).toBe("number");
+    expect(amount.inputMode).toBe("decimal");
+    expect(amount.placeholder).toBe("0.00");
+    expect(amount.min).toBe("0");
+    expect(amount.step).toBe("0.01");
+    expect(amount.className).toContain("text-right");
+    expect(amount.closest("label")?.className).toContain("h-11");
+  });
+
+  it("keeps the Receive action outside scrolling payment details", () => {
+    renderPage();
+    const content = container.querySelector('[data-testid="payments-scroll-content"]')!;
+    const footer = container.querySelector('[data-testid="receive-payment-footer"]')!;
+    expect(content.contains(footer)).toBe(false);
+    expect(footer.querySelector("button")?.textContent).toBe("Receive");
+    expect(footer.className).toContain("shrink-0");
+    expect(footer.querySelector("button")?.disabled).toBe(true);
+  });
+
+  it("offers Customer and Invoice destinations and requires an invoice for Invoice payments", () => {
+    renderPage();
+    act(() => container.querySelector<HTMLInputElement>('[aria-label="Select customer"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    const destination = container.querySelector<HTMLSelectElement>('[aria-label="Payment for"]')!;
+    expect([...destination.options].map(option => option.text)).toEqual(["Customer", "Invoice"]);
+    expect(container.querySelector('[aria-label="Invoice"]')).toBeNull();
+    act(() => { destination.value = "invoice"; destination.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container.querySelector('[aria-label="Invoice"]')).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="receive-payment-footer"] button')!.disabled).toBe(true);
+    act(() => { destination.value = "customer"; destination.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container.querySelector('[aria-label="Invoice"]')).toBeNull();
+  });
+
   it("opens search from the selected customer and resets selections only after switching", () => {
     window.localStorage.setItem(STORAGE_KEY, "reconcile");
     renderPage();
@@ -95,7 +131,7 @@ describe("PaymentsPage tab selection", () => {
     expect(bulk().checked).toBe(true);
     pick("XYZ Stores");
     expect(bulk().checked).toBe(false);
-    expect(container.querySelector('[aria-label="Select customer"]')?.textContent).toContain("XYZ Stores");
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Select customer"]')?.value).toBe("XYZ Stores");
   });
 
   it("selects both payments for one invoice and clears only matching payments when filtered", () => {
