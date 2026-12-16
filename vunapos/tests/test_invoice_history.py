@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import nowdate
@@ -38,6 +40,29 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		row = frappe._dict({"docstatus": "0", "rounded_total": 100, "grand_total": 100, "advance_paid": 0})
 		self.assertEqual(_sales_order_status(row), "Draft")
 
+	def test_order_combined_search_preserves_profile_and_draft_scope(self):
+		for document_type in ("Order", "Draft Order"):
+			with (
+				self.subTest(document_type=document_type),
+				patch("frappe.get_list", return_value=[]) as query,
+			):
+				get_invoice_history(
+					pos_profile=self.profile,
+					document_type=document_type,
+					current_shift=0,
+					search=" Customer ",
+				)
+				call = next(call for call in query.call_args_list if call.args[0] == "Sales Order")
+				self.assertEqual(call.kwargs["filters"]["vunapos_pos_profile"], self.profile)
+				self.assertEqual(
+					call.kwargs["filters"]["docstatus"],
+					0 if document_type == "Draft Order" else ["in", [1, 2]],
+				)
+				self.assertEqual(
+					call.kwargs["or_filters"],
+					{field: ["like", "%Customer%"] for field in ("name", "customer", "customer_name")},
+				)
+
 	def test_sales_order_history_uses_erpnext_native_status(self):
 		row = frappe._dict(
 			{"status": "To Deliver and Bill", "docstatus": 1, "rounded_total": 100, "grand_total": 100}
@@ -70,6 +95,24 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		self.assertEqual(details["cashier"], frappe.session.user)
 		self.assertTrue(details["items"])
 		self.assertEqual(details["payments"][0]["mode_of_payment"], mode)
+
+		for search in (invoice["name"], row["customer"], row["customer_name"]):
+			with self.subTest(search=search):
+				matched = get_invoice_history(pos_profile=self.profile, current_shift=1, search=search)
+				self.assertIn(invoice["name"], [value["name"] for value in matched["invoices"]])
+				paged = get_invoice_history(
+					pos_profile=self.profile, current_shift=1, search=search, start=1, page_length=1
+				)
+				self.assertEqual(matched["summary"], paged["summary"])
+		missing = get_invoice_history(
+			pos_profile=self.profile, current_shift=1, search="not-a-real-invoice-or-customer"
+		)
+		self.assertEqual(missing["invoices"], [])
+		self.assertEqual(missing["summary"]["invoice_count"], 0)
+		scoped = get_invoice_history(
+			pos_profile=self.profile, current_shift=1, search=invoice["name"], customer="not-the-customer"
+		)
+		self.assertEqual(scoped["invoices"], [])
 
 	def test_held_draft_reaches_paid_history_with_edited_quantity(self):
 		invoice = create_invoice_with_item("Sales Invoice")

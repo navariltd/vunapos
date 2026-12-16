@@ -53,6 +53,7 @@ def _get_sales_order_history(
 	start=0,
 	page_length=50,
 	draft_only=False,
+	search=None,
 ):
 	page_length = min(max(int(page_length or 50), 1), 200)
 	start = max(int(start or 0), 0)
@@ -110,6 +111,9 @@ def _get_sales_order_history(
 	rows = frappe.get_list(
 		"Sales Order",
 		filters=filters,
+		or_filters={field: ["like", f"%{search.strip()}%"] for field in ("name", "customer", "customer_name")}
+		if search and search.strip()
+		else None,
 		fields=fields,
 		order_by="transaction_date desc, creation desc",
 		limit=5000,
@@ -216,11 +220,13 @@ def get_invoice_history(
 	current_shift=1,
 	start=0,
 	page_length=50,
+	search=None,
 ):
 	profile = resolve_pos_profile(pos_profile)
 	if document_type == "Order":
 		return _get_sales_order_history(
 			profile,
+			search=search,
 			invoice=invoice,
 			customer=customer,
 			from_date=from_date,
@@ -234,6 +240,7 @@ def get_invoice_history(
 	if document_type == "Draft Order":
 		return _get_sales_order_history(
 			profile,
+			search=search,
 			invoice=invoice,
 			customer=customer,
 			from_date=from_date,
@@ -294,6 +301,9 @@ def get_invoice_history(
 	rows = frappe.get_list(
 		doctype,
 		filters=filters,
+		or_filters={field: ["like", f"%{search.strip()}%"] for field in ("name", "customer", "customer_name")}
+		if search and search.strip()
+		else None,
 		fields=fields,
 		order_by="posting_date desc, posting_time desc, creation desc",
 		limit=5000,
