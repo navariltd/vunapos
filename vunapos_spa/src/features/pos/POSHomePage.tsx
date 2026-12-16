@@ -1165,6 +1165,7 @@ export function POSHomePage({
         allowCustomerManagement ? (
           getCustomerFromPath(currentPath) ? (
             <CustomerDetailsPage
+              allowReceivePayment={navAccess.receive}
               customer={getCustomerFromPath(currentPath) || ""}
               posProfile={bootstrap.data?.pos_profile}
               onStartSale={(customer) => {

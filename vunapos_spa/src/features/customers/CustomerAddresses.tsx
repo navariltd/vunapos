@@ -32,7 +32,7 @@ export function CustomerAddresses({
   const rows = details.addresses || [];
   const form = current ? current.form : details.new_address_form;
   return (
-    <section className="rounded-lg border border-outline-variant p-4">
+    <section className="min-w-0">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">Addresses</h3>
         {details.can_add_address && (
@@ -46,7 +46,7 @@ export function CustomerAddresses({
           key={row.name}
           className="flex items-center justify-between gap-3 border-b border-outline-variant py-2 text-sm last:border-0"
         >
-          <div>
+          <div className="min-w-0 break-words">
             <strong>{row.address_type || row.address_title || row.name}</strong>
             <p>{row.formatted_address}</p>
           </div>
