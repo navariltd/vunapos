@@ -1189,6 +1189,7 @@ export function POSHomePage({
       ) : activePage === "Close Shift" ? (
         bootstrap.data?.pos_profile ? (
           <CloseShiftPage
+            status={bootstrap.data.session?.status}
             currency={bootstrap.data.currency}
             posProfile={bootstrap.data.pos_profile}
             onBack={() => navigateToPosPage("Home")}

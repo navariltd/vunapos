@@ -250,6 +250,7 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
           />
         ) : activePage === "Close Shift" && canManageShift && posProfile ? (
           <CloseShiftPage
+            status={bootstrap.data?.session?.status}
             currency={bootstrap.data?.currency}
             posProfile={posProfile}
             onBack={() => navigateToPosPage("Floor")}
