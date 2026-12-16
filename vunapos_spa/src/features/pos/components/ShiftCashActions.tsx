@@ -141,7 +141,7 @@ function MovementDialog({
       title={banking ? "Bank deposit" : "Cash drop"}
       description={
         banking
-          ? `Select the handovers deposited together from ${controls.safe} into ${controls.bank}.`
+          ? undefined
           : `Expected in drawer · ${money(max)}`
       }
       onClose={() => {
@@ -262,9 +262,11 @@ function MovementDialog({
         )}
         <MobileFieldLabel
           className="block"
-          label={banking ? "Bank slip reference" : "Bag reference (optional)"}
+          label={banking ? "Bank slip reference *" : "Bag reference (optional)"}
         >
           <input
+            required={banking}
+            aria-required={banking}
             disabled={loading}
             className={inputClass}
             maxLength={140}
