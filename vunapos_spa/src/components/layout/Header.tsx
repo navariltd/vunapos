@@ -1,4 +1,4 @@
-import { ChevronDown, CircleUserRound, Lock, Unlock } from "lucide-react";
+import { ChevronDown, CircleUserRound, CirclePause, Lock, Unlock } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useThemeSync } from "../../features/pos/hooks/useThemeSync";
@@ -7,6 +7,8 @@ import { navigateToPosPage } from "../../lib/stores/navigationStore";
 export type OrderType = "Sales Invoice" | "Sales Order";
 
 type HeaderProps = {
+  heldCount?: number;
+  onOpenHeld?: () => void;
   actions?: ReactNode;
   navigationMenu?: ReactNode;
   allowOrderTypeChange?: boolean;
@@ -20,6 +22,7 @@ type HeaderProps = {
 
 export function Header({
   actions, navigationMenu,
+  heldCount = 0, onOpenHeld,
   allowOrderTypeChange = true,
   orderType,
   onOrderTypeChange,
@@ -42,7 +45,7 @@ export function Header({
           {navigationMenu}
           <a
             href="/desk"
-            className="flex cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary"
+            className="hidden cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary sm:flex"
             aria-label="Go to Desk"
             title="Go to Desk"
           >
@@ -77,6 +80,14 @@ export function Header({
                 </button>
               ) : null}
             </div>
+          ) : null}
+          {onOpenHeld ? (
+            <button type="button" onClick={onOpenHeld} aria-label={`Held invoices: ${heldCount >= 20 ? "20 or more" : heldCount}`} title="Held invoices"
+              className="flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-md border border-outline-variant px-2 text-sm font-medium text-on-surface hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary sm:px-3">
+              <CirclePause className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Held</span>
+              <span className="rounded-full bg-surface-container px-1.5 text-xs tabular-nums">{heldCount >= 20 ? "20+" : heldCount}</span>
+            </button>
           ) : null}
           {orderType && onOrderTypeChange ? (
             <label className="flex items-center gap-2 text-xs text-on-surface-variant">

@@ -1,4 +1,5 @@
 import { resolveNavigation } from "../components/layout/navItems";
+import { useHeldInvoicesView } from "../features/pos/hooks/useHeldInvoicesView";
 import { profileNavigation } from "../components/layout/profileNavigation";
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
@@ -60,6 +61,7 @@ export function App() {
 }
 
 function AuthenticatedApp() {
+  const heldInvoices = useHeldInvoicesView();
   const bootstrap = useBootstrapData();
   const defaultOrderType =
     bootstrap.data?.default_order_type || "Sales Invoice";
@@ -203,6 +205,12 @@ function AuthenticatedApp() {
       <>
         <ConnectivityMonitor />
         <AppShell
+          heldCount={heldInvoices.length}
+          onOpenHeld={activePage === "Home" && navigation.allows("Invoices") &&
+            (bootstrap.data?.allow_order_type_change !== false || defaultOrderType !== "Sales Order") ? () => {
+              window.localStorage.setItem("vunapos.invoices-tab", "issues");
+              navigateToPosPage("Invoices");
+            } : undefined}
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
           features={features}

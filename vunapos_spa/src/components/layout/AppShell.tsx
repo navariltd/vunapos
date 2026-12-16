@@ -6,6 +6,8 @@ import { BottomNav, Sidebar } from "./Sidebar";
 import type { NavFeatureFlags, PosMode } from "./Sidebar";
 
 type AppShellProps = {
+  heldCount?: number;
+  onOpenHeld?: () => void;
   headerActions?: ReactNode;
   allowOrderTypeChange?: boolean;
   children: ReactNode;
@@ -25,6 +27,7 @@ type AppShellProps = {
 
 export function AppShell({
   headerActions,
+  heldCount, onOpenHeld,
   allowOrderTypeChange,
   cashier,
   children,
@@ -43,6 +46,7 @@ export function AppShell({
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
       <Header
+        heldCount={heldCount} onOpenHeld={onOpenHeld}
         actions={headerActions}
         navigationMenu={<NavigationMenu features={features} mode={mode} onLock={salespersonPinEnabled && salesperson ? onLockSalesperson : undefined}/>}
         allowOrderTypeChange={allowOrderTypeChange}
