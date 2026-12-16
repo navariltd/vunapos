@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { useConnectivityStore } from "../../lib/stores/connectivityStore";
@@ -64,7 +64,8 @@ export function ReceiptInspection({
         {inspection.status}
       </span>
       {inspection.view_url || inspection.create_url ? (
-        <Button variant="ghost" size="sm" onClick={onOpen}>
+        <Button variant="ghost" size="sm" className="gap-2" onClick={onOpen}>
+          {!inspection.view_url && <Plus className="size-4 shrink-0" aria-hidden />}
           {inspection.view_url ? "View Inspection" : "Create Inspection"}
         </Button>
       ) : inspection.required && inspection.blocked ? (

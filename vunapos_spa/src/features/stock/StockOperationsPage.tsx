@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Plus } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import {
@@ -247,8 +248,8 @@ export function StockOperationsPage({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {canCreateEntry && <Button onClick={() => setNewEntry(true)}>Create stock entry</Button>}
-            {canStartRequest && <Button onClick={navigateToNewRequest}>New material request</Button>}
+            {canCreateEntry && <Button className="gap-2" onClick={() => setNewEntry(true)}><Plus className="size-4 shrink-0" aria-hidden />Create stock entry</Button>}
+            {canStartRequest && <Button className="gap-2" onClick={navigateToNewRequest}><Plus className="size-4 shrink-0" aria-hidden />New material request</Button>}
             <Button variant="secondary" onClick={backToPOS}>Back to POS</Button>
           </div>
         </header>
