@@ -1,3 +1,4 @@
+import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import {
   useCallback,
   useEffect,
@@ -31,7 +32,7 @@ const date = (value: string) => value.slice(0, 10).split("-").reverse().join("/"
 const time = (value?: string) =>
   value?.split(/[T ]/).pop()?.split(".")[0].split(":").slice(0, 2).join(":") || "";
 
-function HistoryDialog({
+export function HistoryDialog({
   title,
   onClose,
   children,
@@ -505,17 +506,14 @@ export function SubmittedInvoiceHistory({
               ) : null}
               <div className="grid grid-cols-2 gap-2 border-b border-outline-variant pb-4">
                 {(["from_date", "to_date"] as const).map((key) => (
-                  <label key={key} className="grid gap-1 text-sm">
-                    <span className="text-xs text-on-surface-variant">
-                      {key === "from_date" ? "From date" : "To date"}
-                    </span>
+                  <MobileFieldLabel key={key} className="grid gap-1 text-sm" label={key === "from_date" ? "From date" : "To date"}>
                     <input
                       type="date"
                       className={field}
                       value={filters[key]}
                       onChange={(e) => update(key, e.target.value)}
                     />
-                  </label>
+                  </MobileFieldLabel>
                 ))}
               </div>
               {dialog === "filters" ? (
@@ -542,12 +540,11 @@ export function SubmittedInvoiceHistory({
                       ["sale_type", "Sale type", ["Cash Sale", "Credit Sale"]],
                     ] as const
                   ).filter(([key]) => documentType !== "Draft Invoice" && !(isOrder && key === "sale_type") && !(isDraft && key === "payment_mode")).map(([key, label, options]) => (
-                    <label
+                    <MobileFieldLabel
                       key={key}
                       className="grid grid-cols-[1fr_1fr] items-center gap-3 text-sm"
-                    >
-                      {label}
-                      <select
+                     label={<> {label} </>}>
+                    <select
                         className={field}
                         value={filters[key]}
                         onChange={(e) => update(key, e.target.value)}
@@ -557,7 +554,7 @@ export function SubmittedInvoiceHistory({
                           <option key={option}>{option}</option>
                         ))}
                       </select>
-                    </label>
+                    </MobileFieldLabel>
                   ))}
                   {filters.invoice || filters.customer ? (
                     <p className="text-sm">
