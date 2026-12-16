@@ -168,6 +168,11 @@ export function InvoicesPage({
     posProfile && (tab === "history" || tab === "orders" || tab === "draft-orders")
       ? ["vunapos_invoice_history", posProfile, tab, filters, start, currentShiftAvailable]
       : null,
+    {
+      // Reuse recent requests when switching tabs; keep focus/reconnect refreshes.
+      dedupingInterval: 30_000,
+      focusThrottleInterval: 30_000,
+    },
   );
   let history: History | null = null;
   let error = call.error?.message || "";
