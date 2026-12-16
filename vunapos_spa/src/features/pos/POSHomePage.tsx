@@ -1141,7 +1141,7 @@ export function POSHomePage({
             heldLoading={cartIsHeldLoading}
             onBack={() => setActivePage("Home")}
             onRestoreHeld={handleRestoreHeld}
-            onCheckoutHeld={(invoice) => void handleRestoreHeld(invoice, true)}
+            onCheckoutHeld={(invoice) => handleRestoreHeld(invoice, true)}
           />
         )
       ) : activePage === "Payments" ? (

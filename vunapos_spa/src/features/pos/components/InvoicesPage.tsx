@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Pencil, ShoppingCart } from "lucide-react";
+import { ChevronLeft, ChevronRight, LoaderCircle, Pencil, ShoppingCart } from "lucide-react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
@@ -20,8 +20,8 @@ type Props = {
   heldLoading: boolean;
   currentShiftAvailable?: boolean;
   onBack: () => void;
-  onRestoreHeld?: (invoice: HeldInvoiceDTO) => void;
-  onCheckoutHeld?: (invoice: HeldInvoiceDTO) => void;
+  onRestoreHeld?: (invoice: HeldInvoiceDTO) => void | Promise<void>;
+  onCheckoutHeld?: (invoice: HeldInvoiceDTO) => void | Promise<void>;
 };
 export type Filters = {
   search?: string;
@@ -123,6 +123,19 @@ export function InvoicesPage({
   const [start, setStart] = useState(0);
   const [searchVisible, setSearchVisible] = useState(true);
   const lastScroll = useRef(0);
+  const [openingDraft, setOpeningDraft] = useState<string | null>(null);
+  const openingRef = useRef(false);
+  const openDraft = async (invoice: HeldInvoiceDTO, checkout: boolean) => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpeningDraft(invoice.name);
+    try {
+      await (checkout ? onCheckoutHeld?.(invoice) : onRestoreHeld?.(invoice));
+    } finally {
+      openingRef.current = false;
+      setOpeningDraft(null);
+    }
+  };
   const selectTab = (next: InvoiceTab) => {
     setSearchVisible(true);
     setTab(next);
@@ -291,8 +304,8 @@ export function InvoicesPage({
             renderActions={row => {
               const invoice = filteredHeldInvoices.find(item => item.name === row.name)!;
               return <div className="flex justify-end gap-2">
-                {onRestoreHeld ? <Button variant="ghost" className="gap-2 max-lg:w-11 max-lg:p-0 max-md:bg-transparent" aria-label={`Edit ${invoice.name}`} title="Edit" onClick={() => onRestoreHeld(invoice)}><Pencil size={18}/><span className="hidden lg:inline">Edit</span></Button> : null}
-                {onCheckoutHeld ? <Button variant="tonal" className="gap-2 max-lg:w-11 max-lg:p-0" aria-label={`Checkout ${invoice.name}`} title="Checkout" onClick={() => onCheckoutHeld(invoice)}><ShoppingCart size={18}/><span className="hidden lg:inline">Checkout</span></Button> : null}
+                {onRestoreHeld ? <Button disabled={!!openingDraft} aria-busy={openingDraft === invoice.name} variant="ghost" className="gap-2 max-lg:w-11 max-lg:p-0 max-md:bg-transparent" aria-label={openingDraft === invoice.name ? `Opening ${invoice.name}` : `Edit ${invoice.name}`} title={openingDraft === invoice.name ? "Opening…" : "Edit"} onClick={() => void openDraft(invoice, false)}>{openingDraft === invoice.name ? <LoaderCircle size={18} className="animate-spin"/> : <Pencil size={18}/>}<span className="hidden lg:inline">{openingDraft === invoice.name ? "Opening…" : "Edit"}</span></Button> : null}
+                {onCheckoutHeld ? <Button disabled={!!openingDraft} variant="tonal" className="gap-2 max-lg:w-11 max-lg:p-0" aria-label={`Checkout ${invoice.name}`} title="Checkout" onClick={() => void openDraft(invoice, true)}><ShoppingCart size={18}/><span className="hidden lg:inline">Checkout</span></Button> : null}
               </div>;
             }}
           />
