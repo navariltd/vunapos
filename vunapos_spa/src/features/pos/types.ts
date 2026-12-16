@@ -527,6 +527,9 @@ export type HeldInvoiceDTO = {
 };
 
 export type PaymentInput = {
+	transaction_reference?: string;
+	transaction_date?: string;
+	ke_payment_request?: string;
 	mode_of_payment: string;
 	amount: number;
 	gateway_payment_link?: string;

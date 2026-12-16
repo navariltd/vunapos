@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { getInvoiceFromPath, getInvoiceDoctypeFromPath, useNavigationStore } from "../../lib/stores/navigationStore";
 import { NavigationMenu } from "./MobileNavigation";
 
 import { Header, type OrderType } from "./Header";
@@ -43,9 +44,11 @@ export function AppShell({
   salespersonLocked,
   onLockSalesperson,
 }: AppShellProps) {
+  const path = useNavigationStore(state => state.currentPath);
+  const invoiceFocused = !!getInvoiceFromPath(path) && getInvoiceDoctypeFromPath(path) !== "Sales Order";
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
-      <Header
+      <div className={invoiceFocused ? "hidden lg:block" : undefined}><Header
         heldCount={heldCount} onOpenHeld={onOpenHeld}
         actions={headerActions}
         navigationMenu={<NavigationMenu features={features} mode={mode} onLock={salespersonPinEnabled && salesperson ? onLockSalesperson : undefined}/>}
@@ -56,7 +59,7 @@ export function AppShell({
         salespersonPinEnabled={salespersonPinEnabled}
         salespersonLocked={salespersonLocked}
         onLockSalesperson={onLockSalesperson}
-      />
+      /></div>
       {kitchenPrintWorker}
       <div className="flex min-h-0 flex-1">
         <Sidebar
@@ -66,7 +69,7 @@ export function AppShell({
           posProfile={posProfile}
           warehouse={warehouse}
         />
-        <BottomNav features={features} mode={mode} />
+        {!invoiceFocused && <BottomNav features={features} mode={mode} />}
         <main className="min-h-0 min-w-0 flex-1 bg-surface p-0">
           {children}
         </main>

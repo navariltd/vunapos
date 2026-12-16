@@ -23,8 +23,9 @@ import { applyWorkflowAction, unwrapVunaResponse, vunaMethods } from "../../../s
 import type { CustomerDTO, InvoiceDTO } from "../types";
 import { statusBadgeClass } from "../utils";
 import { useBootstrapData } from "../hooks/useBootstrapData";
+import { InvoiceDocumentView } from "./InvoiceDocumentView";
 
-type Details = InvoiceDTO & {
+export type Details = InvoiceDTO & {
   currency?: string;
   posting_time?: string;
   due_date?: string;
@@ -240,7 +241,14 @@ export function InvoiceDetailsPage({
     );
   const total = details.totals.rounded_total || details.totals.grand_total || 0;
   return (
-    <section className="min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
+    <section className={details.doctype === "Sales Order" ? "min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4" : "flex min-h-0 flex-1 flex-col overflow-hidden border-t border-outline-variant bg-surface"}>
+      {details.doctype !== "Sales Order" ? <InvoiceDocumentView
+        details={details} print={() => void printReceipt()} printing={Boolean(printCall.loading)} printDisabled={profileLoading}
+        allowReturn={allowReturns && details.docstatus === 1 && !details.is_return} returnDisabled={!isOnline}
+        onReturn={openReturn} onEdit={onEdit} onCheckout={onCheckout} onStartSale={onStartSale}
+        error={workflowError} allowPayments={bootstrap?.allow_customer_payments !== false}
+        workflow={workflowActions.length ? <div className="relative"><Button variant="outline" disabled={workflowActionCall.loading} onClick={() => setActionsOpen(!actionsOpen)} aria-expanded={actionsOpen}>Actions <ChevronDown className="ml-2 size-4"/></Button>{actionsOpen && <div className="absolute bottom-full right-0 z-30 mb-2 min-w-52 rounded-lg border border-outline-variant bg-surface p-2 shadow-lg">{workflowActions.map(transition => <Button key={transition.action} variant="ghost" className="w-full justify-start" disabled={workflowActionCall.loading} onClick={() => {setActionsOpen(false); void runWorkflowAction(transition.action);}}>{transition.action}</Button>)}</div>}</div> : null}
+      /> : <>
       <div className="mx-auto flex max-w-6xl flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex gap-3">
@@ -597,6 +605,7 @@ export function InvoiceDetailsPage({
           </Card>
         </div>
       </div>
+      </>}
       {returnOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-surface p-5 shadow-xl">
