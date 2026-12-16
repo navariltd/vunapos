@@ -1,3 +1,4 @@
+import { useUiFeedbackStore } from "../stores/uiFeedbackStore";
 import { useState } from "react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
@@ -26,7 +27,7 @@ const inputClass =
 
 export function ShiftCashActions(props: Props) {
   const [action, setAction] = useState<"drop" | "deposit" | null>(null);
-  const [message, setMessage] = useState("");
+  const showToast = useUiFeedbackStore(state => state.showToast);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
@@ -45,22 +46,17 @@ export function ShiftCashActions(props: Props) {
           Record bank deposit
         </Button>
       )}
-      {message && (
-        <p role="status" className="text-sm">
-          {message}
-        </p>
-      )}
       {action && (
         <MovementDialog
           {...props}
           action={action}
           cancel={() => setAction(null)}
           done={(name) => {
-            setMessage(
+            showToast({ type: "info", message:
               action === "drop"
                 ? `Cash drop recorded: ${name}`
                 : `Bank deposit recorded: ${name}`
-            );
+            });
             setAction(null);
             props.refresh();
           }}
