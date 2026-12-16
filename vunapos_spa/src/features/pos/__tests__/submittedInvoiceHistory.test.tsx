@@ -145,9 +145,21 @@ describe("submitted history", () => {
       select.value = "Paid";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Apply")!.click());
     expect(update).toHaveBeenCalledWith("status", "Paid");
+    await click('[aria-label="Filters (1)"]');
     await click('[aria-label="Close dialog"]');
     expect(container.querySelector("dialog")).toBeNull();
+  });
+  it("discards draft filters when dismissed", async () => {
+    await click('[aria-label="Filters (1)"]');
+    const select = container.querySelector("select")!;
+    await act(async () => { select.value = "Paid"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click('[aria-label="Close dialog"]');
+    expect(update).not.toHaveBeenCalled();
+    await click('[aria-label="Filters (1)"]');
+    expect(container.querySelector("select")!.value).toBe("");
   });
   it("dismisses the desktop popover on outside tap and Escape", async () => {
     await click('[aria-label="Filters (1)"]');

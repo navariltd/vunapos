@@ -135,7 +135,7 @@ export function HistoryDialog({
             className="ml-auto min-h-11 px-2 text-xs text-on-surface-variant hover:text-primary"
             onClick={onClear}
           >
-            Clear all
+            Clear
           </button>
         ) : null}
         <button aria-label="Close dialog" className="p-3" onClick={onClose}>
@@ -150,7 +150,6 @@ export function HistoryDialog({
 export function SubmittedInvoiceHistory({
   filters,
   update,
-  clearFilters,
   paymentModes,
   currentShiftAvailable,
   history,
@@ -186,6 +185,9 @@ export function SubmittedInvoiceHistory({
   const [dialog, setDialog] = useState<"filters" | "dates" | "summary" | null>(
     null,
   );
+  const [draft, setDraft] = useState(filters);
+  const updateDraft = (key: keyof Filters, value: string) => setDraft(current => ({ ...current, [key]: value }));
+  const openDialog = (kind: "filters" | "dates") => { setDraft(filters); setDialog(kind); };
   const [query, setQuery] = useState(filters.search || "");
   const filterAnchor = useRef<HTMLButtonElement>(null);
   const dateAnchor = useRef<HTMLButtonElement>(null);
@@ -256,7 +258,7 @@ export function SubmittedInvoiceHistory({
         <button
           ref={dateAnchor}
           className={`${field} hidden items-center gap-2 sm:flex`}
-          onClick={() => setDialog("dates")}
+          onClick={() => openDialog("dates")}
         >
           <CalendarDays size={16} />
           Date range{filters.from_date || filters.to_date ? " · 1" : ""}
@@ -268,7 +270,7 @@ export function SubmittedInvoiceHistory({
           aria-expanded={dialog === "filters"}
           aria-haspopup="dialog"
           onClick={() =>
-            setDialog((current) => (current === "filters" ? null : "filters"))
+            openDialog("filters")
           }
         >
           <SlidersHorizontal size={16} />
@@ -454,12 +456,10 @@ export function SubmittedInvoiceHistory({
               ? undefined
               : () => {
                   if (dialog === "dates") {
-                    update("from_date", "");
-                    update("to_date", "");
+                    updateDraft("from_date", "");
+                    updateDraft("to_date", "");
                   } else {
-                    clearFilters();
-                    update("current_shift", "0");
-                    setQuery("");
+                    setDraft(current => Object.fromEntries(Object.keys(current).map(key => [key, key === "current_shift" ? "0" : ""])) as Filters);
                   }
                 }
           }
@@ -494,9 +494,9 @@ export function SubmittedInvoiceHistory({
                     type="checkbox"
                     role="switch"
                     className="peer sr-only"
-                    checked={filters.current_shift === "1"}
+                    checked={draft.current_shift === "1"}
                     onChange={(e) =>
-                      update("current_shift", e.target.checked ? "1" : "0")
+                      updateDraft("current_shift", e.target.checked ? "1" : "0")
                     }
                   />
                   <span aria-hidden="true" className="h-5 w-9 rounded-full bg-surface-container-high transition-colors peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary" />
@@ -510,8 +510,8 @@ export function SubmittedInvoiceHistory({
                     <input
                       type="date"
                       className={field}
-                      value={filters[key]}
-                      onChange={(e) => update(key, e.target.value)}
+                      value={draft[key]}
+                      onChange={(e) => updateDraft(key, e.target.value)}
                     />
                   </MobileFieldLabel>
                 ))}
@@ -546,8 +546,8 @@ export function SubmittedInvoiceHistory({
                      label={<> {label} </>}>
                     <select
                         className={field}
-                        value={filters[key]}
-                        onChange={(e) => update(key, e.target.value)}
+                        value={draft[key]}
+                        onChange={(e) => updateDraft(key, e.target.value)}
                       >
                         <option value="">All</option>
                         {options.map((option) => (
@@ -556,19 +556,20 @@ export function SubmittedInvoiceHistory({
                       </select>
                     </MobileFieldLabel>
                   ))}
-                  {filters.invoice || filters.customer ? (
+                  {draft.invoice || draft.customer ? (
                     <p className="text-sm">
                       Saved filters:{" "}
-                      {[filters.invoice, filters.customer]
+                      {[draft.invoice, draft.customer]
                         .filter(Boolean)
                         .join(" · ")}
                     </p>
                   ) : null}
                 </>
               ) : null}
+              {draft.from_date && draft.to_date && draft.from_date > draft.to_date ? <p role="alert" className="text-sm text-error">From date must be on or before To date.</p> : null}
               <div className="border-t border-outline-variant pt-3">
-                <Button className="w-full" onClick={closeDialog}>
-                  Done
+                <Button className="w-full" disabled={!!(draft.from_date && draft.to_date && draft.from_date > draft.to_date)} onClick={() => { for (const key of Object.keys(draft) as (keyof Filters)[]) { if (draft[key] !== filters[key]) update(key, draft[key] || ""); } setQuery(draft.search || ""); closeDialog(); }}>
+                  Apply
                 </Button>
               </div>
             </div>
