@@ -1,11 +1,13 @@
+import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
 import { MobileFieldLabel } from "../../components/ui/MobileFieldLabel";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import {
   CreditCard,
   CalendarDays,
   SlidersHorizontal,
   ChevronDown,
+  Pencil,
 } from "lucide-react";
 
 import { HistoryDialog } from "../pos/components/SubmittedInvoiceHistory";
@@ -13,7 +15,7 @@ import { GatewayDialogFrame, GatewayMethodTabs, GatewayInteractionPanel, gateway
 import { Sheet } from "../../components/ui/Sheet";
 import { statusBadgeClass } from "../pos/utils";
 import { Button } from "../../components/ui/Button";
-import { navigateToPosPage } from "../../lib/stores/navigationStore";
+import { navigateToInvoice, navigateToPosPage } from "../../lib/stores/navigationStore";
 import { unwrapVunaResponse, vunaMethods } from "../../services/vunaApi";
 import { CustomerSelector } from "../pos/components/CustomerSelector";
 import { ShiftMoneyInput } from "../pos/components/ShiftFrame";
@@ -36,6 +38,7 @@ type Props = {
 };
 type Candidate = {
   name: string;
+  reference_no?: string | null;
   posting_date: string;
   amount: number;
   currency?: string;
@@ -174,7 +177,8 @@ export function PaymentsPage({
   );
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const showToast = useUiFeedbackStore(state => state.showToast);
   const idempotencyKey = useRef(crypto.randomUUID());
   const [gatewayPhone, setGatewayPhone] = useState("");
   const [gatewayReference, setGatewayReference] = useState("");
@@ -200,11 +204,17 @@ export function PaymentsPage({
   function changeReconciliationCustomer(value: CustomerDTO | null) {
     if (value?.customer === reconcileParty?.customer) return;
     setReconcileParty(value);
+    setExpandedLists({ payments: true, invoices: true });
     setSelectedPayments([]);
     setSelectedInvoices([]);
     invalidateAllocation();
   }
   const [allocationPreview, setAllocationPreview] = useState<Allocation[]>([]);
+  const [expandedLists, setExpandedLists] = useState({ payments: true, invoices: true });
+  const allocationReviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (allocationPreview.length) allocationReviewRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" });
+  }, [allocationPreview]);
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(
     readPaymentHistoryFilters,
   );
@@ -228,7 +238,7 @@ export function PaymentsPage({
     vunaMethods.getCustomerDetails,
     { pos_profile: posProfile, customer: receiveCustomer },
     allowReceive && posProfile && receiveCustomer && isOnline
-      ? ["vunapos_payment_customer", posProfile, receiveCustomer, message]
+      ? ["vunapos_payment_customer", posProfile, receiveCustomer, refreshVersion]
       : null,
   );
   const candidatesCall = useFrappeGetCall<unknown>(
@@ -239,7 +249,7 @@ export function PaymentsPage({
           "vunapos_native_reconciliation",
           posProfile,
           reconcileCustomer,
-          message,
+          refreshVersion,
         ]
       : null,
   );
@@ -247,7 +257,7 @@ export function PaymentsPage({
     vunaMethods.getPaymentHistory,
     { pos_profile: posProfile, ...historyFilters },
     allowHistory && posProfile && isOnline && activeTab === "history"
-      ? ["vunapos_payment_history", posProfile, historyFilters, message]
+      ? ["vunapos_payment_history", posProfile, historyFilters, refreshVersion]
       : null,
   );
   let details: CustomerDetailsDTO | null = null;
@@ -328,7 +338,6 @@ export function PaymentsPage({
 
   async function receive() {
     setError(null);
-    setMessage(null);
     if (paymentFor === "invoice" && !invoice) {
       setError("Select an invoice before receiving payment.");
       return;
@@ -380,7 +389,8 @@ export function PaymentsPage({
         gateway_payment_link: isGatewayMode ? gatewayLink?.name : undefined,
       });
       const created = unwrapVunaResponse<{ name: string }>(response);
-      setMessage(`Payment Entry ${created.name} was submitted successfully.`);
+      showToast({ type: "info", message: `Payment Entry ${created.name} was submitted successfully.` });
+      setRefreshVersion(version => version + 1);
       idempotencyKey.current = crypto.randomUUID();
       setAmount("");
       setInvoice("");
@@ -391,14 +401,13 @@ export function PaymentsPage({
       clearGatewayState();
       await detailsCall.mutate();
     } catch (err) {
-      setError(errorText(err));
+      showToast({ type: "error", message: errorText(err) });
     }
   }
 
   async function allocate() {
     const version = selectionVersion.current;
     setError(null);
-    setMessage(null);
     setAllocationPreview([]);
     if (!allowReconciliation) {
       setError("Payment reconciliation is disabled for this POS Profile.");
@@ -424,10 +433,12 @@ export function PaymentsPage({
       const preview = unwrapVunaResponse<{ allocations: Allocation[] }>(
         response,
       );
-      if (version === selectionVersion.current)
+      if (version === selectionVersion.current) {
         setAllocationPreview(preview.allocations);
+        if (preview.allocations.length) setExpandedLists({ payments: false, invoices: false });
+      }
     } catch (err) {
-      setError(errorText(err));
+      showToast({ type: "error", message: errorText(err) });
     }
   }
 
@@ -444,7 +455,6 @@ export function PaymentsPage({
 
   async function reconcile() {
     setError(null);
-    setMessage(null);
     if (!allowReconciliation) {
       setError("Payment reconciliation is disabled for this POS Profile.");
       return;
@@ -461,15 +471,15 @@ export function PaymentsPage({
         invoices: JSON.stringify(selectedInvoices),
       });
       const result = unwrapVunaResponse<{ allocated_amount: number }>(response);
-      setMessage(
-        `Reconciled ${money(result.allocated_amount, currency)} successfully.`,
-      );
+      showToast({ type: "info", message: `Reconciled ${money(result.allocated_amount, currency)} successfully.` });
+      setRefreshVersion(version => version + 1);
       setSelectedPayments([]);
       setSelectedInvoices([]);
       setAllocationPreview([]);
+      setExpandedLists({ payments: true, invoices: true });
       await candidatesCall.mutate();
     } catch (err) {
-      setError(errorText(err));
+      showToast({ type: "error", message: errorText(err) });
     }
   }
 
@@ -477,9 +487,9 @@ export function PaymentsPage({
     <section className="retail-theme flex min-h-0 flex-1 flex-col overflow-hidden border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
       <div
         data-testid="payments-scroll-content"
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto pr-1"
       >
-        <div className="mx-auto flex max-w-5xl flex-col gap-4">
+        <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4">
           <div className="hidden items-center justify-between gap-3 md:flex">
             <div>
               <h2 className="text-lg font-semibold">Payments</h2>
@@ -489,7 +499,7 @@ export function PaymentsPage({
             </Button>
           </div>
           {availableTabs.length ? (
-            <div className="flex border-b border-outline-variant">
+            <div aria-label="Payments tabs" className="sticky top-0 z-20 flex shrink-0 border-b border-outline-variant bg-surface">
               {allowReceive ? (
                 <Tab
                   active={activeTab === "receive"}
@@ -522,9 +532,8 @@ export function PaymentsPage({
             </Notice>
           ) : null}
           {error || loadError ? (
-            <Notice error>{error || loadError}</Notice>
+            <Notice error><div className="flex items-start justify-between gap-3"><span>{error || loadError}</span>{error && <button aria-label="Dismiss payment error" className="min-h-11 min-w-11" onClick={() => setError(null)}>×</button>}</div></Notice>
           ) : null}
-          {message ? <Notice>{message}</Notice> : null}
           {!availableTabs.length ? (
             <Notice error>
               All customer payment operations are disabled for this POS Profile.
@@ -771,10 +780,10 @@ export function PaymentsPage({
               </details>
             </div>
           ) : activeTab === "reconcile" && allowReconciliation ? (
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-3 md:space-y-4">
               <fieldset
                 disabled={reconcileCall.loading}
-                className="w-full max-w-lg"
+                className="min-w-0 w-full max-w-lg"
               >
                 <CustomerSelector
                   posProfile={posProfile}
@@ -790,6 +799,8 @@ export function PaymentsPage({
                   disabled={reconcileCall.loading}
                   key={"payments:" + reconcileCustomer}
                   title="Unallocated payments"
+                  expanded={expandedLists.payments}
+                  onToggle={() => setExpandedLists((current) => ({ ...current, payments: !current.payments }))}
                   empty="No unallocated payments for this customer."
                   rows={candidates.payments}
                   selected={selectedPayments}
@@ -803,6 +814,8 @@ export function PaymentsPage({
                   disabled={reconcileCall.loading}
                   key={"invoices:" + reconcileCustomer}
                   title="Outstanding invoices"
+                  expanded={expandedLists.invoices}
+                  onToggle={() => setExpandedLists((current) => ({ ...current, invoices: !current.invoices }))}
                   empty="No outstanding invoices for this customer."
                   rows={candidates.invoices}
                   selected={selectedInvoices}
@@ -813,7 +826,7 @@ export function PaymentsPage({
                   invoices
                 />
               </div>
-              <div className="flex justify-end">
+              <div className={allocationPreview.length ? "hidden" : "flex justify-end"}>
                 <Button
                   disabled={
                     !isOnline ||
@@ -824,24 +837,28 @@ export function PaymentsPage({
                   }
                   onClick={allocate}
                 >
-                  {allocateCall.loading ? "Preparing..." : "Preview allocation"}
+                  {allocateCall.loading ? "Allocating..." : "Allocate"}
                 </Button>
               </div>
               {allocationPreview.length ? (
-                <div className="rounded-lg border border-outline-variant">
-                  <div className="bg-surface-container-low px-4 py-3 font-semibold">
-                    Allocation preview
+                <div ref={allocationReviewRef} className="flex scroll-mt-16 flex-col overflow-hidden rounded-lg border border-outline-variant">
+                  <div className="flex items-center justify-between gap-2 px-3 py-1">
+                    <span className="text-sm font-semibold">Review allocation</span>
+                    <button aria-label="Change selection" title="Change selection" className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary" disabled={reconcileCall.loading} onClick={() => {
+                      invalidateAllocation();
+                      setExpandedLists({ payments: true, invoices: true });
+                    }}><Pencil className="size-3.5" aria-hidden="true" /><span className="text-xs">Edit</span></button>
                   </div>
-                  <dl className="grid gap-3 p-4 text-sm sm:grid-cols-2">
+                  <details className="order-2 border-t border-outline-variant px-3">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-xs text-on-surface-variant [&::-webkit-details-marker]:hidden">Balance details<ChevronDown className="size-4 in-open:rotate-180" aria-hidden="true" /></summary>
+                  <dl className="grid gap-2 p-3 text-xs sm:grid-cols-2">
                     {[
-                      ["Selected payments", selectedPaymentAmount],
-                      ["Preview allocation", previewAmount],
                       [
-                        "Unallocated after preview",
+                        "Unallocated after",
                         Math.max(0, selectedPaymentAmount - previewAmount),
                       ],
                       [
-                        "Outstanding after preview",
+                        "Outstanding after",
                         Math.max(0, selectedInvoiceAmount - previewAmount),
                       ],
                     ].map(([label, value]) => (
@@ -856,25 +873,27 @@ export function PaymentsPage({
                       </div>
                     ))}
                   </dl>
-                  <div className="hidden overflow-x-auto md:block">
+                  <dl className="space-y-2 px-3 pb-3 text-xs">
+                    {[...new Map(allocationPreview.map(row => [row.invoice, row])).values()].map(row => (
+                      <div key={row.invoice} className="flex flex-wrap justify-between gap-2">
+                        <dt className="min-w-0 break-words text-on-surface-variant">{row.invoice} · Outstanding</dt>
+                        <dd className="tabular-nums">{row.outstanding_amount == null ? "—" : money(row.outstanding_amount, row.currency || currency)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  </details>
+                  <div className="min-w-0 overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Allocation table">
                     <table
                       aria-label="Allocation preview"
-                      className="w-full whitespace-nowrap text-left text-sm"
+                      className="w-full min-w-[520px] whitespace-nowrap text-left text-sm"
                     >
                       <thead className="border-t border-outline-variant text-xs text-on-surface-variant">
                         <tr>
                           <th scope="col" className="px-4 py-2">
-                            Reference Name
+                            Payment
                           </th>
                           <th scope="col" className="px-4 py-2">
-                            Invoice No.
-                          </th>
-                          <th
-                            scope="col"
-                            className="px-4 py-2 text-right"
-                            title="Invoice balance before this reconciliation"
-                          >
-                            Outstanding
+                            Invoice
                           </th>
                           <th scope="col" className="px-4 py-2 text-right">
                             Allocated
@@ -889,14 +908,6 @@ export function PaymentsPage({
                           >
                             <td className="px-4 py-3">{row.payment_entry}</td>
                             <td className="px-4 py-3">{row.invoice}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">
-                              {row.outstanding_amount == null
-                                ? "—"
-                                : money(
-                                    row.outstanding_amount,
-                                    row.currency || currency,
-                                  )}
-                            </td>
                             <td className="px-4 py-3 text-right font-semibold tabular-nums">
                               {money(
                                 row.allocated_amount,
@@ -908,40 +919,9 @@ export function PaymentsPage({
                       </tbody>
                     </table>
                   </div>
-                  <div className="divide-y divide-outline-variant md:hidden">
-                    {allocationPreview.map((row, i) => (
-                      <div key={i} className="space-y-2 p-4 text-sm">
-                        <p className="break-all">
-                          {row.payment_entry} → {row.invoice}
-                        </p>
-                        <p className="text-on-surface-variant">
-                          Outstanding{" "}
-                          {row.outstanding_amount == null
-                            ? "—"
-                            : money(
-                                row.outstanding_amount,
-                                row.currency || currency,
-                              )}
-                        </p>
-                        <p className="text-right font-semibold tabular-nums">
-                          Allocated{" "}
-                          {money(
-                            row.allocated_amount,
-                            row.currency || currency,
-                          )}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap justify-end gap-2 border-t border-outline-variant p-4">
+                  <div className="order-3 flex justify-end border-t border-outline-variant p-3">
                     <Button
-                      variant="ghost"
-                      disabled={reconcileCall.loading}
-                      onClick={invalidateAllocation}
-                    >
-                      Change selection
-                    </Button>
-                    <Button
+                      className="w-full md:w-auto"
                       disabled={!isOnline || reconcileCall.loading}
                       onClick={reconcile}
                     >
@@ -1206,11 +1186,14 @@ function PaymentHistory({
   loading: boolean;
 }) {
   const [panel, setPanel] = useState<"filters" | "dates" | null>(null);
+  const [draft, setDraft] = useState(filters);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const openPanel = (value: "filters" | "dates") => { setDraft(filters); setPanel(value); };
   const [selected, setSelected] = useState<string | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const dateAnchor = useRef<HTMLButtonElement>(null);
   const update = (field: keyof HistoryFilters, value: string) =>
-    setFilters({ ...filters, [field]: value });
+    setDraft(current => ({ ...current, [field]: value }));
   const record = rows.find((row) => row.name === selected);
   const badge = (row: PaymentHistoryRow) => (
     <span
@@ -1226,7 +1209,7 @@ function PaymentHistory({
           className={fieldClass}
           type="date"
           aria-label="From date"
-          value={filters.from_date}
+          value={draft.from_date}
           onChange={(event) => update("from_date", event.target.value)}
         />
       </MobileFieldLabel>
@@ -1235,7 +1218,7 @@ function PaymentHistory({
           className={fieldClass}
           type="date"
           aria-label="To date"
-          value={filters.to_date}
+          value={draft.to_date}
           onChange={(event) => update("to_date", event.target.value)}
         />
       </MobileFieldLabel>
@@ -1249,12 +1232,12 @@ function PaymentHistory({
           aria-label="Customer ID"
           placeholder="Search by customer ID…"
           value={filters.customer}
-          onChange={(event) => update("customer", event.target.value)}
+          onChange={(event) => setFilters({ ...filters, customer: event.target.value })}
         />
         <button
           ref={dateAnchor}
           className="hidden min-h-11 items-center gap-2 rounded-lg border border-outline-variant px-3 text-sm sm:flex"
-          onClick={() => setPanel("dates")}
+          onClick={() => openPanel("dates")}
         >
           <CalendarDays size={16} />
           Date range
@@ -1263,7 +1246,7 @@ function PaymentHistory({
           ref={anchor}
           className="flex min-h-11 items-center gap-2 rounded-lg border border-outline-variant px-3 text-sm"
           aria-label="Payment filters"
-          onClick={() => setPanel("filters")}
+          onClick={() => openPanel("filters")}
         >
           <SlidersHorizontal size={16} />
           <span className="hidden sm:inline">Filters</span>
@@ -1274,8 +1257,8 @@ function PaymentHistory({
         <HistoryDialog
           title={panel === "dates" ? "Date range" : "Filters"}
           anchor={panel === "dates" ? dateAnchor : anchor}
-          onClose={() => setPanel(null)}
-          onClear={() => setFilters(EMPTY_HISTORY_FILTERS)}
+          onClose={closePanel}
+          onClear={() => setDraft(panel === "dates" ? { ...draft, from_date: "", to_date: "" } : EMPTY_HISTORY_FILTERS)}
         >
           <div className="space-y-4">
             {dates}
@@ -1284,7 +1267,7 @@ function PaymentHistory({
                 <MobileFieldLabel className="block text-sm" label={<> Payment mode </>}>
                 <select
                     className={fieldClass}
-                    value={filters.mode_of_payment}
+                    value={draft.mode_of_payment}
                     onChange={(event) =>
                       update("mode_of_payment", event.target.value)
                     }
@@ -1301,7 +1284,7 @@ function PaymentHistory({
                 <input
                     className={fieldClass}
                     placeholder="External reference"
-                    value={filters.reference}
+                    value={draft.reference}
                     onChange={(event) =>
                       update("reference", event.target.value)
                     }
@@ -1310,7 +1293,7 @@ function PaymentHistory({
                 <MobileFieldLabel className="block text-sm" label={<> Status </>}>
                 <select
                     className={fieldClass}
-                    value={filters.status}
+                    value={draft.status}
                     onChange={(event) => update("status", event.target.value)}
                   >
                     <option value="">All statuses</option>
@@ -1322,14 +1305,15 @@ function PaymentHistory({
                 <input
                     className={fieldClass}
                     placeholder="Cashier email"
-                    value={filters.cashier}
+                    value={draft.cashier}
                     onChange={(event) => update("cashier", event.target.value)}
                   />
                 </MobileFieldLabel>
               </>
             )}
-            <Button className="w-full" onClick={() => setPanel(null)}>
-              Done
+            {draft.from_date && draft.to_date && draft.from_date > draft.to_date ? <p role="alert" className="text-sm text-error">From date must be on or before To date.</p> : null}
+            <Button className="w-full" disabled={!!(draft.from_date && draft.to_date && draft.from_date > draft.to_date)} onClick={() => { setFilters(draft); setPanel(null); }}>
+              Apply
             </Button>
           </div>
         </HistoryDialog>
@@ -1453,8 +1437,14 @@ function PaymentHistory({
                 <a
                   key={ref.reference_name}
                   className="block break-all text-sm text-primary"
-                  href={`/app/${ref.reference_doctype.toLowerCase().replaceAll(" ", "-")}/${encodeURIComponent(ref.reference_name)}`}
-                  target="_blank"
+                  href={["Sales Invoice", "POS Invoice", "Sales Order"].includes(ref.reference_doctype) ? `/vunapos/invoices/${ref.reference_doctype === "Sales Order" ? "order/" : ""}${encodeURIComponent(ref.reference_name)}` : `/app/${ref.reference_doctype.toLowerCase().replaceAll(" ", "-")}/${encodeURIComponent(ref.reference_name)}`}
+                  onClick={event => {
+                    if (["Sales Invoice", "POS Invoice", "Sales Order"].includes(ref.reference_doctype) && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                      event.preventDefault();
+                      navigateToInvoice(ref.reference_name, ref.reference_doctype);
+                    }
+                  }}
+                  target={["Sales Invoice", "POS Invoice", "Sales Order"].includes(ref.reference_doctype) ? undefined : "_blank"}
                   rel="noreferrer"
                 >
                   {ref.reference_name} · {money(ref.allocated_amount, currency)}
@@ -1494,6 +1484,8 @@ function PaymentHistory({
 
 function SelectionList({
   title,
+  expanded,
+  onToggle,
   empty,
   rows,
   selected,
@@ -1503,6 +1495,8 @@ function SelectionList({
   disabled = false,
 }: {
   title: string;
+  expanded: boolean;
+  onToggle: () => void;
   empty: string;
   rows: Candidate[];
   selected: string[];
@@ -1512,15 +1506,27 @@ function SelectionList({
   disabled?: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState(true);
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [applied, setApplied] = useState({ query: "", fromDate: "", toDate: "" });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterAnchor = useRef<HTMLButtonElement>(null);
+  const closeFilters = useCallback(() => setFiltersOpen(false), []);
+  const filterCount = Number(Boolean(applied.query.trim())) + Number(Boolean(applied.fromDate || applied.toDate));
+  const invalidDates = Boolean(fromDate && toDate && fromDate > toDate);
   const selectedTotal = rows
     .filter((row) => selected.includes(row.name))
     .reduce(
       (sum, row) => sum + (invoices ? row.outstanding_amount || 0 : row.amount),
       0,
     );
-  const term = query.trim().toLowerCase();
-  const visible = rows.filter((row) => row.name.toLowerCase().includes(term));
+  const term = applied.query.trim().toLowerCase();
+  const visible = rows.filter((row) => {
+    const date = row.posting_date?.slice(0, 10);
+    return (row.name.toLowerCase().includes(term) || (!invoices && (row.reference_no || "").toLowerCase().includes(term)))
+      && (!applied.fromDate || Boolean(date && date >= applied.fromDate))
+      && (!applied.toDate || Boolean(date && date <= applied.toDate));
+  });
   const visibleNames = new Set(visible.map((row) => row.name));
   const picked = selected.filter((name) => visibleNames.has(name)).length;
   const all = picked > 0 && picked === visibleNames.size;
@@ -1529,32 +1535,51 @@ function SelectionList({
     ? "Search by invoice number"
     : "Search by payment number";
   return (
-    <div>
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
       <button
-        className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 text-left"
-        onClick={() => setExpanded(!expanded)}
+        className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 py-1 text-left"
+        onClick={onToggle}
+        aria-label={title}
         aria-expanded={expanded}
       >
-        <span className="font-semibold">{title}</span>
-        <ChevronDown className="size-4 lg:hidden" />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold md:text-base">{title}</span>
+          <span className="block text-xs tabular-nums text-on-surface-variant">
+            {selected.length} selected · {money(selectedTotal, currency || rows[0]?.currency)}
+          </span>
+        </span>
+        <ChevronDown className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
       </button>
-      <p className="mb-2 text-sm tabular-nums">
-        {selected.length} selected ·{" "}
-        {money(selectedTotal, currency || rows[0]?.currency)}
-      </p>
-      <div className={expanded ? "" : "hidden lg:block"}>
-        <input
-          type="search"
-          className={fieldClass}
-          aria-label={searchLabel}
-          placeholder={searchLabel}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="flex items-center justify-between gap-2 py-2 text-sm">
-          <label className="flex items-center gap-2">
+      <button ref={filterAnchor} aria-label={`Filter ${noun}`} title={`Filter ${noun}`} aria-expanded={filtersOpen} onClick={() => { setQuery(applied.query); setFromDate(applied.fromDate); setToDate(applied.toDate); setFiltersOpen(true); }}
+        className={`flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md border border-outline-variant ${filterCount ? "bg-primary/10 text-primary" : "text-on-surface-variant"}`}>
+        <SlidersHorizontal className="size-4" aria-hidden="true" />
+        {filterCount > 0 && <span className="text-xs">{filterCount}</span>}
+      </button>
+      </div>
+      {filtersOpen && (
+        <HistoryDialog title={`Filter ${noun}`} anchor={filterAnchor} onClose={closeFilters} onClear={() => { setQuery(""); setFromDate(""); setToDate(""); }}>
+          <div className="space-y-4">
+            <MobileFieldLabel label={invoices ? "Invoice no." : "Reference/cheque no."}>
+              <input type="search" className={fieldClass} aria-label={searchLabel} placeholder={invoices ? "Invoice no." : "Payment no. or reference/cheque no."} value={query} onChange={event => setQuery(event.target.value)} />
+            </MobileFieldLabel>
+            <div className="grid grid-cols-2 gap-3">
+              <MobileFieldLabel label="From date"><input type="date" className={fieldClass} aria-label={`From date for ${noun}`} max={toDate || undefined} value={fromDate} onChange={event => setFromDate(event.target.value)} /></MobileFieldLabel>
+              <MobileFieldLabel label="To date"><input type="date" className={fieldClass} aria-label={`To date for ${noun}`} min={fromDate || undefined} value={toDate} onChange={event => setToDate(event.target.value)} /></MobileFieldLabel>
+            </div>
+            {invalidDates && <p role="alert" className="text-sm text-error">From date must be on or before To date.</p>}
+            <p className="text-xs text-on-surface-variant">{visible.length} matching {noun}</p>
+            <Button className="w-full" disabled={invalidDates} onClick={() => { setApplied({ query, fromDate, toDate }); setFiltersOpen(false); }}>Apply</Button>
+          </div>
+        </HistoryDialog>
+      )}
+      <div className={expanded ? "" : "hidden"}>
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <label className="flex min-h-11 items-center gap-2 text-xs md:text-sm">
             <input
               type="checkbox"
+              className="accent-primary"
+              aria-label={`Select all ${filterCount ? "matching " : ""}${noun}`}
               checked={all}
               disabled={disabled || !visible.length}
               ref={(input) => {
@@ -1568,29 +1593,27 @@ function SelectionList({
                 )
               }
             />
-            Select all {term ? "matching " : ""}
-            {noun} ({visible.length})
+            Select
           </label>
-          <span className="text-xs text-on-surface-variant">
-            {selected.length} selected
-          </span>
         </div>
-        <div className="max-h-80 overflow-y-auto rounded-lg border border-outline-variant">
+        <div className="max-h-60 overflow-y-auto overscroll-contain border-y border-outline-variant lg:max-h-80">
           {visible.length ? (
             visible.map((row) => (
               <label
                 key={row.name}
-                className="flex cursor-pointer gap-3 border-t border-outline-variant p-3 first:border-t-0 hover:bg-surface-container-low"
+                className={`flex min-h-11 cursor-pointer items-center gap-3 border-t border-outline-variant px-1 py-2 first:border-t-0 hover:bg-surface-container-low ${selected.includes(row.name) ? "bg-primary-container/20" : ""}`}
               >
                 <input
                   type="checkbox"
+                  className="accent-primary"
                   disabled={disabled}
                   checked={selected.includes(row.name)}
                   onChange={() => toggle(row.name, selected, onChange)}
                 />
-                <span className="text-sm">
-                  <strong>{row.name}</strong>
-                  <span className="block text-xs text-on-surface-variant">
+                <span className="min-w-0 break-words text-sm">
+                  <strong className="font-medium">{row.name}</strong>
+                  {!invoices && row.reference_no && <span className="block text-xs text-on-surface-variant">Ref: {row.reference_no}</span>}
+                  <span className="block text-xs tabular-nums text-on-surface-variant">
                     {formatDate(row.posting_date)} ·{" "}
                     {invoices ? "Outstanding" : "Available"}{" "}
                     {money(

@@ -128,7 +128,7 @@ export function CustomerSelector({
   return (
     <div
       ref={selectorRef}
-      className={`relative ${borderLabel ? "mt-2" : ""}`}
+      className={`relative min-w-0 w-full ${borderLabel ? "mt-2" : ""}`}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) close();
       }}
@@ -213,7 +213,7 @@ export function CustomerSelector({
         {selectedCustomer && onClear ? (
           <button
             type="button"
-            className="flex h-touch w-touch items-center justify-center text-on-surface-variant hover:text-error"
+            className="flex h-touch w-touch shrink-0 items-center justify-center text-on-surface-variant hover:text-error"
             onClick={() => {
               onClear?.();
               setQuery("");
@@ -227,7 +227,7 @@ export function CustomerSelector({
         ) : null}
         <button
           type="button"
-          className="flex h-touch w-touch items-center justify-center text-on-surface-variant hover:text-on-surface"
+          className="flex h-touch w-touch shrink-0 items-center justify-center text-on-surface-variant hover:text-on-surface"
           onClick={() => {
             toggleDropdown();
             if (!isOpen) searchInputRef.current?.focus();
