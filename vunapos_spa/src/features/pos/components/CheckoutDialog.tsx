@@ -8,7 +8,6 @@ import {
   CreditCard,
   Loader2,
   Pause,
-  Search,
   Smartphone,
   Trash2,
   X,
@@ -1644,8 +1643,6 @@ function CheckoutDialogContent({
           inputAmount={amounts[activeGatewayMode.mode_of_payment] || ""}
           maxMinor={gatewayLimit(activeGatewayMode.mode_of_payment)}
           onAmountChange={value => setAmounts(current => ({ ...current, [activeGatewayMode.mode_of_payment]: value }))}
-          autoEligible={!isSalesOrder && !isCreditSale && !activeWorkflow}
-          payableMinor={payableMinor}
           amountMinor={gatewayAmountMinor(activeGatewayMode.mode_of_payment)}
           busy={gatewayBusy[activeGatewayMode.mode_of_payment]}
           c2bLoading={c2bLoading}
@@ -1829,8 +1826,8 @@ function InvoiceSummary({
   );
 }
 
-function GatewayPaymentDialog({
-  inputAmount, maxMinor, onAmountChange, autoEligible, payableMinor,
+export function GatewayPaymentDialog({
+  inputAmount, maxMinor, onAmountChange,
   amountMinor,
   busy,
   c2bLoading,
@@ -1852,8 +1849,6 @@ function GatewayPaymentDialog({
 }: {
   inputAmount: string;
   maxMinor: number;
-  payableMinor: number;
-  autoEligible: boolean;
   onAmountChange: (value: string) => void;
   amountMinor: number;
   busy?: string;
@@ -1876,6 +1871,12 @@ function GatewayPaymentDialog({
 }) {
   const scale = currencyScale(precision);
   const paid = isSuccessfulGatewayLink(gatewayLink);
+  const frame = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    frame.current?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
   const [activeTab, setActiveTab] = useState<"stk" | "c2b">(
     gatewayLink?.source_doctype === "KE C2B Payment Register" ? "c2b" : "stk",
   );
@@ -1895,272 +1896,102 @@ function GatewayPaymentDialog({
     return () => window.clearTimeout(timeoutId);
   }, [gatewayLink?.name, pendingGateway]);
 
-  if (blocking) {
-    const heading = busy === "cancel" ? "Cancelling payment request"
-      : pendingGateway ? "Waiting for payment confirmation"
-      : busy === "stk" ? "Sending payment prompt" : "Verifying payment";
-    return (
-      <div role="dialog" aria-modal="true" aria-label="Gateway payment status"
-        className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm">
-        <section className="w-full max-w-md rounded-xl border border-outline-variant bg-surface p-6 text-center shadow-2xl">
-          <div role="status" aria-live="polite">
-            <Loader2 aria-hidden="true" className="mx-auto mb-4 size-10 motion-safe:animate-spin text-primary" />
-            <h3 className="text-xl font-semibold text-on-surface">{heading}</h3>
-            <p className="my-3 text-2xl font-semibold tabular-nums">{formatCurrency(pendingGateway && gatewayLink ? gatewayLink.amount : amountMinor / scale, currency, precision)}</p>
-            <p className="text-sm text-on-surface-variant">{mode.mode_of_payment}</p>
-          </div>
-          {error && <p role="alert" className="mt-3 text-sm text-error">{error}</p>}
-          {pendingGateway && (
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
-              {showManualCheck && <Button variant="secondary" disabled={Boolean(busy)} onClick={onCheckStatus}>Check status</Button>}
-              <Button variant="ghost" disabled={Boolean(busy)} onClick={onCancel}>Cancel request</Button>
-            </div>
-          )}
-        </section>
-      </div>
-    );
-  }
-
+  const maskedPhone = phone.length > 4 ? `•••• ${phone.slice(-4)}` : phone;
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3">
-      <div className="flex h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-2xl sm:h-[48rem] sm:max-h-[calc(100dvh-2rem)]">
-        <div className="flex items-start justify-between gap-4 border-b border-outline-variant px-5 py-4">
-          <div>
-            <h3 className="text-lg font-semibold text-on-surface">
-              {mode.mode_of_payment} gateway payment
-            </h3>
-            <p className="text-sm text-on-surface-variant">
-              Verify payment through{" "}
-              {mode.payment_gateway}.
-            </p>
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-scrim/50 sm:items-center sm:p-4">
+      <section ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Gateway payment"
+        onKeyDown={event => {
+          if (event.key === "Escape") { event.stopPropagation(); if (!blocking) onClose(); }
+          if (event.key === "Tab") {
+            const controls = Array.from(frame.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), summary') || []);
+            const first = controls[0], last = controls.at(-1);
+            if (event.shiftKey && (document.activeElement === first || document.activeElement === frame.current)) { event.preventDefault(); last?.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+          }
+        }}
+        className="flex max-h-[100dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-outline-variant bg-surface text-on-surface outline-none sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-xl">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-outline-variant p-4 sm:px-6 sm:py-5">
+          <div className="min-w-0">
+            <h3 className="text-lg font-semibold">M-PESA payment</h3>
+            <p className="break-words text-sm text-on-surface-variant">{mode.mode_of_payment}</p>
           </div>
-          <button
-            type="button"
-            className="rounded-md p-2 text-on-surface-variant hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={blocking}
-            title={
-              blocking
-                ? "This payment is still pending"
-                : "Close gateway payment"
-            }
-            onClick={onClose}
-          >
-            <X className="size-5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-2 border-b border-outline-variant px-5 pt-4">
-          <button
-            type="button"
-            className={`flex h-12 items-center justify-center gap-2 rounded-t-lg border border-b-0 text-sm font-medium transition-colors ${
-              activeTab === "stk"
-                ? "border-primary bg-primary-container/20 text-primary"
-                : "border-transparent text-on-surface-variant hover:bg-surface-container"
-            }`}
-            onClick={() => setActiveTab("stk")}
-          >
-            <Smartphone className="size-4" />
-            STK Push
-          </button>
-          <button
-            type="button"
-            className={`flex h-12 items-center justify-center gap-2 rounded-t-lg border border-b-0 text-sm font-medium transition-colors ${
-              activeTab === "c2b"
-                ? "border-primary bg-primary-container/20 text-primary"
-                : "border-transparent text-on-surface-variant hover:bg-surface-container"
-            }`}
-            onClick={() => setActiveTab("c2b")}
-          >
-            <CreditCard className="size-4" />
-            C2B Payment
-          </button>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-5">
-          <label className="mb-3 block text-sm font-medium">
-            Amount {currency ? `(${currency})` : ""}
-            <input
-              aria-label={`${mode.mode_of_payment} gateway amount`}
-              className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3"
-              inputMode="decimal" value={inputAmount} readOnly={blocking || paid}
-              onChange={event => onAmountChange(event.target.value)}
-            />
-          </label>
-          {!validAmount && !paid && !pendingGateway ? (
-            <p className="mb-2 text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>
-          ) : autoEligible && validAmount && amountMinor === payableMinor && !paid ? (
-            <p className="mb-2 text-sm text-on-surface-variant">Paying in full will complete the sale once payment is confirmed and checkout details are complete.</p>
-          ) : null}
-          {activeTab === "stk" ? (
-            <section className="flex min-h-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low p-4">
-              <div className="flex min-h-0 w-full gap-4">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary-container/30 text-primary">
-                  <Smartphone className="size-5" />
-                </div>
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <h4 className="font-medium text-on-surface">
-                    Send prompt to customer
-                  </h4>
-                  <p className="mt-1 text-sm text-on-surface-variant">
-                    Enter the customer's phone number to send an STK push
-                    request.
-                  </p>
-                  <input
-                    aria-label={`${mode.mode_of_payment} phone number`}
-                    className="mt-4 h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
-                    inputMode="tel"
-                    placeholder="Phone number"
-                    value={phone}
-                    onChange={(event) => onPhoneChange(event.target.value)}
-                  />
-                  <Button
-                    className="mt-3 w-full gap-2"
-                    disabled={!validAmount || paid || blocking}
-                    onClick={onInitiateStk}
-                  >
-                    {paid ? (
-                      <CheckCircle2 className="size-4" />
-                    ) : busy === "stk" ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Smartphone className="size-4" />
-                    )}
-                    {paid
-                      ? "Payment verified"
-                      : gatewayLink
-                        ? "Retry STK"
-                        : "Send STK"}
-                  </Button>
-                  <p className="mt-3 text-xs text-on-surface-variant">
-                    An STK prompt will be sent to the customer's phone.
-                  </p>
-                </div>
+          <button type="button" aria-label="Close gateway payment" disabled={blocking} onClick={onClose}
+            className="flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-surface-container disabled:opacity-40"><X className="size-5" /></button>
+        </header>
+        <div className="min-h-0 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6">
+          {blocking || paid ? (
+            <div role="status" aria-live="polite" className="space-y-3 py-3">
+              <div className="flex items-center gap-2">
+                {paid ? <CheckCircle2 className="size-5 text-secondary" /> : <Loader2 className="size-5 motion-safe:animate-spin text-primary" />}
+                <h4 className="font-semibold">{paid ? "Payment verified" : busy === "cancel" ? "Cancelling request" : pendingGateway ? "Awaiting payment" : busy === "stk" ? "Sending payment request" : "Verifying payment"}</h4>
               </div>
-            </section>
+              <p className="break-words text-2xl font-semibold tabular-nums">{formatCurrency(gatewayLink ? gatewayLink.amount : amountMinor / scale, currency, precision)}</p>
+              {pendingGateway && <p className="text-sm text-on-surface-variant">Ask the customer to confirm the prompt{maskedPhone ? ` on ${maskedPhone}` : ""}. Checking automatically.</p>}
+              {paid && gatewayLink?.transaction_reference && <p className="break-words text-sm">{gatewayLink.transaction_reference}</p>}
+              {pendingGateway && <div className="flex flex-wrap gap-2 pt-2">
+                {showManualCheck && <Button variant="secondary" disabled={Boolean(busy)} onClick={onCheckStatus}>Check status</Button>}
+                <Button variant="ghost" disabled={Boolean(busy)} onClick={onCancel}>Cancel request</Button>
+              </div>}
+            </div>
           ) : (
-            <section className="flex min-h-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low p-4">
-              <div className="flex min-h-0 w-full gap-4">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary-container/30 text-primary">
-                  <CreditCard className="size-5" />
-                </div>
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <h4 className="font-medium text-on-surface">
-                    Find customer payment
-                  </h4>
-                  <p className="mt-1 text-sm text-on-surface-variant">
-                    Search by customer name, transaction ID, or phone number to
-                    find C2B payments.
-                  </p>
-                  <div className="relative mt-4">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" />
-                    <input
-                      aria-label={`${mode.mode_of_payment} C2B search`}
-                      className="h-touch w-full rounded-md border border-outline-variant bg-surface pl-9 pr-3 text-sm"
-                      placeholder="Search C2B payments"
-                      value={c2bQuery}
-                      onChange={(event) => onSearchChange(event.target.value)}
-                    />
-                  </div>
-                  <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-lg border border-outline-variant bg-surface">
-                    {!c2bSearchReady ? (
-                      <p className="p-3 text-sm text-on-surface-variant">
-                        Enter at least 3 characters to search.
-                      </p>
-                    ) : c2bLoading ? (
-                      <p className="p-3 text-sm text-on-surface-variant">
-                        Searching...
-                      </p>
-                    ) : c2bResults.length ? (
-                      <div className="divide-y divide-outline-variant">
-                        {c2bResults.map((payment) => {
-                          const matchesAmount =
-                            totalToMinorUnits(
-                              Number(payment.amount || 0),
-                              precision,
-                            ) === amountMinor;
-                          const selected = selectedC2bName === payment.name;
-                          return (
-                            <button
-                              type="button"
-                              key={payment.name}
-                              className={`grid w-full grid-cols-[auto_1fr] gap-3 px-3 py-3 text-left transition-colors hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-60 md:grid-cols-[auto_1.2fr_1fr_1fr] ${
-                                selected ? "bg-primary-container/20" : ""
-                              }`}
-                              disabled={!validAmount || !matchesAmount || paid || blocking}
-                              onClick={() => onAttachC2b(payment)}
-                            >
-                              <span
-                                className={`mt-1 flex size-4 items-center justify-center rounded-full border ${
-                                  selected
-                                    ? "border-primary bg-primary text-on-primary"
-                                    : "border-outline"
-                                }`}
-                              >
-                                {selected ? <Check className="size-3" /> : null}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block truncate text-sm font-medium text-on-surface">
-                                  {payment.party_name ||
-                                    payment.customer ||
-                                    "Unknown payer"}
-                                </span>
-                                <span className="block truncate text-xs text-on-surface-variant">
-                                  {payment.party_phone || "No phone"}
-                                </span>
-                              </span>
-                              <span className="min-w-0 text-sm text-on-surface md:pt-1">
-                                {payment.transaction_id}
-                              </span>
-                              <span className="text-sm font-medium text-on-surface md:pt-1">
-                                {formatCurrency(
-                                  payment.amount,
-                                  payment.currency || currency,
-                                  precision,
-                                )}
-                              </span>
-                              {!matchesAmount ? (
-                                <span className="col-span-full pl-7 text-xs text-error">
-                                  Amount does not match this allocation.
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="p-3 text-sm text-on-surface-variant">
-                        No matching C2B payments found.
-                      </p>
-                    )}
-                  </div>
-                </div>
+            <div className="space-y-5 sm:space-y-6">
+              <div role="tablist" aria-label="Payment method" className="grid grid-cols-2 border-b border-outline-variant">
+                {(["stk", "c2b"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`flex min-h-12 items-center justify-center gap-2 rounded-t-lg border border-b-0 px-3 py-3 text-sm font-medium ${activeTab === tab ? "border-outline-variant bg-surface-container text-primary" : "border-transparent text-on-surface-variant hover:bg-surface-container-low"}`}>
+                  {tab === "stk" ? <Smartphone aria-hidden="true" className="size-4" /> : <CreditCard aria-hidden="true" className="size-4" />}
+                  {tab === "stk" ? "STK Push" : "C2B Payment"}
+                </button>)}
               </div>
-            </section>
+              <label className="block text-sm font-medium">Amount {currency ? `(${currency})` : ""}
+                <input aria-label={`${mode.mode_of_payment} gateway amount`} inputMode="decimal" value={inputAmount}
+                  className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 text-base tabular-nums focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  onChange={event => onAmountChange(event.target.value)} />
+              </label>
+              {!validAmount && <p role="alert" className="text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>}
+              {gatewayLink && <div role="status" className="space-y-1 text-sm">
+                <p className={gatewayLink.status === "Failed" ? "font-semibold text-error" : "font-semibold text-on-surface"}>
+                  {gatewayLink.status === "Failed" ? "Payment failed" : gatewayLink.status === "Expired" ? "Confirmation expired" : `Payment status: ${gatewayLink.status}`}
+                </p>
+                <p className="text-on-surface-variant">{gatewayLink.status === "Expired" ? "Check the payment outcome before retrying." : "You can retry or find an existing payment."}</p>
+              </div>}
+              {activeTab === "stk" ? <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-4 sm:p-5">
+                <label className="block text-sm font-medium">Customer phone number
+                  <input aria-label={`${mode.mode_of_payment} phone number`} inputMode="tel" placeholder="Phone number" value={phone}
+                    onChange={event => onPhoneChange(event.target.value)}
+                    className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 font-normal focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                </label>
+                <Button className="w-full" disabled={!validAmount} onClick={onInitiateStk}>Send payment request</Button>
+              </div> : <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-4 sm:p-5">
+                <label className="block text-sm font-medium">Reference, name or phone
+                  <input aria-label={`${mode.mode_of_payment} C2B search`} placeholder="Search payments" value={c2bQuery}
+                    onChange={event => onSearchChange(event.target.value)}
+                    className="mt-2 h-touch w-full rounded-lg border border-outline-variant bg-surface px-3 font-normal focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                </label>
+                {!c2bSearchReady ? <p className="text-xs text-on-surface-variant">Enter at least 3 characters.</p> : c2bLoading ? <p role="status" className="text-sm text-on-surface-variant">Searching…</p> : c2bResults.length ? (
+                  <div className="divide-y divide-outline-variant">{c2bResults.map(payment => {
+                    const matchesAmount = totalToMinorUnits(Number(payment.amount || 0), precision) === amountMinor;
+                    const selected = selectedC2bName === payment.name;
+                    return <button type="button" key={payment.name} disabled={!validAmount || !matchesAmount}
+                      onClick={() => onAttachC2b(payment)}
+                      className={`w-full space-y-1 rounded-md px-2 py-3 text-left hover:bg-surface-container disabled:cursor-not-allowed disabled:opacity-60 ${selected ? "bg-primary-container/20 ring-1 ring-primary" : ""}`}>
+                      <span className="flex flex-wrap justify-between gap-2 text-sm font-semibold">
+                        <span className="break-all">{payment.transaction_id}</span><span className="tabular-nums">{formatCurrency(payment.amount, payment.currency || currency, precision)}</span>
+                      </span>
+                      <span className="block break-words text-sm">{payment.party_name || payment.customer || "Unknown payer"}</span>
+                      <span className="block text-xs text-on-surface-variant">{[payment.party_phone, payment.transaction_date].filter(Boolean).join(" · ")}</span>
+                      <span className={`flex items-center gap-1 text-xs ${matchesAmount ? "text-secondary" : "text-error"}`}>{matchesAmount && <Check className="size-3" />}{selected ? "Selected" : matchesAmount ? "Amount matches · Use payment" : "Amount does not match"}</span>
+                    </button>;
+                  })}</div>
+                ) : <p className="text-sm text-on-surface-variant">No matching payments found.</p>}
+              </div>}
+            </div>
           )}
-          <div className="mt-4 grid shrink-0 gap-3 rounded-lg border border-outline-variant bg-primary-container/10 p-4 text-sm sm:grid-cols-2">
-            <div>
-              <p className="text-xs text-on-surface-variant">Channel</p>
-              <p className="mt-1 font-medium text-on-surface">
-                {mode.mode_of_payment}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-on-surface-variant">Gateway</p>
-              <p className="mt-1 font-medium text-on-surface">
-                {mode.payment_gateway}
-              </p>
-            </div>
-          </div>
-          {error ? <p className="mt-3 text-sm text-error">{error}</p> : null}
+          {error && <p role="alert" className="mt-3 text-sm text-error">{error}</p>}
+          {gatewayLink && !blocking && !paid && <Button className="mt-3" variant="ghost" onClick={onCancel}>Cancel request</Button>}
+          {mode.payment_gateway && <details className="mt-5 border-t border-outline-variant pt-3 text-xs text-on-surface-variant"><summary className="cursor-pointer py-2">Payment details</summary><p className="break-words">{mode.payment_gateway}</p></details>}
         </div>
-        <div className="flex flex-wrap justify-end gap-3 border-t border-outline-variant px-5 py-4">
-          <Button
-            variant="ghost"
-            disabled={!gatewayLink || paid || Boolean(busy)}
-            onClick={onCancel}
-          >
-            {busy === "cancel" ? "Cancelling..." : "Cancel"}
-          </Button>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

@@ -102,9 +102,9 @@ it("jumps directly to payment rows, preserving a split without prompting or subm
 it("submits the verified full gateway payment once, never while pending", async () => {
   const { button, input, confirm, pending } = await setup();
   expect(input.value).toBe("100.00");
-  await act(async () => button("Send STK").click());
+  await act(async () => button("Send payment request").click());
   expect(input.isConnected).toBe(false);
-  expect(document.querySelector('[role="dialog"]:not([inert]) [role="status"]')?.textContent).toContain("Waiting for payment confirmation");
+  expect(document.querySelector('[role="dialog"]:not([inert]) [role="status"]')?.textContent).toContain("Awaiting payment");
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Back to cart"]')?.disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Enable credit sale"]')?.disabled).toBe(true);
   expect(button("Cancel request").disabled).toBe(false);
@@ -158,10 +158,10 @@ it("rejects excess and invalid amounts and keeps a partial receipt when selectin
   const { node, button, type, initiate, confirm, pending } = await setup();
   for (const value of ["0", "101", "1.005"]) {
     await type(value);
-    expect(button("Send STK").disabled).toBe(true);
+    expect(button("Send payment request").disabled).toBe(true);
   }
   await type("40");
-  await act(async () => button("Send STK").click());
+  await act(async () => button("Send payment request").click());
   expect(initiate).toHaveBeenCalledWith(expect.objectContaining({ amount: 40 }));
   await act(async () => notify({ ...pending, status: "Paid", amount: 40 }));
   expect(confirm).not.toHaveBeenCalled();

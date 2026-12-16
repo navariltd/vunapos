@@ -74,6 +74,7 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
 
 /* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
 @theme {
+  --color-scrim: #191b1d;
 	--color-success: #15803d;
 	--font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 
