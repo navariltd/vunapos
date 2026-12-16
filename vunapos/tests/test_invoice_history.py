@@ -40,6 +40,76 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		row = frappe._dict({"docstatus": "0", "rounded_total": 100, "grand_total": 100, "advance_paid": 0})
 		self.assertEqual(_sales_order_status(row), "Draft")
 
+	def test_restored_batches_reallocate_in_stock_units_across_rows(self):
+		from vunapos.services.invoice_service import _refresh_restored_batches
+
+		rows = [
+			{
+				"item_code": "BATCHED",
+				"qty": 1,
+				"conversion_factor": 24,
+				"has_batch_no": 1,
+				"warehouse": "WH",
+				"batch_no": "OLD",
+				"serial_and_batch_bundle": "OLD-BUNDLE",
+				"batch_allocations": [{"batch_no": "OLD", "qty": 24}],
+			}
+			for _ in range(2)
+		]
+		with patch(
+			"vunapos.services.invoice_service.get_item_batches",
+			return_value={
+				"batches": [
+					{"batch_no": "FIRST", "available_qty": 30},
+					{"batch_no": "SECOND", "available_qty": 20},
+				]
+			},
+		) as lookup:
+			_refresh_restored_batches({"items": rows}, frappe._dict(warehouse="WH"))
+			lookup.assert_called_once_with("BATCHED", warehouse="WH")
+		self.assertEqual([(a["batch_no"], a["qty"]) for a in rows[0]["batch_allocations"]], [("FIRST", 24)])
+		self.assertEqual(
+			[(a["batch_no"], a["qty"]) for a in rows[1]["batch_allocations"]], [("FIRST", 6), ("SECOND", 18)]
+		)
+		self.assertIsNone(rows[1]["batch_no"])
+		self.assertIsNone(rows[0]["serial_and_batch_bundle"])
+		self.assertEqual(rows[0]["qty"], 1)
+
+	def test_restore_keeps_valid_batch_selection_and_skips_serials(self):
+		from vunapos.services.invoice_service import _refresh_restored_batches
+
+		row = {
+			"item_code": "BATCHED",
+			"qty": 2,
+			"has_batch_no": 1,
+			"batch_allocations": [{"batch_no": "CHOSEN", "qty": 2}],
+		}
+		serial = {"item_code": "SERIAL", "qty": 1, "has_batch_no": 1, "has_serial_no": 1}
+		with patch(
+			"vunapos.services.invoice_service.get_item_batches",
+			return_value={
+				"batches": [
+					{"batch_no": "EARLIER", "available_qty": 5},
+					{"batch_no": "CHOSEN", "available_qty": 5},
+				]
+			},
+		) as lookup:
+			_refresh_restored_batches({"items": [row, serial]}, frappe._dict(warehouse="WH"))
+			lookup.assert_called_once_with("BATCHED", warehouse="WH")
+		self.assertEqual(row["batch_allocations"][0]["batch_no"], "CHOSEN")
+
+	def test_restore_rejects_insufficient_batch_stock(self):
+		from vunapos.services.invoice_service import _refresh_restored_batches
+
+		row = {"item_code": "BATCHED", "qty": 24, "has_batch_no": 1, "batch_allocations": []}
+		with patch(
+			"vunapos.services.invoice_service.get_item_batches",
+			return_value={"batches": [{"batch_no": "B", "available_qty": 23}]},
+		):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				_refresh_restored_batches({"items": [row]}, frappe._dict(warehouse="WH"))
+		self.assertEqual(caught.exception.vuna_error_code, "INSUFFICIENT_BATCH_STOCK")
+
 	def test_history_payment_details_are_page_scoped_without_changing_summary(self):
 		rows = [
 			frappe._dict(
