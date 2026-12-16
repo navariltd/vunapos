@@ -39,6 +39,13 @@ it("uses the orange app logo and links directly to Desk", async () => {
     expect(openHeld).toHaveBeenCalledOnce();
     await act(async () => root.render(<Header heldCount={20} onOpenHeld={openHeld} />));
     expect(node.querySelector('[title="Held invoices"]')?.textContent).toBe("Held20+");
+    const changeType = vi.fn();
+    await act(async () => root.render(<Header onOrderTypeChange={changeType} />));
+    expect(node.querySelector('select[aria-label="Order type"]')).toBeNull();
+    expect(node.querySelector('[aria-label="Open user profile"]')).not.toBeNull();
+    await act(async () => root.render(<Header orderType="Sales Order" onOrderTypeChange={changeType} />));
+    expect(node.querySelector<HTMLSelectElement>('select[aria-label="Order type"]')?.value).toBe("Sales Order");
+    expect(changeType).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     node.remove();

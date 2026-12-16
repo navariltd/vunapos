@@ -214,7 +214,7 @@ function AuthenticatedApp() {
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
           features={features}
-          orderType={orderType}
+          orderType={activePage === "Home" ? orderType : undefined}
           onOrderTypeChange={(value) => {
             setSelectedOrderType({ defaultOrderType, value });
             navigateToPosPage("Home");
