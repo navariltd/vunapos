@@ -162,7 +162,9 @@ it("opens linked payments inside POS and returns without remounting invoice deta
   await mount();
   const disclosure = host.querySelector<HTMLDetailsElement>("details")!;
   disclosure.open = true;
-  const link = host.querySelector<HTMLAnchorElement>('a[href="#payment-entry=PAY-1"]')!;
+  const link = host.querySelector<HTMLAnchorElement>(
+    'a[href="#payment-entry=PAY-1"]',
+  )!;
   expect(link.target).toBe("");
   await act(async () => link.click());
   expect(window.location.hash).toBe("#payment-entry=PAY-1");
@@ -170,9 +172,13 @@ it("opens linked payments inside POS and returns without remounting invoice deta
   expect(payment.querySelector("h1")?.textContent).toBe("PAY-1");
   expect(payment.textContent).toContain("Applied to this invoice");
   expect(payment.textContent).toContain("Unallocated");
-  expect(payment.querySelector("a")?.getAttribute("href")).toBe("/app/payment-entry/PAY-1");
+  expect(payment.querySelector("a")?.getAttribute("href")).toBe(
+    "/app/payment-entry/PAY-1",
+  );
   await act(async () => {
-    host.querySelector<HTMLButtonElement>('[aria-label="Back to invoice"]')!.click();
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Back to invoice"]')!
+      .click();
     await vi.waitFor(() => expect(window.location.hash).toBe(""));
   });
   expect(host.querySelector('[aria-label="Linked Payment Entry"]')).toBeNull();
@@ -185,6 +191,67 @@ it("does not expose payments outside the server-authorized invoice links", async
   const payment = host.querySelector('[aria-label="Linked Payment Entry"]')!;
   expect(payment.textContent).toContain("Payment unavailable");
   expect(payment.querySelector('a[href*="payment-entry"]')).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Back to invoice"]')!.click());
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Back to invoice"]')!
+      .click(),
+  );
   expect(window.location.hash).toBe("");
+});
+
+it("uses the shared order view without invoice payment or return actions", async () => {
+  const props = await mount({
+    details: {
+      ...details,
+      doctype: "Sales Order",
+      name: "SAL-ORD-1",
+      status: "To Deliver and Bill",
+    },
+  });
+  expect(host.textContent).toContain("Advance paid");
+  expect(host.textContent).not.toContain("Outstanding");
+  expect(host.textContent).not.toContain("Returns and credit notes");
+  expect(footer().textContent).not.toContain("Receive payment");
+  expect(footer().textContent).not.toContain("Return items");
+  await act(async () =>
+    footer().querySelector<HTMLButtonElement>("button")!.click(),
+  );
+  expect(props.print).toHaveBeenCalledOnce();
+  await act(async () =>
+    host
+      .querySelector<HTMLAnchorElement>('a[href="#payment-entry=PAY-1"]')!
+      .click(),
+  );
+  expect(
+    host.querySelector('[aria-label="Linked Payment Entry"]')?.textContent,
+  ).toContain("Applied to this order");
+  expect(host.querySelector('[aria-label="Back to order"]')).not.toBeNull();
+});
+it("retains draft order edit, checkout and workflow actions", async () => {
+  const props = await mount({
+    details: {
+      ...details,
+      doctype: "Sales Order",
+      docstatus: 0,
+      can_edit: true,
+      workflow_enabled: true,
+      workflow_state: "Pending approval",
+    },
+    onEdit: vi.fn(),
+    onCheckout: vi.fn(),
+    workflow: <button>Approve</button>,
+  });
+  expect(host.textContent).toContain("Pending approval");
+  expect(footer().textContent).toContain("Approve");
+  const buttons = Array.from(footer().querySelectorAll("button"));
+  await act(async () =>
+    buttons
+      .find((button) => button.textContent?.trim() === "Checkout")!
+      .click(),
+  );
+  expect(props.onCheckout).toHaveBeenCalledOnce();
+  await act(async () =>
+    buttons.find((button) => button.textContent?.includes("Edit"))!.click(),
+  );
+  expect(props.onEdit).toHaveBeenCalledOnce();
 });

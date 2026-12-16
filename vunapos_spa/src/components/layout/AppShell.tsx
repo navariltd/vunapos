@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { getInvoiceFromPath, getInvoiceDoctypeFromPath, useNavigationStore } from "../../lib/stores/navigationStore";
+import { getInvoiceFromPath, useNavigationStore } from "../../lib/stores/navigationStore";
 import { NavigationMenu } from "./MobileNavigation";
 
 import { Header, type OrderType } from "./Header";
@@ -45,7 +45,7 @@ export function AppShell({
   onLockSalesperson,
 }: AppShellProps) {
   const path = useNavigationStore(state => state.currentPath);
-  const invoiceFocused = !!getInvoiceFromPath(path) && getInvoiceDoctypeFromPath(path) !== "Sales Order";
+  const invoiceFocused = !!getInvoiceFromPath(path);
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
       <div className={invoiceFocused ? "hidden lg:block" : undefined}><Header

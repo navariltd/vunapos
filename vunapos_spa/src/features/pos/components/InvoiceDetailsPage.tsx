@@ -1,27 +1,18 @@
+import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
-import { useState, type ReactNode } from "react";
-import {
-  ArrowLeft,
-  ChevronDown,
-  CreditCard,
-  Printer,
-  RotateCcw,
-  ShoppingCart,
-  UserRound,
-  X,
-} from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, X } from "lucide-react";
 
 import { printHtml } from "../../../lib/printHtml";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { navigateToPosPage } from "../../../lib/stores/navigationStore";
 import {
-  navigateToCustomer,
-  navigateToCustomerPayment,
-  navigateToPosPage,
-} from "../../../lib/stores/navigationStore";
-import { applyWorkflowAction, unwrapVunaResponse, vunaMethods } from "../../../services/vunaApi";
+  applyWorkflowAction,
+  unwrapVunaResponse,
+  vunaMethods,
+} from "../../../services/vunaApi";
 import type { CustomerDTO, InvoiceDTO } from "../types";
-import { statusBadgeClass } from "../utils";
 import { useBootstrapData } from "../hooks/useBootstrapData";
 import { InvoiceDocumentView } from "./InvoiceDocumentView";
 
@@ -71,8 +62,8 @@ type ReturnPreview = {
   }>;
 };
 type Props = {
-	invoice: string;
-	invoiceDoctype?: string;
+  invoice: string;
+  invoiceDoctype?: string;
   posProfile?: string;
   allowReturns?: boolean;
   isOnline: boolean;
@@ -82,13 +73,13 @@ type Props = {
 };
 
 export function InvoiceDetailsPage({
-	invoice,
-	invoiceDoctype,
+  invoice,
+  invoiceDoctype,
   posProfile,
   allowReturns = true,
   isOnline,
   onStartSale,
-	onEdit,
+  onEdit,
   onCheckout,
 }: Props) {
   const { data: bootstrap, isLoading: profileLoading } = useBootstrapData();
@@ -102,8 +93,14 @@ export function InvoiceDetailsPage({
   const [actionsOpen, setActionsOpen] = useState(false);
   const call = useFrappeGetCall<unknown>(
     vunaMethods.getInvoiceDetails,
-    { pos_profile: posProfile, invoice_name: invoice, invoice_doctype: invoiceDoctype || undefined },
-    posProfile ? ["vunapos_invoice_details", posProfile, invoiceDoctype, invoice] : null,
+    {
+      pos_profile: posProfile,
+      invoice_name: invoice,
+      invoice_doctype: invoiceDoctype || undefined,
+    },
+    posProfile
+      ? ["vunapos_invoice_details", posProfile, invoiceDoctype, invoice]
+      : null,
   );
   const printCall = useFrappePostCall(vunaMethods.renderInvoice);
   const previewCall = useFrappeGetCall<unknown>(
@@ -116,8 +113,14 @@ export function InvoiceDetailsPage({
   const createReturnCall = useFrappePostCall(vunaMethods.createInvoiceReturn);
   const workflowActionsCall = useFrappeGetCall<unknown>(
     vunaMethods.getWorkflowActions,
-    { doctype: invoiceDoctype || "Sales Invoice", docname: invoice, pos_profile: posProfile },
-    posProfile ? ["vunapos_workflow_actions", posProfile, invoiceDoctype, invoice] : null,
+    {
+      doctype: invoiceDoctype || "Sales Invoice",
+      docname: invoice,
+      pos_profile: posProfile,
+    },
+    posProfile
+      ? ["vunapos_workflow_actions", posProfile, invoiceDoctype, invoice]
+      : null,
   );
   const workflowActionCall = useFrappePostCall(vunaMethods.applyWorkflowAction);
   let details: Details | null = null;
@@ -130,7 +133,10 @@ export function InvoiceDetailsPage({
   }
   let workflowActions: Array<{ action: string; next_state: string }> = [];
   try {
-    if (workflowActionsCall.data) workflowActions = unwrapVunaResponse<Array<{ action: string; next_state: string }>>(workflowActionsCall.data);
+    if (workflowActionsCall.data)
+      workflowActions = unwrapVunaResponse<
+        Array<{ action: string; next_state: string }>
+      >(workflowActionsCall.data);
   } catch {
     workflowActions = [];
   }
@@ -146,7 +152,11 @@ export function InvoiceDetailsPage({
       await call.mutate?.();
       await workflowActionsCall.mutate?.();
     } catch (error) {
-      setWorkflowError(error instanceof Error ? error.message : "Unable to apply workflow action");
+      setWorkflowError(
+        error instanceof Error
+          ? error.message
+          : "Unable to apply workflow action",
+      );
     }
   }
   async function printReceipt() {
@@ -239,373 +249,59 @@ export function InvoiceDetailsPage({
         </div>
       </section>
     );
-  const total = details.totals.rounded_total || details.totals.grand_total || 0;
   return (
-    <section className={details.doctype === "Sales Order" ? "min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4" : "flex min-h-0 flex-1 flex-col overflow-hidden border-t border-outline-variant bg-surface"}>
-      {details.doctype !== "Sales Order" ? <InvoiceDocumentView
-        details={details} print={() => void printReceipt()} printing={Boolean(printCall.loading)} printDisabled={profileLoading}
-        allowReturn={allowReturns && details.docstatus === 1 && !details.is_return} returnDisabled={!isOnline}
-        onReturn={openReturn} onEdit={onEdit} onCheckout={onCheckout} onStartSale={onStartSale}
-        error={workflowError} allowPayments={bootstrap?.allow_customer_payments !== false}
-        workflow={workflowActions.length ? <div className="relative"><Button variant="outline" disabled={workflowActionCall.loading} onClick={() => setActionsOpen(!actionsOpen)} aria-expanded={actionsOpen}>Actions <ChevronDown className="ml-2 size-4"/></Button>{actionsOpen && <div className="absolute bottom-full right-0 z-30 mb-2 min-w-52 rounded-lg border border-outline-variant bg-surface p-2 shadow-lg">{workflowActions.map(transition => <Button key={transition.action} variant="ghost" className="w-full justify-start" disabled={workflowActionCall.loading} onClick={() => {setActionsOpen(false); void runWorkflowAction(transition.action);}}>{transition.action}</Button>)}</div>}</div> : null}
-      /> : <>
-      <div className="mx-auto flex max-w-6xl flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex gap-3">
-            <button
-              className="mt-1"
-              onClick={() => navigateToPosPage("Invoices")}
-              aria-label="Back"
-            >
-              <ArrowLeft className="size-5" />
-            </button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-semibold">{details.name}</h2>
-                {details.is_credit_sale ? (
-                  <span className="rounded-full bg-tertiary-container px-2 py-1 text-xs font-medium text-on-tertiary-container">
-                    Credit Sale
-                  </span>
-                ) : null}
-              </div>
-              <div className="mt-2">
-                <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-semibold ${statusBadgeClass(details.workflow_enabled && details.workflow_state ? details.workflow_state : details.status, Boolean(details.workflow_enabled && details.workflow_state))}`}>
-                  {details.workflow_enabled && details.workflow_state ? details.workflow_state : details.status}
-                </span>
-              </div>
-              <p className="mt-2 text-sm text-on-surface-variant">
-                {formatDate(details.posting_date)}{" "}
-                {formatTime(details.posting_time || details.posting_date)}
-                {details.is_credit_sale && details.due_date
-                  ? ` · Due ${formatDate(details.due_date)}`
-                  : ""}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {details.docstatus === 0 && details.can_edit !== false && onEdit ? (
-              <Button variant="secondary" onClick={onEdit} title="Edit draft">
-                <span aria-hidden="true">✎</span>
-                <span className="ml-2">Edit</span>
-              </Button>
-            ) : null}
-            {details.docstatus === 0 && onCheckout ? (
-              <Button variant="primary" onClick={onCheckout}>
-                <ShoppingCart className="mr-2 size-4" />
-                Checkout
-              </Button>
-            ) : null}
-            {workflowActions.length ? (
-              <div className="relative">
-                <Button
-                  variant="secondary"
-                  className="bg-neutral-900 text-white hover:bg-neutral-800 hover:text-white dark:bg-neutral-800 dark:hover:bg-neutral-700"
-                  disabled={workflowActionCall.loading}
-                  onClick={() => setActionsOpen((open) => !open)}
-                  aria-expanded={actionsOpen}
-                >
-                  Actions <ChevronDown className="ml-2 size-4" />
-                </Button>
-                {actionsOpen ? (
-                  <div className="absolute right-0 z-20 mt-2 min-w-48 overflow-hidden rounded-lg border border-outline-variant bg-surface-container p-1.5 shadow-xl ring-1 ring-black/5 dark:ring-white/10">
-                    {workflowActions.map((transition) => (
-                      <button
-                        key={transition.action}
-                        className="block w-full rounded-md px-3 py-2.5 text-left text-sm text-on-surface transition-colors hover:bg-surface-container-high focus-visible:bg-surface-container-high focus-visible:outline-none"
-                        onClick={() => {
-                          setActionsOpen(false);
-                          void runWorkflowAction(transition.action);
-                        }}
-                      >
-                        {transition.action}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            {allowReturns && details.doctype !== "Sales Order" && details.docstatus === 1 && !details.is_return ? (
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-outline-variant bg-surface">
+      <InvoiceDocumentView
+        details={details}
+        print={() => void printReceipt()}
+        printing={Boolean(printCall.loading)}
+        printDisabled={profileLoading}
+        allowReturn={
+          details.doctype !== "Sales Order" &&
+          allowReturns &&
+          details.docstatus === 1 &&
+          !details.is_return
+        }
+        returnDisabled={!isOnline}
+        onReturn={openReturn}
+        onEdit={onEdit}
+        onCheckout={onCheckout}
+        onStartSale={onStartSale}
+        error={workflowError}
+        allowPayments={bootstrap?.allow_customer_payments !== false}
+        workflow={
+          workflowActions.length ? (
+            <div className="relative">
               <Button
-                variant="secondary"
-                disabled={!isOnline}
-                title={
-                  isOnline
-                    ? undefined
-                    : "Returns require an internet connection"
-                }
-                onClick={openReturn}
+                variant="outline"
+                disabled={workflowActionCall.loading}
+                onClick={() => setActionsOpen(!actionsOpen)}
+                aria-expanded={actionsOpen}
               >
-                <RotateCcw className="mr-2 size-4" />
-                Return items
+                Actions <ChevronDown className="ml-2 size-4" />
               </Button>
-            ) : null}
-            <Button variant="ghost" onClick={printReceipt} disabled={profileLoading}>
-              <Printer className="mr-2 size-4" />
-              Print receipt
-            </Button>
-            <a
-              href={`/app/${details.doctype.toLowerCase().replaceAll(" ", "-")}/${encodeURIComponent(details.name)}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <Button variant="ghost">Open in Desk</Button>
-            </a>
-          </div>
-        </div>
-        {workflowError ? (
-          <p className="text-sm text-error">{workflowError}</p>
-        ) : null}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Summary label="Grand total" value={money(total, details.currency)} />
-          <Summary
-            label="Paid"
-            value={money(details.totals.paid_amount || 0, details.currency)}
-          />
-          {details.doctype !== "Sales Order" ? (
-            <Summary
-              label="Outstanding"
-              value={money(
-                details.totals.outstanding_amount || 0,
-                details.currency,
+              {actionsOpen && (
+                <div className="absolute bottom-full right-0 z-30 mb-2 min-w-52 rounded-lg border border-outline-variant bg-surface p-2 shadow-lg">
+                  {workflowActions.map((transition) => (
+                    <Button
+                      key={transition.action}
+                      variant="ghost"
+                      className="w-full justify-start"
+                      disabled={workflowActionCall.loading}
+                      onClick={() => {
+                        setActionsOpen(false);
+                        void runWorkflowAction(transition.action);
+                      }}
+                    >
+                      {transition.action}
+                    </Button>
+                  ))}
+                </div>
               )}
-            />
-          ) : null}
-          <Summary
-            label="Items"
-            value={String(
-              details.items.reduce((sum, row) => sum + Number(row.qty), 0),
-            )}
-          />
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card title="Customer">
-            <p className="font-medium">
-              {details.customer_name || details.customer}
-            </p>
-            <p className="text-sm text-on-surface-variant">
-              {details.customer}
-            </p>
-            {details.is_credit_sale && details.doctype !== "Sales Order" ? (
-              <div className="mt-3">
-                <KeyValue label="Sale type" value="Credit Sale" />
-                <KeyValue
-                  label="Payment due"
-                  value={formatDate(details.due_date)}
-                />
-                <KeyValue
-                  label="Outstanding"
-                  value={money(
-                    details.totals.outstanding_amount || 0,
-                    details.currency,
-                  )}
-                />
-              </div>
-            ) : null}
-            <div className="mt-3 flex gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => navigateToCustomer(details.customer || "")}
-              >
-                <UserRound className="mr-1 size-4" />
-                Customer
-              </Button>
-              {details.doctype !== "Sales Order" ? <Button
-                size="sm"
-                variant="ghost"
-                disabled={!Number(details.totals.outstanding_amount)}
-                onClick={() =>
-                  navigateToCustomerPayment(
-                    details.customer || "",
-                    details.name,
-                  )
-                }
-              >
-                <CreditCard className="mr-1 size-4" />
-                Receive payment
-              </Button> : null}
-              <Button
-                size="sm"
-                onClick={() =>
-                  onStartSale({
-                    customer: details.customer || "",
-                    customer_name:
-                      details.customer_name || details.customer || "",
-                  })
-                }
-              >
-                <ShoppingCart className="mr-1 size-4" />
-                New sale
-              </Button>
             </div>
-          </Card>
-          <Card title="POS audit">
-            <KeyValue label="Cashier" value={details.cashier} />
-            <KeyValue label="POS Profile" value={details.pos_profile} />
-            <KeyValue label="Opening Entry" value={details.opening_entry} />
-            <KeyValue label="Closing Entry" value={details.closing_entry} />
-            <KeyValue label="Warehouse" value={details.warehouse} />
-          </Card>
-        </div>
-        <Card title="Items">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="text-xs text-on-surface-variant">
-                <tr>
-                  <th className="py-2">Item</th>
-                  <th>Qty</th>
-                  <th>Rate</th>
-                  <th>Amount</th>
-                  <th>Batch</th>
-                </tr>
-              </thead>
-              <tbody>
-                {details.items.map((row) => (
-                  <tr
-                    key={row.row_name}
-                    className="border-t border-outline-variant"
-                  >
-                    <td className="py-3">
-                      <p className="font-medium">{row.item_name}</p>
-                      <p className="text-xs text-on-surface-variant">
-                        {row.item_code}
-                      </p>
-                    </td>
-                    <td>
-                      {row.qty} {row.uom || ""}
-                    </td>
-                    <td>{money(row.rate, details.currency)}</td>
-                    <td>{money(row.amount, details.currency)}</td>
-                    <td>
-                      {row.batch_allocations
-                        ?.map((batch) => `${batch.batch_no} (${batch.qty})`)
-                        .join(", ") ||
-                        row.batch_no ||
-                        "-"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card title="Checkout payments">
-            {details.loyalty_points ? (
-              <>
-                <KeyValue
-                  label="Loyalty points redeemed"
-                  value={details.loyalty_points.toLocaleString()}
-                />
-                <KeyValue
-                  label="Loyalty credit"
-                  value={money(details.loyalty_amount || 0, details.currency)}
-                />
-              </>
-            ) : null}
-            {details.payments?.length ? (
-              details.payments.map((row) => (
-                <KeyValue
-                  key={row.mode_of_payment}
-                  label={row.mode_of_payment}
-                  value={money(row.amount, details.currency)}
-                />
-              ))
-            ) : (
-              <p className="text-sm text-on-surface-variant">
-                {details.loyalty_amount &&
-                Number(details.loyalty_amount) >= total
-                  ? "Paid fully with loyalty points."
-                  : details.is_credit_sale
-                    ? "No deposit was received at checkout."
-                    : "No checkout payment rows."}
-              </p>
-            )}
-          </Card>
-          <Card title="Taxes and totals">
-            {details.taxes?.map((row, index) => (
-              <KeyValue
-                key={`${row.account_head}-${index}`}
-                label={row.description || row.account_head || "Tax"}
-                value={money(row.tax_amount || 0, details.currency)}
-              />
-            ))}
-            <KeyValue
-              label="Net total"
-              value={money(details.totals.net_total || 0, details.currency)}
-            />
-            <KeyValue
-              label="Grand total"
-              value={money(total, details.currency)}
-            />
-            {details.loyalty_amount ? (
-              <KeyValue
-                label="Loyalty redemption"
-                value={`−${money(details.loyalty_amount, details.currency)}`}
-              />
-            ) : null}
-          </Card>
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card title="Linked Payment Entries">
-            {details.payment_entries.length ? (
-              details.payment_entries.map((row) => (
-                <div
-                  key={row.name}
-                  className="border-t border-outline-variant py-2 first:border-0"
-                >
-                  <a
-                    className="font-medium text-primary"
-                    href={`/app/payment-entry/${encodeURIComponent(row.name)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {row.name}
-                  </a>
-                  <p className="text-xs text-on-surface-variant">
-                    {formatDate(row.posting_date)} ·{" "}
-                    {row.mode_of_payment || "Unspecified"} · Allocated{" "}
-                    {money(row.allocated_amount, details.currency)}
-                  </p>
-                </div>
-              ))
-            ) : (
-              <p className="text-sm text-on-surface-variant">
-                No linked Payment Entries.
-              </p>
-            )}
-          </Card>
-          <Card title="Returns and credit notes">
-            {details.returns.length ? (
-              details.returns.map((row) => (
-                <div
-                  key={row.name}
-                  className="border-t border-outline-variant py-2 first:border-0"
-                >
-                  <a
-                    className="font-medium text-primary"
-                    href={`/app/${details.doctype.toLowerCase().replaceAll(" ", "-")}/${encodeURIComponent(row.name)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {row.name}
-                  </a>
-                  <p className="text-xs text-on-surface-variant">
-                    {formatDate(row.posting_date)} ·{" "}
-                    {money(row.grand_total, details.currency)} ·{" "}
-                    {row.docstatus === 2 ? "Cancelled" : "Submitted"}
-                  </p>
-                </div>
-              ))
-            ) : (
-              <p className="text-sm text-on-surface-variant">
-                No returns have been created.
-              </p>
-            )}
-          </Card>
-        </div>
-      </div>
-      </>}
+          ) : null
+        }
+      />
       {returnOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-surface p-5 shadow-xl">
@@ -696,15 +392,14 @@ export function InvoiceDetailsPage({
                 >
                   Return all available items
                 </button>
-                <label className="mt-4 block text-sm font-medium">
-                  Reason for return
-                  <textarea
+                <MobileFieldLabel className="mt-4 block text-sm font-medium" label={<> Reason for return </>}>
+                <textarea
                     className="mt-1 min-h-20 w-full rounded-md border border-outline-variant bg-surface p-3 font-normal"
                     value={returnReason}
                     onChange={(event) => setReturnReason(event.target.value)}
                     placeholder="Damaged item, wrong product, customer return..."
                   />
-                </label>
+                </MobileFieldLabel>
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-4">
                   <div>
                     <p className="text-xs text-on-surface-variant">
@@ -758,53 +453,9 @@ export function InvoiceDetailsPage({
   );
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="rounded-lg border border-outline-variant p-4">
-      <h3 className="mb-3 font-semibold">{title}</h3>
-      {children}
-    </div>
-  );
-}
-function Summary({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-      <p className="text-xs text-on-surface-variant">{label}</p>
-      <p className="mt-1 text-lg font-semibold">{value}</p>
-    </div>
-  );
-}
-function KeyValue({
-  label,
-  value,
-}: {
-  label: string;
-  value?: string | number | null;
-}) {
-  return (
-    <div className="flex justify-between gap-3 border-t border-outline-variant py-2 text-sm first:border-0">
-      <span className="text-on-surface-variant">{label}</span>
-      <span className="text-right font-medium">{value || "-"}</span>
-    </div>
-  );
-}
 function money(value: number, currency?: string) {
   return new Intl.NumberFormat(undefined, {
     style: currency ? "currency" : "decimal",
     currency: currency || undefined,
   }).format(value);
-}
-function formatDate(value?: string) {
-  if (!value) return "-";
-  const date = value.split(" ")[0];
-  const [year, month, day] = date.split("-");
-  return year && month && day ? `${day}/${month}/${year}` : date;
-}
-function formatTime(value?: string) {
-  if (!value) return "";
-  const time = value.split(" ")[1] || value;
-  const parts = time.split(".")[0].split(":");
-  return parts.length >= 2
-    ? `${parts[0]}:${parts[1]}:${parts[2] || "00"}`
-    : time.split(".")[0];
 }
