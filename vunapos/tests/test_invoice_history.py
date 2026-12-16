@@ -40,6 +40,47 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		row = frappe._dict({"docstatus": "0", "rounded_total": 100, "grand_total": 100, "advance_paid": 0})
 		self.assertEqual(_sales_order_status(row), "Draft")
 
+	def test_history_payment_details_are_page_scoped_without_changing_summary(self):
+		rows = [
+			frappe._dict(
+				name=f"HISTORY-{index}",
+				docstatus=1,
+				is_return=0,
+				grand_total=100,
+				outstanding_amount=0,
+				paid_amount=100,
+				vunapos_credit_sale=0,
+			)
+			for index in range(100)
+		]
+		with (
+			patch(
+				"vunapos.services.invoice_history_service.resolve_pos_profile",
+				return_value=frappe._dict(name="QA", company="QA"),
+			),
+			patch("vunapos.services.invoice_history_service.get_invoice_mode", return_value="Sales Invoice"),
+			patch("vunapos.services.invoice_history_service.workflow_enabled_for", return_value=False),
+			patch("frappe.get_list", return_value=rows),
+			patch("frappe.get_all", return_value=[]) as payments,
+			patch("vunapos.services.checkout_receipt_service.checkout_receipts", return_value={}) as receipts,
+		):
+			result = get_invoice_history(current_shift=0, start=25, page_length=25, status="Paid")
+			self.assertEqual(len(result["invoices"]), 25)
+			self.assertEqual(result["summary"]["invoice_count"], 100)
+			self.assertEqual(result["summary"]["gross_sales"], 10000)
+			self.assertTrue(result["has_more"])
+			names = [row.name for row in rows[25:50]]
+			receipts.assert_called_once_with(names)
+			for call in payments.call_args_list:
+				self.assertEqual(call.kwargs["filters"]["parent"], ["in", names])
+
+	def test_payment_mode_filter_checks_candidates_before_slicing(self):
+		from vunapos.services.invoice_history_service import _payment_history_rows
+
+		rows = [frappe._dict(name=f"ROW-{index}") for index in range(100)]
+		self.assertEqual(_payment_history_rows(rows, 25, 25, "Cash"), rows)
+		self.assertEqual(_payment_history_rows(rows, 25, 25, None), rows[25:50])
+
 	def test_order_combined_search_preserves_profile_and_draft_scope(self):
 		for document_type in ("Order", "Draft Order"):
 			with (
@@ -54,6 +95,9 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 				)
 				call = next(call for call in query.call_args_list if call.args[0] == "Sales Order")
 				self.assertEqual(call.kwargs["filters"]["vunapos_pos_profile"], self.profile)
+				self.assertIn("docstatus", call.kwargs["fields"])
+				self.assertEqual(call.kwargs["limit"], 51)
+				self.assertEqual(call.kwargs["offset"], 0)
 				self.assertEqual(
 					call.kwargs["filters"]["docstatus"],
 					0 if document_type == "Draft Order" else ["in", [1, 2]],
@@ -196,6 +240,11 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 		)
 		credit_note = frappe.get_doc("Sales Invoice", result["invoice"]["name"])
 		self.assertEqual(credit_note.return_against, invoice["name"])
+		# A one-row page uses SQL aggregation; a large page uses the in-memory
+		# projection. Both must include returns and yield identical totals.
+		small = get_invoice_history(pos_profile=self.profile, current_shift=1, page_length=1)
+		large = get_invoice_history(pos_profile=self.profile, current_shift=1, page_length=200)
+		self.assertEqual(small["summary"], large["summary"])
 		self.assertEqual(credit_note.items[0].qty, -1)
 		self.assertEqual(credit_note.vunapos_opening_entry, self.opening_entry)
 		self.assertIn("Customer returned the item", credit_note.remarks)
