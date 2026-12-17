@@ -15,7 +15,7 @@ from frappe.model.workflow import (
 	get_workflow_name,
 	has_approval_access,
 )
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from vunapos.services.item_group_service import profile_item_groups
 from vunapos.services.stock_service import (
@@ -167,7 +167,7 @@ def checked(data, schema):
 	return data
 
 
-def search_items(pos_profile, warehouse, query, name=None):
+def search_items(pos_profile, warehouse, query, name=None, start=0, page_length=20):
 	profile = _editor_context(pos_profile, name)
 	check_warehouses(profile, {profile.warehouse, warehouse})
 	filters = [
@@ -177,7 +177,7 @@ def search_items(pos_profile, warehouse, query, name=None):
 	groups = profile_item_groups(profile)
 	if groups is not None:
 		filters.append(["Item", "item_group", "in", sorted(groups) or [""]])
-	columns = ["name", "item_name", "item_group", "stock_uom", "has_batch_no", "has_serial_no"]
+	columns = ["name", "item_name", "item_group", "image", "stock_uom", "has_batch_no", "has_serial_no"]
 	query = (query or "").strip()[:140]
 	# Resolve an exact barcode first. This editor operates in stock UOM only.
 	match = (
@@ -199,15 +199,30 @@ def search_items(pos_profile, warehouse, query, name=None):
 			frappe.throw(
 				_("This barcode uses a different unit. Search the item and enter its stock quantity.")
 			)
+	if match and cint(start) > 0:
+		return []
 	items = match or frappe.get_list(
 		"Item",
 		filters=filters,
 		or_filters={key: ["like", f"%{query}%"] for key in ("name", "item_name")},
 		fields=columns,
 		order_by="name",
-		limit_page_length=20,
+		limit_start=max(0, cint(start)),
+		limit_page_length=min(60, max(1, cint(page_length))),
 	)
 	rates = warehouse_valuation_rates(warehouse, [i.name for i in items])
+	balances = (
+		{
+			row.item_code: row.actual_qty
+			for row in frappe.get_all(
+				"Bin",
+				filters={"warehouse": warehouse, "item_code": ["in", [i.name for i in items]]},
+				fields=["item_code", "actual_qty"],
+			)
+		}
+		if items
+		else {}
+	)
 	units = {}
 	if items:
 		for unit in frappe.get_all(
@@ -223,6 +238,7 @@ def search_items(pos_profile, warehouse, query, name=None):
 			units.setdefault(unit.parent, {})[unit.uom] = unit.conversion_factor
 	for item in items:
 		item.rate = rates.get(item.name)
+		item.actual_qty = balances.get(item.name, 0)
 		item.uoms = [
 			{"uom": key, "conversion_factor": value}
 			for key, value in {**units.get(item.name, {}), item.stock_uom: 1}.items()

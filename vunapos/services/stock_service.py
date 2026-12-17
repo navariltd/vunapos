@@ -215,7 +215,7 @@ def warehouse_valuation_rates(warehouse, codes):
 	)
 
 
-def catalogue(pos_profile, query=None, item_code=None):
+def catalogue(pos_profile, query=None, item_code=None, start=0, page_length=60):
 	profile = profile_context(pos_profile, "vunapos_allow_stock_requests")
 	_request_catalogue_permission()
 	query = str(query or "").strip()[:140]
@@ -229,8 +229,9 @@ def catalogue(pos_profile, query=None, item_code=None):
 		if query
 		else None,
 		fields=["name", "item_code", "item_name", "image", "stock_uom", "sales_uom"],
-		order_by="item_name asc",
-		limit_page_length=60,
+		order_by="item_name asc, name asc",
+		limit_start=0 if item_code else max(0, cint(start)),
+		limit_page_length=min(60, max(1, cint(page_length))),
 	)
 	rates = warehouse_valuation_rates(profile.warehouse, [row.name for row in rows])
 	currency = frappe.get_cached_value("Company", profile.company, "default_currency")
