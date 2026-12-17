@@ -51,8 +51,15 @@ def pos_stock_entry_details(pos_profile: str, name: str):
 
 @frappe.whitelist()
 @endpoint
-def stock_entry_items(pos_profile: str, warehouse: str, query: str = "", name: str | None = None):
-	return stock_entry_creation.search_items(pos_profile, warehouse, query, name)
+def stock_entry_items(
+	pos_profile: str,
+	warehouse: str,
+	query: str = "",
+	name: str | None = None,
+	start: int = 0,
+	page_length: int = 20,
+):
+	return stock_entry_creation.search_items(pos_profile, warehouse, query, name, start, page_length)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -117,8 +124,8 @@ def submit_repack(pos_profile: str, name: str, modified: str):
 
 @frappe.whitelist()
 @endpoint
-def catalogue(pos_profile: str, query: str | None = None):
-	return stock_service.catalogue(pos_profile, query)
+def catalogue(pos_profile: str, query: str | None = None, start: int = 0, page_length: int = 60):
+	return stock_service.catalogue(pos_profile, query, start=start, page_length=page_length)
 
 
 @frappe.whitelist()
@@ -291,5 +298,8 @@ def end_transit(
 	review: str,
 	quantities: list | str | None = None,
 	request_key: str | None = None,
+	save_draft: bool = False,
 ):
-	return stock_service.end_transit(pos_profile, stock_entry, review, quantities, request_key)
+	return stock_service.end_transit(
+		pos_profile, stock_entry, review, quantities, request_key, save_draft=save_draft
+	)

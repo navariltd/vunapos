@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Printer, RefreshCw } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
@@ -289,27 +290,20 @@ export function SessionBill({
       <Sheet
         isOpen={Boolean(bill) && !paying}
         title={
-          kioskConfirm ? `Confirm payment · ${kioskLabel}` : "Session bill"
+          kioskConfirm ? `Confirm payment · ${kioskLabel}` : "Unpaid bill"
         }
         description={session.name}
         onClose={() => {
           if (!busy) setBill(null);
         }}
         footer={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setBill(null)}
-            >
-              Close
-            </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => void open()}>
-              Refresh bill
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="icon" aria-label="Refresh bill" title="Refresh bill" disabled={busy} onClick={() => void open()}>
+              <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
             </Button>
             {bill?.session.status === "Open" ? (
               <Button
-                variant="ghost"
+                variant="outline"
                 disabled={busy}
                 onClick={async () => {
                   if (running.current) return;
@@ -334,7 +328,7 @@ export function SessionBill({
                   }
                 }}
               >
-                Print bill
+                <Printer className="mr-2 size-4" />Print bill
               </Button>
             ) : null}
             {canPay && bill?.session.status === "Open" ? (
@@ -377,6 +371,7 @@ export function SessionBill({
             ) : null}
             {canPay && bill?.session.status === "Open" ? (
               <Button
+                className="w-full"
                 disabled={
                   bill.can_checkout === false ||
                   busy ||
@@ -502,13 +497,13 @@ export function SessionBill({
               {bill.invoice.items.map((row, index) => (
                 <li
                   key={`${row.row_name}-${index}`}
-                  className="flex justify-between gap-3 py-2"
+                  className="flex flex-wrap justify-between gap-3 py-2"
                 >
                   <span>
                     {row.qty} {row.uom} × {row.item_name}
                     {Number(row.distributed_discount_amount) > 0 ? (
                       <span className="block text-xs text-on-surface-variant">
-                        Additional discount (excl. tax):{" "}
+                        Additional discount (excl.):{" "}
                         {formatCurrency(
                           row.distributed_discount_amount,
                           currency
@@ -516,25 +511,25 @@ export function SessionBill({
                       </span>
                     ) : null}
                   </span>
-                  <span className="tabular-nums">
+                  <span className="ml-auto text-right tabular-nums">
                     {formatCurrency(row.amount, currency)}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="flex justify-between">
+            <p className="flex justify-between gap-3 text-xs text-on-surface-variant tabular-nums">
               <span>Subtotal</span>
               <span>
                 {formatCurrency(bill.invoice.totals.net_total, currency)}
               </span>
             </p>
             {bill.invoice.taxes?.map((tax, index) => (
-              <p key={index} className="flex justify-between">
+              <p key={index} className="flex justify-between gap-3 text-xs text-on-surface-variant tabular-nums">
                 <span>{tax.description}</span>
                 <span>{formatCurrency(tax.tax_amount, currency)}</span>
               </p>
             ))}
-            <p className="flex justify-between border-t border-outline-variant pt-3 text-base font-semibold">
+            <p className="flex flex-wrap justify-between gap-3 border-t border-outline-variant pt-3 text-lg font-semibold tabular-nums">
               <span>Total</span>
               <span>
                 {formatCurrency(

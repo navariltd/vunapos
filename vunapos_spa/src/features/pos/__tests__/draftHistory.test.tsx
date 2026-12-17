@@ -6,7 +6,7 @@ import { InvoicesPage } from "../components/InvoicesPage";
 
 vi.mock("frappe-react-sdk", () => ({ useFrappeGetCall: () => ({}) }));
 
-it("filters held drafts by both fields and sends the selected invoice to Edit or Checkout", async () => {
+it("searches held drafts by invoice or customer and sends the selected invoice to Edit or Checkout", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -32,8 +32,8 @@ it("filters held drafts by both fields and sends the selected invoice to Edit or
       heldInvoices={[draft, ...others]} heldLoading={false} onBack={() => {}}
       onRestoreHeld={restore} onCheckoutHeld={checkout} />));
     await click("Draft Invoices");
-    await filter("Invoice number", "101");
-    await filter("Customer ID or name", "rose");
+    await filter("Invoice or customer…", "SINV-101");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
     expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
     await click("Edit");
     await click("Checkout");

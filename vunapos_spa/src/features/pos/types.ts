@@ -187,6 +187,10 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	can_close?: boolean;
+	checkout_blockers?: { name: string; doctype: string; status: string; error?: string; checkout?: string | null }[];
+	checkout_blockers_more?: boolean;
+	checkout_blockers_restricted?: boolean;
 	cashier_full_name?: string | null;
 	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
 	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
@@ -301,6 +305,10 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	/** Presentation identity when a document contains multiple rows of one item. */
+	catalogue_key?: string;
+	/** Document quantities are not a warehouse balance lookup. */
+	stock_info_disabled?: boolean;
 	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;
@@ -343,6 +351,7 @@ export type ItemDTO = {
 		has_serial_no?: boolean;
 	}>;
 	has_variants?: boolean | number;
+	variant_price_range?: { min: number; max: number } | null;
 	variant_count?: number;
 	variant_based_on?: string | null;
 	variant_of?: string | null;
@@ -527,6 +536,9 @@ export type HeldInvoiceDTO = {
 };
 
 export type PaymentInput = {
+	transaction_reference?: string;
+	transaction_date?: string;
+	ke_payment_request?: string;
 	mode_of_payment: string;
 	amount: number;
 	gateway_payment_link?: string;

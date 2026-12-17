@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 
-import type { POSClosingPreviewDTO } from "../types";
+import type { POSClosingPreviewDTO, POSSessionDTO } from "../types";
 import { formatCurrency } from "../utils";
 import { Button } from "../../../components/ui/Button";
 import {
@@ -13,6 +13,7 @@ import {
   ShiftDialog,
   ShiftMoneyInput,
 } from "./ShiftFrame";
+import { ShiftOverview } from "./ShiftOverview";
 import { ShiftCashActions } from "./ShiftCashActions";
 import { cachePosSession } from "../../../lib/cacheEngine";
 import type { CachedPosSession } from "../../../lib/types";
@@ -24,12 +25,14 @@ import {
 import { useConnectivity } from "../hooks/useConnectivity";
 
 type CloseShiftPageProps = {
+  status?: POSSessionDTO["status"];
   posProfile: string;
   currency?: string;
   onBack: () => void;
 };
 
 export function CloseShiftPage({
+  status,
   posProfile,
   currency,
   onBack,
@@ -71,12 +74,14 @@ export function CloseShiftPage({
       : "");
   return (
     <ClosingShiftForm
+      status={status}
       posProfile={posProfile}
       currency={currency}
       onBack={onBack}
       preview={preview}
       loadError={loadError}
       loading={previewCall.isLoading}
+      refreshing={previewCall.isValidating}
       busy={closeCall.loading}
       reachable={isReachable}
       refresh={() => void previewCall.mutate()}
@@ -99,6 +104,7 @@ export function CloseShiftPage({
 }
 
 export function ClosingShiftForm({
+  status,
   posProfile,
   currency,
   onBack,
@@ -110,6 +116,7 @@ export function ClosingShiftForm({
   refresh,
   submitCounts,
   requireCount = false,
+  refreshing = false,
 }: CloseShiftPageProps & {
   preview: POSClosingPreviewDTO | null;
   loadError?: string;
@@ -118,6 +125,7 @@ export function ClosingShiftForm({
   reachable: boolean;
   refresh: () => void;
   requireCount?: boolean;
+  refreshing?: boolean;
   submitCounts: (
     opening: string,
     balances: { mode_of_payment: string; closing_amount: number }[],
@@ -142,8 +150,12 @@ export function ClosingShiftForm({
 
   async function handleClose() {
     if (!preview || busy) return;
+    if (preview.can_close === false) {
+      setError("Resolve the sales needing attention before closing this shift.");
+      return;
+    }
     if (blocker || navigator.onLine === false) {
-      setError("Reconnect to the server before closing this shift.");
+      setError(blocker || "Reconnect to the server before closing this shift.");
       return;
     }
     if (
@@ -196,217 +208,24 @@ export function ClosingShiftForm({
     0,
   );
   return (
-    <section className="shift-theme h-full overflow-y-auto bg-background p-4 pb-[84px] lg:p-8">
-      <div inert={confirmOpen} className="mx-auto max-w-5xl space-y-5">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold">Shift overview</h1>
-            <p className="text-sm text-on-surface-variant">
-              {posProfile} · {preview?.opening_entry}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="ghost" onClick={onBack}>
-              Back to POS
-            </Button>
-            {preview && (
-              <Button
-                className="shift-action"
-                disabled={Boolean(blocker) || busy}
-                onClick={() => {
-                  setError("");
-                  setConfirmOpen(true);
-                }}
-              >
-                Close shift
-              </Button>
-            )}
-          </div>
-        </header>
-        {blocker || loadError || error ? (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container"
-          >
-            <AlertCircle className="size-4 shrink-0" />
-            {blocker || loadError || error}
-            {loadError && !preview && (
-              <Button variant="ghost" onClick={refresh}>
-                Retry
-              </Button>
-            )}
-          </div>
-        ) : null}
-
-        {loading ? (
-          <p className="py-12 text-center text-sm text-on-surface-variant">
-            Loading shift totals...
-          </p>
-        ) : null}
-        {preview ? (
-          <>
-            {preview.cash_drop_controls && (
-              <ShiftCashActions
-                key={preview.opening_entry}
-                preview={preview}
-                controls={preview.cash_drop_controls}
-                currency={currency}
-                refresh={refresh}
-                disabled={!reachable || busy}
-              />
-            )}
-            {Boolean(preview.cash_drops?.length) && (
-              <p className="text-sm">
-                Cash handed over:{" "}
-                <strong>
-                  {money(
-                    preview.cash_drops!.reduce(
-                      (total, row) => total + Number(row.amount),
-                      0,
-                    ),
-                    currency,
-                  )}
-                </strong>{" "}
-                · {preview.cash_drops!.length} handover(s). Already deducted
-                from expected cash.
-              </p>
-            )}
-            <div>
-              <Button variant="ghost" onClick={refresh}>
-                <RefreshCw className="mr-2 size-4" />
-                Refresh totals
-              </Button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Summary label="Invoices" value={String(preview.invoice_count)} />
-              <Summary
-                label="Net sales"
-                value={money(preview.net_total, currency)}
-              />
-              <Summary
-                label="Grand total"
-                value={money(preview.grand_total, currency)}
-              />
-            </div>
-            {preview.payment_activity ? (
-              <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-                <h3 className="font-semibold">Shift payment activity</h3>
-                <p className="mt-1 text-xs text-on-surface-variant">
-                  Credit sales are reported as sales but only their deposits are
-                  included in cash received. Reconciled credits are allocations
-                  only.
-                </p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Summary
-                    label="Checkout collections"
-                    value={money(
-                      preview.payment_activity.sales_collected,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Credit sales"
-                    value={money(
-                      preview.payment_activity.credit_sales,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Credit outstanding"
-                    value={money(
-                      preview.payment_activity.credit_outstanding,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Old invoice payments"
-                    value={money(
-                      preview.payment_activity.outstanding_invoice_payments,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Customer advances"
-                    value={money(
-                      preview.payment_activity.customer_advances,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Credits reconciled"
-                    value={money(
-                      preview.payment_activity.reconciled_existing_credits,
-                      currency,
-                    )}
-                  />
-                  <Summary
-                    label="Cash received"
-                    value={money(
-                      preview.payment_activity.cash_received,
-                      currency,
-                    )}
-                  />
-                </div>
-              </div>
-            ) : null}
-            <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold">Sales in this shift</h3>
-                  <p className="text-xs text-on-surface-variant">
-                    Invoices included in this closing reconciliation.
-                  </p>
-                </div>
-                <span className="text-sm font-medium">
-                  {preview.invoice_count} total
-                </span>
-              </div>
-              {preview.invoices?.length ? (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full min-w-[640px] text-left text-sm">
-                    <thead className="text-xs text-on-surface-variant">
-                      <tr className="border-b border-outline-variant">
-                        <th className="px-2 py-2 font-medium">Invoice</th>
-                        <th className="px-2 py-2 font-medium">Date / time</th>
-                        <th className="px-2 py-2 font-medium">Customer</th>
-                        <th className="px-2 py-2 text-right font-medium">
-                          Total
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.invoices.map((invoice) => (
-                        <tr
-                          key={`${invoice.doctype}:${invoice.name}`}
-                          className="border-b border-outline-variant last:border-0"
-                        >
-                          <td className="px-2 py-2 font-medium">
-                            {invoice.name}
-                            {invoice.is_return ? " (Return)" : ""}
-                          </td>
-                          <td className="px-2 py-2 text-on-surface-variant">
-                            {invoice.posting_date} {invoice.posting_time || ""}
-                          </td>
-                          <td className="px-2 py-2 text-on-surface-variant">
-                            {invoice.customer || "-"}
-                          </td>
-                          <td className="px-2 py-2 text-right font-medium">
-                            {money(invoice.grand_total, currency)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="mt-3 rounded-md bg-surface p-3 text-sm text-on-surface-variant">
-                  No submitted VunaPOS invoices belong to this opening session
-                  yet.
-                </p>
-              )}
-            </div>
-          </>
-        ) : null}
+    <section className="shift-theme shift-overview-shell h-full min-h-0">
+      <div inert={confirmOpen} className="h-full">
+        <ShiftOverview
+          profile={posProfile} preview={preview} currency={currency} status={status}
+          loading={loading} refreshing={refreshing} disabled={Boolean(blocker) || busy}
+          onBack={onBack} onRefresh={refresh}
+          onClose={() => { setError(""); setConfirmOpen(true); }}
+          notice={blocker || loadError || error ? <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
+            <AlertCircle className="size-4 shrink-0" />{blocker || loadError || error}
+            {loadError && !preview && <Button variant="ghost" onClick={refresh}>Retry</Button>}
+          </div> : null}
+          cashOperations={preview && (preview.cash_drop_controls || preview.cash_drops?.length) ? <>
+            {preview.cash_drop_controls && <ShiftCashActions key={preview.opening_entry} preview={preview} controls={preview.cash_drop_controls} currency={currency} refresh={refresh} disabled={!reachable || busy} />}
+            {Boolean(preview.cash_drops?.length) && <p className="text-xs text-on-surface-variant">
+              Cash handed over: <strong>{money(preview.cash_drops!.reduce((total, row) => total + Number(row.amount), 0), currency)}</strong> · {preview.cash_drops!.length} handover(s). Already deducted from expected cash.
+            </p>}
+          </> : null}
+        />
       </div>
       {confirmOpen && preview && (
         <ShiftDialog label="Close your shift" onDismiss={dismiss}>
@@ -434,7 +253,7 @@ export function ClosingShiftForm({
                 <Button
                   className="shift-action w-full"
                   aria-describedby="shift-close-consequence"
-                  disabled={busy || Boolean(blocker)}
+                  disabled={busy || Boolean(blocker) || preview.can_close === false}
                   onClick={handleClose}
                 >
                   {busy ? "Closing…" : "Close shift"}
@@ -529,15 +348,6 @@ export function ClosingShiftForm({
         </ShiftDialog>
       )}
     </section>
-  );
-}
-
-function Summary({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-      <p className="text-xs text-on-surface-variant">{label}</p>
-      <p className="mt-1 text-lg font-semibold">{value}</p>
-    </div>
   );
 }
 

@@ -362,6 +362,74 @@ def retry_queued_invoice(pos_profile: str, invoice_name: str) -> dict:
 	return invoice_to_dict(doc)
 
 
+def recover_checkout_submission(checkout: str, reason: str) -> dict:
+	"""Audited Desk recovery; retain the original cashier's posting context.
+
+	Checkout read access is currently restricted to System Manager. Also require
+	invoice write/submit permission, never grant recovery from a client role flag.
+	One explicit attempt is allowed after review, without resetting attempt history.
+	"""
+	from vunapos.services.profile_service import require_open_pos_session
+	from vunapos.utils.permissions import require_read, require_write
+
+	require_read("VunaPOS Checkout", checkout)
+	if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 1000:
+		frappe.throw(_("Explain what was corrected before retrying (up to 1,000 characters)."))
+	reference = frappe.db.get_value(
+		"VunaPOS Checkout", checkout, ["reference_doctype", "reference_name"], as_dict=True
+	)
+	if not reference or reference.reference_doctype != "Sales Invoice":
+		frappe.throw(_("Only queued Sales Invoices can be recovered here."))
+	require_read("Sales Invoice", reference.reference_name)
+	require_write("Sales Invoice", reference.reference_name)
+	doc = frappe.get_doc("Sales Invoice", reference.reference_name, for_update=True)
+	doc.check_permission("submit")
+	state = queue_state.read(doc)
+	if (
+		doc.docstatus != 0
+		or not doc.get("vunapos_invoice")
+		or state.status not in (QUEUE_STATUS_FAILED, QUEUE_STATUS_REQUIRES_REVIEW)
+	):
+		frappe.throw(_("Only failed checkouts or checkouts requiring review can be retried."))
+	profile = _get_worker_profile(doc)
+	cashier = doc.vunapos_session_cashier
+	if not frappe.db.get_value("User", cashier, "enabled"):
+		frappe.throw(_("The original cashier account must be enabled before retrying."))
+	if require_open_pos_session(profile.name, user=cashier).name != doc.vunapos_opening_entry:
+		frappe.throw(_("The original shift must still be open. Review the shift before retrying."))
+	manager = frappe.session.user
+	request_session = frappe.session.copy()
+	request_form = frappe.local.form_dict
+	previous_error = state.last_error or ""
+	doc.add_comment(
+		"Info",
+		_("Checkout recovery approved by {0}. Reason: {1}. Previous error: {2}").format(
+			frappe.utils.escape_html(manager),
+			frappe.utils.escape_html(reason.strip()),
+			frappe.utils.escape_html(previous_error),
+		),
+	)
+	try:
+		# Frappe captures the current user in the after-commit job. The worker keeps
+		# its existing provenance, permissions, stock and payment-entry checks.
+		# Reviewed trust boundary: cashier comes only from the locked invoice, not
+		# request input. Checkout read + invoice read/write/submit, enabled cashier,
+		# profile assignment and original open shift are checked above. See
+		# docs/shift-submission-recovery-2026-12-17.md for the security review.
+		frappe.set_user(cashier)  # nosemgrep: frappe-setuser
+		_validate_queue_stock(doc)
+		transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
+		_enqueue_submission_job(doc)
+		_publish_queue_update(doc)
+	finally:
+		frappe.set_user(manager)  # nosemgrep: frappe-setuser -- always restore the authenticated request user
+		# set_user also replaces sid, session data and request arguments. Restore
+		# the authenticated request, not merely its username, before returning.
+		frappe.session.update(request_session)
+		frappe.local.form_dict = request_form
+	return {"name": doc.name, "checkout": checkout, "status": QUEUE_STATUS_QUEUED}
+
+
 def recover_stale_checkout_jobs() -> None:
 	"""Restore queued jobs lost before pickup and processing jobs abandoned by a worker."""
 	for row in queue_state.active_rows([QUEUE_STATUS_QUEUED, QUEUE_STATUS_PROCESSING]):

@@ -13,13 +13,18 @@ const LOGIN_URL = "/login?redirect-to=/vunapos";
 
 // Frappe only accepts POST for logout; a plain link to /?cmd=web_logout is a GET
 // and is refused with 403 "Not permitted".
-export function LogoutButton() {
+export function LogoutButton({ quiet = false }: { quiet?: boolean }) {
   const { logout } = useFrappeAuth();
   const showToast = useUiFeedbackStore((s) => s.showToast);
   const bootstrap = useBootstrapData();
   const posMode = bootstrap.data?.pos_mode;
   const canTakePayment = bootstrap.data?.can_take_payment;
-  const shiftContext = { posMode, canTakePayment, restaurantRoles: bootstrap.data?.restaurant_roles, canManageRestaurant: bootstrap.data?.can_manage_restaurant };
+  const shiftContext = {
+    posMode,
+    canTakePayment,
+    restaurantRoles: bootstrap.data?.restaurant_roles,
+    canManageRestaurant: bootstrap.data?.can_manage_restaurant,
+  };
   // Shares its request with PosOpeningGate; skipped for users who hold no shifts.
   const { session } = usePosSessionStatus(
     shiftCheckNeeded(shiftContext) ? bootstrap.data?.pos_profile : undefined,
@@ -36,12 +41,20 @@ export function LogoutButton() {
     } catch {
       setLoggingOut(false);
       setConfirmOpen(false);
-      showToast({ type: "error", message: "Could not log out. Check the connection and try again." });
+      showToast({
+        type: "error",
+        message: "Could not log out. Check the connection and try again.",
+      });
     }
   }
 
   function requestLogout() {
-    if (shouldConfirmLogout({ ...shiftContext, shiftOpen: Boolean(session?.ready) })) {
+    if (
+      shouldConfirmLogout({
+        ...shiftContext,
+        shiftOpen: Boolean(session?.ready),
+      })
+    ) {
       setConfirmOpen(true);
       return;
     }
@@ -52,12 +65,16 @@ export function LogoutButton() {
     <>
       <button
         type="button"
-        className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-error px-3 text-sm font-medium text-on-error hover:bg-error-container hover:text-on-error-container disabled:opacity-60"
+        className={
+          quiet
+            ? "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-outline-variant px-3 text-sm font-medium text-error hover:bg-error-container disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-primary md:w-auto"
+            : "inline-flex h-10 items-center justify-center gap-2 rounded-md bg-error px-3 text-sm font-medium text-on-error hover:bg-error-container hover:text-on-error-container disabled:opacity-60"
+        }
         disabled={loggingOut}
         onClick={requestLogout}
       >
         <LogOut className="size-4" />
-        {loggingOut ? "Logging out..." : "Logout"}
+        {loggingOut ? "Signing out..." : "Sign out"}
       </button>
       <ConfirmDialog
         isOpen={confirmOpen}

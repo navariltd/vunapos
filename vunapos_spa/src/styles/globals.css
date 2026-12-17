@@ -18,35 +18,12 @@
 @media (max-width: 47.999rem) {
   .kitchen-workspace { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   .primary-nav ~ main .kitchen-workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .primary-nav ~ main .shift-overview-shell { padding-bottom: calc(3.5rem + env(safe-area-inset-bottom)); }
+  .primary-nav ~ main .stock-list-page { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
 }
 body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow]) .workspace-nav { display: none; }
 
-/* Opt in by workflow; the rest of the POS keeps its current theme. */
-.shift-theme {
-  --color-surface: #ffffff;
-  --color-background: #f6f7f8;
-  --color-surface-container-low: #f6f7f8;
-  --color-on-surface: #191b1d;
-  --color-on-surface-variant: #656a70;
-  --color-outline-variant: #e5e7ea;
-  --color-primary: #c54514;
-  --color-primary-container: #96330e;
-  --color-on-primary: #ffffff;
-  --color-outline: var(--color-primary);
-  --color-secondary: #15803d;
-}
-:root[data-theme="dark"] .shift-theme {
-  --color-background: #181a1c;
-  --color-surface: #202225;
-  --color-surface-container-low: #292c30;
-  --color-outline-variant: #44484d;
-  --color-on-surface: #f6f7f8;
-  --color-on-surface-variant: #b8bdc2;
-  --color-primary: #f58c54;
-  --color-primary-container: #fdd7c1;
-  --color-on-primary: #191b1d;
-  --color-secondary: #83d69d;
-}
+/* All workspaces inherit the same application tokens, including portals. */
 .shift-theme :is(input, select):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .shift-theme .shift-action {
   --color-primary: #f58c54;
@@ -60,12 +37,14 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
   --color-on-primary: #ffffff;
 }
 
-/* Design tokens ported from Frappe desk's SCSS (_colors.scss, css_variables.scss) so vunapos matches desk's UI. */
+/* VunaPOS Quiet Professional application tokens. */
 @theme {
+  --color-scrim: #191b1d;
+	--color-success: #15803d;
 	--font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 
-	--color-background: #f8f8f8;
-	--color-on-background: #171717;
+	--color-background: #f6f7f8;
+	--color-on-background: #191b1d;
 
 	/* Restaurant table status (design decision 13). Never used without an icon or label. */
 	--color-status-free: #16a34a;
@@ -78,21 +57,21 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
 	--color-status-qr-container: color-mix(in srgb, var(--color-status-qr) 14%, var(--color-surface));
 
 	--color-surface: #ffffff;
-	--color-surface-container: #f3f3f3;
-	--color-surface-container-low: #f8f8f8;
+	--color-surface-container: #f6f7f8;
+	--color-surface-container-low: #f6f7f8;
 	--color-surface-container-high: #ededed;
 	--color-surface-container-highest: #e2e2e2;
 
 	--color-surface-variant: #ededed;
-	--color-on-surface: #171717;
-	--color-on-surface-variant: #525252;
+	--color-on-surface: #191b1d;
+	--color-on-surface-variant: #656a70;
 
-	--color-primary: #171717;
+	--color-primary: #c54514;
 	--color-on-primary: #ffffff;
-	--color-primary-container: #383838;
+	--color-primary-container: #96330e;
 	--color-on-primary-container: #ffffff;
 
-	--color-secondary: #16794c;
+	--color-secondary: #15803d;
 	--color-on-secondary: #ffffff;
 	--color-secondary-container: #e4f5e9;
 	--color-on-secondary-container: #16794c;
@@ -102,10 +81,10 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
 	--color-tertiary-container: #fdfaed;
 	--color-on-tertiary-container: #91400d;
 
-	--color-outline: #c7c7c7;
-	--color-outline-variant: #ededed;
+	--color-outline: var(--color-primary);
+	--color-outline-variant: #e5e7ea;
 
-	--color-error: #cc2929;
+	--color-error: #b91c1c;
 	--color-on-error: #ffffff;
 	--color-error-container: #fff0f0;
 	--color-on-error-container: #941f1f;
@@ -194,33 +173,31 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
  * Overriding these custom properties re-themes the whole app - no per-component changes needed.
  */
 :root[data-theme="dark"] {
-	--color-background: #171717;
-	--color-on-background: #f8f8f8;
+	--color-background: #181a1c;
+	--color-on-background: #f6f7f8;
+	--color-success: #83d69d;
 
 	--color-status-free: #4ade80;
 	--color-status-occupied: #60a5fa;
 	--color-status-paid: #fbbf24;
 	--color-status-qr: #a78bfa;
 
-	--color-surface: #1c1c1c;
-	--color-surface-container: #232323;
-	--color-surface-container-low: #1c1c1c;
+	--color-surface: #202225;
+	--color-surface-container: #292c30;
+	--color-surface-container-low: #292c30;
 	--color-surface-container-high: #2a2a2a;
 	--color-surface-container-highest: #313131;
 
 	--color-surface-variant: #232323;
-	--color-on-surface: #f8f8f8;
-	--color-on-surface-variant: #c7c7c7;
+	--color-on-surface: #f6f7f8;
+	--color-on-surface-variant: #b8bdc2;
 
-	/* Desk's dark mode sets --btn-primary to a light gray (gray-300) - a
-	   near-black primary is invisible on a near-black background, so this
-	   inverts the same way desk's own does. */
-	--color-primary: #e2e2e2;
-	--color-on-primary: #171717;
-	--color-primary-container: #383838;
-	--color-on-primary-container: #f8f8f8;
+	--color-primary: #f58c54;
+	--color-on-primary: #191b1d;
+	--color-primary-container: #fdd7c1;
+	--color-on-primary-container: #191b1d;
 
-	--color-secondary: #4ade80;
+	--color-secondary: #83d69d;
 	--color-on-secondary: #171717;
 	--color-secondary-container: #16452e;
 	--color-on-secondary-container: #86efac;
@@ -230,10 +207,10 @@ body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow])
 	--color-tertiary-container: #4a3010;
 	--color-on-tertiary-container: #f3c579;
 
-	--color-outline: #525252;
-	--color-outline-variant: #383838;
+	--color-outline: var(--color-primary);
+	--color-outline-variant: #44484d;
 
-	--color-error: #eb9091;
+	--color-error: #ffa5a5;
 	--color-on-error: #171717;
 	--color-error-container: #3d1f1f;
 	--color-on-error-container: #eb9091;

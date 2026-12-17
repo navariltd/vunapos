@@ -62,7 +62,7 @@ describe("one selling interface", () => {
         <aside>Cart</aside>
       </SellingWorkspace>
     );
-    expect(html).toContain("Search by item name, code, or barcode");
+    expect(html).toContain("Search items");
     expect(html).toContain("Menu sections");
     expect(html).toContain("Switch to list view");
   });
@@ -103,6 +103,10 @@ describe("one selling interface", () => {
       isOnline: true,
     };
     const html = renderToStaticMarkup(<CartPanel {...props} />);
+    expect(html).toContain("0");
+    expect(html).toContain("lines");
+    expect(html).toContain("Your cart is empty");
+    expect(html).toContain("Select a product or scan a barcode to begin.");
     expect(html.indexOf("Dine In")).toBeLessThan(
       html.indexOf("Customer selector")
     );

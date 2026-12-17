@@ -18,6 +18,7 @@ export function SearchSelect({
   retry,
   clearable,
   popover = false,
+  popoverWidth,
 }: {
   id: string;
   options: Option[];
@@ -34,6 +35,7 @@ export function SearchSelect({
   retry?: () => void;
   clearable?: boolean;
   popover?: boolean;
+  popoverWidth?: number;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -113,7 +115,8 @@ export function SearchSelect({
         <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
       </button>
       {open && !disabled ? (
-        <div className={`mt-2 rounded-md border border-outline-variant bg-surface p-3 ${popover ? "absolute inset-x-0 top-full z-20 shadow-md" : ""}`}>
+        <div style={popover && popoverWidth ? { width: `min(${popoverWidth}px, calc(100vw - 32px))` } : undefined}
+          className={`mt-2 rounded-md border border-outline-variant bg-surface p-3 ${popover ? `${popoverWidth ? "right-0" : "inset-x-0"} absolute top-full z-20 shadow-md` : ""}`}>
           <div className="relative">
             <Search
               aria-hidden="true"

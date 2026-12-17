@@ -997,10 +997,12 @@ def _reserved_batch_qtys(doc):
 	return reserved
 
 
-def _allocate_batches_for_doc(item_code, qty, warehouse, reserved):
+def _allocate_batches_for_doc(item_code, qty, warehouse, reserved, batches=None):
 	remaining_qty = flt(qty)
 	allocations = []
-	for batch in get_item_batches(item_code, warehouse=warehouse).get("batches", []):
+	if batches is None:
+		batches = get_item_batches(item_code, warehouse=warehouse).get("batches", [])
+	for batch in batches:
 		if remaining_qty <= 0:
 			break
 		key = (item_code, warehouse, batch.get("batch_no"))
@@ -1476,12 +1478,61 @@ def hold_invoice(invoice_doctype, invoice_name, tax_id=None):
 	return invoice_to_dict(doc)
 
 
+def _refresh_restored_batches(result, profile):
+	"""Repair stale outward batch selections in the returned cart, never the saved draft."""
+	reserved = {}
+	balances = {}
+	for row in result.get("items", []):
+		if not row.get("has_batch_no") or row.get("has_serial_no") or flt(row.get("qty")) <= 0:
+			continue
+		item = row["item_code"]
+		warehouse = row.get("warehouse") or profile.warehouse
+		key = (item, warehouse)
+		if key not in balances:
+			balances[key] = get_item_batches(item, warehouse=warehouse).get("batches", [])
+		batches = balances[key]
+		row["actual_qty"] = sum(flt(batch["available_qty"]) for batch in batches)
+		available = {batch["batch_no"]: batch for batch in batches}
+		qty = flt(row["qty"]) * flt(row.get("conversion_factor") or 1)
+		allocations = row.get("batch_allocations") or []
+		valid = (
+			bool(allocations)
+			and abs(sum(flt(a.get("qty")) for a in allocations) - qty) < 0.000001
+			and len({a.get("batch_no") for a in allocations}) == len(allocations)
+			and all(
+				a.get("batch_no") in available
+				and flt(a.get("qty")) > 0
+				and flt(a["qty"])
+				<= flt(available[a["batch_no"]]["available_qty"])
+				- flt(reserved.get((item, warehouse, a["batch_no"])))
+				for a in allocations
+			)
+		)
+		if valid:
+			for allocation in allocations:
+				batch_key = (item, warehouse, allocation["batch_no"])
+				reserved[batch_key] = flt(reserved.get(batch_key)) + flt(allocation["qty"])
+				allocation["available_qty"] = available[allocation["batch_no"]]["available_qty"]
+		else:
+			row["batch_allocations"] = _allocate_batches_for_doc(item, qty, warehouse, reserved, batches)
+			row["batch_no"] = (
+				row["batch_allocations"][0]["batch_no"] if len(row["batch_allocations"]) == 1 else None
+			)
+			row["serial_and_batch_bundle"] = None
+
+
 def restore_invoice(invoice_doctype, invoice_name):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=True)
 	require_open_pos_session(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
 	# Loading is read-only: a cashier can reopen a stale draft to replace its customer.
 	result = invoice_to_dict(doc)
 	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+	if (
+		doc.doctype in SUPPORTED_INVOICE_DOCTYPES
+		and not doc.get("is_return")
+		and not doc.get("vunapos_restaurant")
+	):
+		_refresh_restored_batches(result, profile)
 	result["checkout_field_values"] = {
 		field["fieldname"]: doc.get(field["fieldname"])
 		for field in get_global_checkout_fields(profile)

@@ -1,5 +1,5 @@
 import { Button } from "../../../components/ui/Button";
-import { formatCurrency } from "../../pos/utils";
+import { formatCurrency, statusBadgeClass } from "../../pos/utils";
 import type { RestaurantSessionDTO } from "../types";
 import { CancelOrderItems } from "./CancelOrderItems";
 
@@ -24,13 +24,13 @@ export function SessionPlacedOrders({
         <section
           key={round.name}
           aria-label={`Order ${index + 1}`}
-          className="rounded-lg border border-outline-variant bg-surface"
+          className={`rounded-lg border border-outline-variant bg-surface ${round.status === "Cancelled" ? "opacity-60" : ""}`}
         >
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant px-4 py-3 text-sm">
             <div>
               <h3 className="font-semibold">
                 Order {index + 1}
-                {round.status === "Cancelled" ? " · Cancelled" : ""}
+                <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-normal ${statusBadgeClass(round.status)}`}>{round.status}</span>
               </h3>
               <p className="text-xs text-on-surface-variant">{round.name}</p>
             </div>

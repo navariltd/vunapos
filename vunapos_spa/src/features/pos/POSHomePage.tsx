@@ -36,6 +36,7 @@ import {
   VunaApiError,
 } from "../../services/vunaApi";
 import { CartPanel } from "./components/CartPanel";
+import { CartHeader } from "./components/CartHeader";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { CustomersPage } from "../customers/CustomersPage";
@@ -1140,7 +1141,7 @@ export function POSHomePage({
             heldLoading={cartIsHeldLoading}
             onBack={() => setActivePage("Home")}
             onRestoreHeld={handleRestoreHeld}
-            onCheckoutHeld={(invoice) => void handleRestoreHeld(invoice, true)}
+            onCheckoutHeld={(invoice) => handleRestoreHeld(invoice, true)}
           />
         )
       ) : activePage === "Payments" ? (
@@ -1164,6 +1165,7 @@ export function POSHomePage({
         allowCustomerManagement ? (
           getCustomerFromPath(currentPath) ? (
             <CustomerDetailsPage
+              allowReceivePayment={navAccess.receive}
               customer={getCustomerFromPath(currentPath) || ""}
               posProfile={bootstrap.data?.pos_profile}
               onStartSale={(customer) => {
@@ -1187,6 +1189,7 @@ export function POSHomePage({
       ) : activePage === "Close Shift" ? (
         bootstrap.data?.pos_profile ? (
           <CloseShiftPage
+            status={bootstrap.data.session?.status}
             currency={bootstrap.data.currency}
             posProfile={bootstrap.data.pos_profile}
             onBack={() => navigateToPosPage("Home")}
@@ -1201,7 +1204,7 @@ export function POSHomePage({
       ) : activePage === "Profile" ? (
         <UserProfilePage bootstrap={bootstrap.data} />
       ) : (
-        <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
+        <SellingWorkspace className="retail-theme" scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
           checkoutShortcut
@@ -1257,7 +1260,7 @@ export function POSHomePage({
               cartActions.updateCartItemBatchAllocations
             }
             onUpdateUom={cartActions.updateCartItemUom}
-            onAddItemUom={cartActions.addCartItemUom}
+            onDuplicateItem={cartActions.duplicateCartItem}
             onUpdateSerialAllocations={
               cartActions.updateCartItemSerialAllocations
             }
@@ -1268,7 +1271,7 @@ export function POSHomePage({
       {activePage === "Home" ? (
         <button
           type="button"
-          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
+          className="retail-theme fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
           onClick={() => setIsCartOpen(true)}
           aria-label="Open cart"
         >
@@ -1282,29 +1285,17 @@ export function POSHomePage({
       ) : null}
 
       {isCartOpen ? (
-        <div role="dialog" aria-modal="true" aria-label="Cart" className="fixed inset-0 z-50 xl:hidden">
+        <div role="dialog" aria-modal="true" aria-label="Cart" className="retail-theme fixed inset-0 z-50 xl:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/30"
             onClick={() => setIsCartOpen(false)}
             aria-label="Close cart"
           />
-          <div className="absolute bottom-0 right-0 top-0 flex w-[min(92vw,32rem)] flex-col border-l border-outline-variant bg-surface shadow-lg">
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-outline-variant px-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-on-surface">
-                <ShoppingCart className="size-4 text-primary" />
-                Cart
-              </div>
-              <button
-                type="button"
-                className="flex h-touch w-touch items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
-                onClick={() => setIsCartOpen(false)}
-                aria-label="Close cart"
-              >
-                <X className="size-5" />
-              </button>
-            </div>
+          <div className="absolute bottom-[env(safe-area-inset-bottom)] right-0 top-[env(safe-area-inset-top)] flex w-[min(88vw,32rem)] flex-col rounded-l-xl border border-outline-variant bg-surface">
+            <CartHeader lines={cartInvoice?.items?.length || 0} onClose={() => setIsCartOpen(false)} />
             <CartPanel
+              showHeader={false}
               lastAddedLine={lastAddedLine}
               allowCustomerCreation={allowCustomerCreation}
               allowPriceListSwitching={
@@ -1356,7 +1347,7 @@ export function POSHomePage({
                 cartActions.updateCartItemBatchAllocations
               }
               onUpdateUom={cartActions.updateCartItemUom}
-              onAddItemUom={cartActions.addCartItemUom}
+              onDuplicateItem={cartActions.duplicateCartItem}
               onUpdateSerialAllocations={
                 cartActions.updateCartItemSerialAllocations
               }

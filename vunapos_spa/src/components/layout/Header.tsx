@@ -1,4 +1,5 @@
-import { ChevronDown, CircleUserRound, Lock, Unlock } from "lucide-react";
+import { CircleUserRound, CirclePause, Lock, Unlock } from "lucide-react";
+import { HeaderModeSelector } from "./HeaderModeSelector";
 import { useState, type ReactNode } from "react";
 
 import { useThemeSync } from "../../features/pos/hooks/useThemeSync";
@@ -8,6 +9,8 @@ import { navigateToPosPage } from "../../lib/stores/navigationStore";
 export type OrderType = "Sales Invoice" | "Sales Order";
 
 type HeaderProps = {
+  heldCount?: number;
+  onOpenHeld?: () => void;
   actions?: ReactNode;
   navigationMenu?: ReactNode;
   allowOrderTypeChange?: boolean;
@@ -21,6 +24,7 @@ type HeaderProps = {
 
 export function Header({
   actions, navigationMenu,
+  heldCount = 0, onOpenHeld,
   allowOrderTypeChange = true,
   orderType,
   onOrderTypeChange,
@@ -45,7 +49,7 @@ export function Header({
           {navigationMenu}
           <a
             href="/desk"
-            className="flex cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary"
+            className="hidden cursor-pointer items-center rounded-md p-1 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary sm:flex"
             aria-label="Go to Desk"
             title="Go to Desk"
           >
@@ -63,15 +67,6 @@ export function Header({
         </div>
         <div className="flex min-w-0 items-center gap-2">
           {actions}
-          <button
-            type="button"
-            className="hidden lg:flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
-            onClick={() => navigateToPosPage("Profile")}
-            aria-label="Open user profile"
-            title="User profile"
-          >
-            <CircleUserRound className="size-5" />
-          </button>
           {salespersonPinEnabled ? (
             <div className="hidden items-center gap-2 rounded-md bg-surface-container-low px-2 py-1 text-xs sm:flex">
               <span className="text-on-surface-variant">Sales Person</span>
@@ -95,28 +90,29 @@ export function Header({
               ) : null}
             </div>
           ) : null}
-          {orderType && onOrderTypeChange ? (
-            <label className="flex items-center gap-2 text-xs text-on-surface-variant">
-              <span className="hidden sm:inline">Order Type</span>
-              <span className="relative">
-                <select
-                  className="h-8 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-xs font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8 sm:text-sm"
-                  disabled={orderTypes.length < 2}
-                  value={orderType}
-                  onChange={(event) =>
-                    onOrderTypeChange(event.target.value as OrderType)
-                  }
-                >
-                  {orderTypes.map((type) => (
-                    <option key={type} value={type}>
-                      {type === "Sales Invoice" ? "Invoice" : "Order"}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" />
-              </span>
-            </label>
+          {onOpenHeld ? (
+            <button type="button" onClick={onOpenHeld} aria-label={`Held invoices: ${heldCount >= 20 ? "20 or more" : heldCount}`} title="Held invoices"
+              className="flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-md border border-outline-variant px-2 text-sm font-medium text-on-surface hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary sm:px-3">
+              <CirclePause className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Held</span>
+              <span className="rounded-full bg-surface-container px-1.5 text-xs tabular-nums">{heldCount >= 20 ? "20+" : heldCount}</span>
+            </button>
           ) : null}
+          {orderType && onOrderTypeChange ? (
+            <HeaderModeSelector label="Order type" value={orderType}
+              options={orderTypes.map(type => ({ value: type, label: type === "Sales Invoice" ? "Invoice" : "Order" }))}
+              onChange={value => onOrderTypeChange(value as OrderType)} />
+          ) : null}
+          <span id="workspace-header-mode" className="empty:hidden" />
+          <button
+            type="button"
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
+            onClick={() => navigateToPosPage("Profile")}
+            aria-label="Open user profile"
+            title="User profile"
+          >
+            <CircleUserRound className="size-6" />
+          </button>
         </div>
       </div>
     </header>

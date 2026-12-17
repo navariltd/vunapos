@@ -27,6 +27,8 @@ export const customerRepository = {
 		return rows
 			.filter((row) =>
 				row.customer_name.toLowerCase().includes(needle)
+				|| row.customer.toLowerCase().includes(needle)
+				|| (row.email_id ?? "").toLowerCase().includes(needle)
 				|| (row.mobile_no ?? "").toLowerCase().includes(needle)
 				|| Boolean(digits && nationalDigits(row.mobile_no ?? "", isd)?.includes(digits)))
 			.slice(0, limit);

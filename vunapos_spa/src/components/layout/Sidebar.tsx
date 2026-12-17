@@ -24,7 +24,7 @@ import {
 export type { NavFeatureFlags, PosMode } from "./navItems";
 
 const activeLinkClass =
-  "border border-primary bg-primary text-on-primary shadow-sm dark:bg-primary dark:text-on-primary";
+  "bg-[var(--nav-selected)] text-[var(--nav-active)]";
 const inactiveLinkClass =
   "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface";
 
@@ -60,11 +60,11 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "workspace-desktop-sidebar flex-col border-r border-outline-variant bg-surface-container-low p-2 transition-[width]",
+        "workspace-desktop-sidebar min-h-0 shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-outline-variant bg-surface-container-low p-2 transition-[width]",
         isCollapsed ? "w-[72px]" : "w-60"
       )}
     >
-      <nav className="space-y-0.5">
+      <nav className="shrink-0 space-y-0.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = isItemActive(item, activePage);
@@ -72,6 +72,7 @@ export function Sidebar({
             <a
               key={item.label}
               href={getPosPagePath(item.label)}
+              aria-current={isActive ? "page" : undefined}
               title={isCollapsed ? item.title : undefined}
               className={cn(
                 "flex h-touch w-full items-center gap-3 rounded-md px-3 text-left text-sm font-medium transition-colors",
@@ -89,7 +90,7 @@ export function Sidebar({
           );
         })}
       </nav>
-      <div className="mt-auto space-y-1 border-t border-outline-variant pt-2">
+      <div className="mt-auto shrink-0 space-y-1 border-t border-outline-variant pt-2">
         <button
           type="button"
           className={cn(
@@ -113,6 +114,7 @@ export function Sidebar({
             <a
               key={item.label}
               href={getPosPagePath(item.label)}
+              aria-current={isItemActive(item, activePage) ? "page" : undefined}
               title={isCollapsed ? item.title : undefined}
               className={cn(
                 "flex h-touch w-full items-center gap-3 rounded-md px-3 text-left text-sm font-medium transition-colors",
@@ -133,6 +135,7 @@ export function Sidebar({
         })}
         <a
           href={getPosPagePath("Profile")}
+          aria-current={activePage === "Profile" ? "page" : undefined}
           title={isCollapsed ? cashier || "User Profile" : undefined}
           className={cn(
             "flex min-h-touch w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors",
@@ -148,7 +151,7 @@ export function Sidebar({
             className={cn(
               "flex size-7 shrink-0 items-center justify-center rounded-full",
               activePage === "Profile"
-                ? "bg-on-primary/15 text-on-primary"
+                ? "bg-[var(--nav-selected)] text-[var(--nav-active)]"
                 : "bg-primary-container text-on-primary-container"
             )}
           >

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	addMenuItem,
 	addUnsentUom,
+	duplicateUnsentLine,
 	draftSubtotal,
 	effectiveHeader,
 	hasPendingChanges,
@@ -68,6 +69,13 @@ function serverOrder(overrides: Partial<RestaurantOrderDTO> = {}): RestaurantOrd
 }
 
 describe("unsent lines", () => {
+	it("duplicates an unsent line in the same unit with an independent identity", () => {
+		const draft = setUnsentQty(addMenuItem(fresh(), tea, nextId), "line-1", 3);
+		const next = duplicateUnsentLine(draft, "line-1", nextId, false);
+		expect(next.unsent).toHaveLength(2);
+		expect(next.unsent[0]).toEqual(draft.unsent[0]);
+		expect(next.unsent[1]).toMatchObject({ line_id: "line-2", item_code: tea.item_code, uom: "Nos", qty: 1, note: "" });
+	});
 	it.each([true, false])("adds a separate UOM at the configured position (top: %s)", (top) => {
 		let draft = addMenuItem(fresh(), tea, nextId);
 		draft = setUnsentQty(draft, "line-1", 3);

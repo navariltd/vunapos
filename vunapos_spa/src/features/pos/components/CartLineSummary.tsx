@@ -12,6 +12,7 @@ type Props = {
   lastAdded?: boolean;
   unitPicker?: ReactNode;
   currency?: string;
+  financials?: ReactNode;
   onToggle?: (id: string) => void;
   onRemove: (id: string) => void;
   onUpdateQty: (id: string, qty: number) => Promise<void>;
@@ -23,6 +24,7 @@ export function CartLineSummary({
   expanded,
   disabled,
   currency,
+  financials,
   quantityLocked,
   lastAdded,
   unitPicker,
@@ -75,8 +77,8 @@ export function CartLineSummary({
   };
 
   return (
-    <div className={expanded ? "bg-surface-container p-3" : "p-3"}>
-      <div className="flex items-start justify-between gap-3">
+    <div className="py-3">
+      <div className="flex items-start justify-between gap-1">
         <Title
           type={toggle ? "button" : undefined}
           className={`flex min-w-0 flex-1 items-start justify-between gap-3 text-left ${toggle ? "cursor-pointer rounded-sm focus-visible:outline-primary" : ""}`}
@@ -86,7 +88,7 @@ export function CartLineSummary({
         >
           <span className="min-w-0">
             <span className="flex items-center gap-2">
-              <span className="block truncate text-sm font-semibold text-on-surface">
+              <span className="block line-clamp-2 text-sm font-semibold text-on-surface">
                 {item.item_name}
               </span>
               {item.is_free_item ? (
@@ -122,7 +124,7 @@ export function CartLineSummary({
         </Title>
         <button
           type="button"
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-error hover:bg-error-container disabled:opacity-50"
+          className="flex size-11 shrink-0 items-center justify-center rounded-lg text-error hover:bg-error-container disabled:opacity-50"
           disabled={itemDisabled}
           onClick={() => onRemove(lineId)}
           aria-label={`Remove ${item.item_name}`}
@@ -130,13 +132,13 @@ export function CartLineSummary({
           <Trash2 className="size-4" />
         </button>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex min-w-min flex-1 flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 min-[600px]:gap-x-2">
+        <div className="contents min-[600px]:flex min-[600px]:min-w-min min-[600px]:flex-1 min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:gap-2">
         <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-outline-variant bg-surface">
           <button
             type="button"
             disabled={itemDisabled || quantityLocked || item.qty <= 1}
-            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex h-11 w-8 min-[600px]:w-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty - 1), item.qty - 1);
               void updateQuantity(item.qty - 1);
@@ -150,7 +152,8 @@ export function CartLineSummary({
             aria-keyshortcuts={lastAdded && !quantityLocked && !itemDisabled ? "F4" : undefined}
             title={lastAdded && !quantityLocked && !itemDisabled ? "F4: Edit quantity · Enter: Apply · Esc: Cancel" : undefined}
             aria-label={`${item.item_name} quantity`}
-            className="h-10 w-20 border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary"
+            className="h-11 w-9 appearance-none tabular-nums border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            style={{ width: `${Math.max(3.5, Math.min(10, quantity.length + 2))}ch` }}
             disabled={itemDisabled || quantityLocked}
             inputMode="decimal"
             min="0.000001"
@@ -175,7 +178,7 @@ export function CartLineSummary({
           <button
             type="button"
             disabled={itemDisabled || quantityLocked}
-            className="flex h-10 w-10 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
+            className="flex h-11 w-8 min-[600px]:w-11 items-center justify-center hover:bg-surface-container-low disabled:opacity-50"
             onClick={() => {
               setQuantity(String(item.qty + 1), item.qty + 1);
               void updateQuantity(item.qty + 1);
@@ -186,21 +189,21 @@ export function CartLineSummary({
           </button>
         </div>
         {unitPicker || (
-          <span data-sale-unit={!itemDisabled && lastAdded ? true : undefined} tabIndex={-1} className="group inline-flex h-11 min-w-24 items-center rounded-md px-3 text-base font-medium text-on-surface-variant focus:outline-primary">
+          <span data-sale-unit={!itemDisabled && lastAdded ? true : undefined} tabIndex={-1} className="group inline-flex h-11 min-[600px]:min-w-24 items-center rounded-lg px-2 text-sm min-[600px]:text-base font-medium text-on-surface-variant focus:outline-primary">
             <span className="mr-1 hidden text-xs group-focus:inline">Only sold in</span>
             <span className="sr-only">Selling unit: </span>
             <span className="truncate">{item.uom || item.stock_uom || item.uoms?.[0]?.uom || "—"}</span>
           </span>
         )}
         </div>
-        <div className="ml-auto shrink-0 text-right">
+        {financials !== undefined ? financials : <div className="ml-auto shrink-0 text-right tabular-nums">
           <p className="text-xs text-on-surface-variant">
             {item.qty} × {formatCurrency(item.rate, currency)}
           </p>
           <p className="text-sm font-semibold text-on-surface">
             {formatCurrency(item.amount, currency)}
           </p>
-        </div>
+        </div>}
       </div>
       {quantityError ? (
         <p

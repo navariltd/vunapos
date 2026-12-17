@@ -157,7 +157,8 @@ describe("stock request draft", () => {
       ).error
     ).toContain("exact batches or serial");
   });
-  it("renders a large receiving form with editable accepted quantities and fixed actions", () => {
+  it("renders transferred items with a preselected accepted cart and local confirmation", () => {
+    vi.stubGlobal("window", {matchMedia:()=>({matches:true}),innerWidth:1440});
     const transfer: StockEntryDetails = {
       name: "STE-1",
       posting_date: "2026-11-18",
@@ -198,13 +199,17 @@ describe("stock request draft", () => {
       />
     );
     expect(html).toContain("Accepted quantity from batch BATCH-1");
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain("max-w-6xl");
+    expect(html).toContain("data-focused-workflow");
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("min-h-0 flex-1 overflow-y-auto");
-    expect(html).toContain('aria-label="Accepted quantity for Milk"');
+    expect(html).toContain('aria-label="Milk quantity"');
     expect(html).toContain('aria-label="Receipt UOM for Milk"');
-    expect(html).toContain("Left in transit");
-    expect(html).toContain("Receive stock</button>");
+    expect(html).toContain("In transit:");
+    expect(html).toContain("Remaining:");
+    expect(html).toContain('aria-label="Remove Milk"');
+    expect(html).not.toContain("items selected");
+    expect(html).toContain("Confirm items</button>");
+    expect(html).not.toContain("Save</button>");
   });
   it("validates exact partial batch and serial allocations in stock UOM", () => {
     const row: StockEntryDetails["items"][number] = {
@@ -581,7 +586,7 @@ describe("stock navigation and result", () => {
     const html = renderToStaticMarkup(
       <ReceiptActions receipt={workflow} disabled={false} onChoose={vi.fn()} />
     );
-    expect(html).toContain("Send for approval</button>");
+    expect(html).toContain('aria-label="Actions"');
     expect(html).not.toContain("Submit Receipt</button>");
     expect(
       renderToStaticMarkup(
@@ -634,36 +639,36 @@ describe("stock navigation and result", () => {
       />
     );
     expect(html).toContain('aria-label="Stock views"');
-    expect(html).toContain("Draft requests</button>");
-    expect(html).toContain("Submitted requests</button>");
-    expect(html).toContain("Incoming transfers</button>");
+    expect(html).toContain("Draft Requests</button>");
+    expect(html).toContain("Submitted Requests</button>");
+    expect(html).toContain("Incoming Transfers</button>");
     expect(html).toContain("max-w-6xl");
     expect(html).toContain('role="tablist"');
-    expect(html).toContain('aria-label="Receipt status"');
-    expect(html).toContain('<option value="received">Received</option>');
-    expect(html).not.toContain("Draft stock entries</button>");
-    expect(html).toContain("Clear filters</button>");
-    expect(html).toContain("Back to POS</button>");
+    expect(html).toContain('aria-label="Filters"');
+    expect(html).not.toContain('<option value="received">Received</option>');
+    expect(html).not.toContain("Draft Stock Entries</button>");
+    expect(html).not.toContain("Documents on this page");
+    expect(html).not.toContain("Back to POS</button>");
     expect(html).not.toContain("New material request</button>");
-    expect(html).not.toContain("Create stock entry</button>");
+    expect(html).not.toContain("New stock entry</button>");
   });
   it("lets a creation-only till open the entry form without exposing receiving or requests", () => {
     const html = renderToStaticMarkup(<StockOperationsPage profile="P" warehouse="W"
       canCreateEntry canReceive={false} canViewRequests={false}/>);
-    expect(html).toContain("Create stock entry</button>");
-    expect(html).toContain("Draft stock entries</button>");
-    expect(html).toContain("Submitted stock entries</button>");
+    expect(html).toContain("New stock entry</button>");
+    expect(html).toContain("Draft Stock Entries</button>");
+    expect(html).toContain("Submitted Stock Entries</button>");
     expect(html).not.toContain("My stock entries");
-    expect(html).not.toContain("Incoming transfers</button>");
-    expect(html).not.toContain("Draft requests</button>");
+    expect(html).not.toContain("Incoming Transfers</button>");
+    expect(html).not.toContain("Draft Requests</button>");
     expect(html).not.toContain("do not have access");
   });
   it("shows both stock entry lists to a reader without offering creation", () => {
     const viewer = renderToStaticMarkup(<StockOperationsPage profile="P" warehouse="W"
       canViewEntries canReceive={false} canViewRequests={false} />);
-    expect(viewer).toContain("Draft stock entries</button>");
-    expect(viewer).toContain("Submitted stock entries</button>");
-    expect(viewer).not.toContain("Create stock entry</button>");
+    expect(viewer).toContain("Draft Stock Entries</button>");
+    expect(viewer).toContain("Submitted Stock Entries</button>");
+    expect(viewer).not.toContain("New stock entry</button>");
   });
   it("shows request history without requiring receipt permissions", () => {
     const html = renderToStaticMarkup(
@@ -675,11 +680,11 @@ describe("stock navigation and result", () => {
         canStartRequest
       />
     );
-    expect(html).toContain("Submitted requests</button>");
+    expect(html).toContain("Submitted Requests</button>");
     expect(html).toContain("New material request</button>");
     expect(getPosPageFromPath(newRequestPath)).toBe("End Transit");
-    expect(html).not.toContain("Incoming transfers</button>");
-    expect(html).toContain('aria-label="Request number"');
+    expect(html).not.toContain("Incoming Transfers</button>");
+    expect(html).toContain('aria-label="Search transactions"');
     expect(html).not.toContain('<option value="received">');
     expect(html).not.toContain("Receive listed stock");
   });
@@ -737,15 +742,15 @@ describe("stock navigation and result", () => {
     expect(html).toContain("24 Pcs");
     expect(html).toContain(stockPath("requests", "MR-1"));
   });
-  it("shows warehouse and required date above the request items table", () => {
+  it("shows warehouse and required date above requested items", () => {
     const html = renderToStaticMarkup(<RequestPage profile="P" warehouse="W" user="U" atTop fromStock />);
     expect(html).toContain("New material request");
-    expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("<table"));
+    expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("Requested items"));
     expect(html).toContain('type="date"');
-    expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("<table"));
-    for(const label of ["Item name","Qty","UOM","Est. rate","Est. amount","Hold","Submit request"]) expect(html).toContain(label);
+    expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("Requested items"));
+    for(const label of ["Requested items","Add items","Hold","Submit request"]) expect(html).toContain(label);
     expect(html).not.toContain("Checkout");
-    expect(html).toContain('aria-label="Scan with camera"');
+    expect(html).not.toContain('aria-label="Scan with camera"');
   });
   it("estimates in the requested UOM and leaves missing valuations unknown",()=>{
     const row={item:{...item,valuation_rate:10,uoms:[{uom:"Carton",conversion_factor:24}]},qty:3,uom:"Carton"};

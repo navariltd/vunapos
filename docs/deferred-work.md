@@ -3,6 +3,16 @@
 Central tracker for VunaPOS work explicitly postponed for a later iteration.
 Deferring an item does not mean it has been implemented or scheduled.
 
+## DEF-031 — Refine stock transaction details and creation screens
+
+- **Status:** Implemented, validation in progress — transaction details resumed by user request on 2026-12-17; shared creation/editing workspace implemented
+- **Recorded:** 2026-12-17
+- **Area:** Stock / web, PWA and Android
+- **Reason:** Originally separated from the five Stock Transactions lists. The user has now authorized the details redesign independently of lists and creation forms.
+- **Current behavior:** Request, transfer, receipt and stock-entry details now share responsive document conventions and workflow menus on web and Android. See `docs/stock-details-refinement.md` for implementation, verification and outstanding device checks. Shared catalogue/cart creation remains independent; see `docs/stock-item-workspace.md`.
+- **Intended outcome:** Review these screens separately against the Quiet Professional document and form patterns.
+- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Original deferral: `c02c121`. Shared editor implementation: web `6123125`, native `d240ec3`; backend catalogue support: `032a72f`. Details and receiving implementation: web `a6e6762`, native `c05b39f`, backend `8383a2c`. CS50C portrait walkthrough completed with existing records in light/dark mode; native tablet and exhaustive role/state coverage remain pending. Details are no longer deferred.
+
 ## Tracking rules
 
 - Record future deferrals here when agreed with the user, including bugs,
@@ -473,3 +483,163 @@ previous result while loading the next one, including switches within one floor.
 - **Recorded:** 2026-12-11
 - **Current behavior:** Long item names wrap in list view. The build and component tests passed; phone and tablet layouts have not been visually verified.
 - **Completion check:** On a phone and tablet, confirm a long name is fully readable without horizontal scrolling and that price, stock and the Add button remain visible without overlap.
+
+## DEF-019 — Sign off mobile Phase 1 cashier flows on Android
+
+- **Status:** Device testing deferred by user, 2026-12-13.
+- **Current behavior:** Implementation and automated tests are complete. Ordinary retail clear and a tracked Repack draft were verified on Android; the protected clear and two restaurant billing paths were not.
+- **Completion checks:** On a protected retail profile, verify rejection retains the cart and approval clears it. Once a restaurant POS Profile is available, test background posting and workflow approval separately; reopen each bill and verify its state and that final receipt actions are unavailable until submitted.
+
+## DEF-020 — Verify redesigned mobile kitchen tickets on a physical Android phone
+
+- **Status:** Phone walkthrough deferred by user, 2026-12-14.
+- **Current behavior:** The mobile board uses a compact ticket header, separate service badge and centered start overlay. Visual sign-off on the user's phone is pending.
+- **Completion checks:** Verify header legibility, long names, light/dark theme and overlay visibility. Start cooking, check off dishes, then switch to pickup and serve as a permitted user.
+
+## DEF-021 — Revisit POS layouts from phone to tablet to desktop
+
+- **Status:** Deferred by user, 2026-12-14, pending their design direction.
+- **Current behavior:** The existing APK and web layouts remain in use; the immediate priority is cashier interaction speed.
+- **Intended outcome and checks:** Review the user's phone and tablet designs first, then adapt for desktop. Walk through a real sale on each layout before implementation sign-off.
+
+## DEF-022 — Profile duplicate customer outstanding reads in NL VMS
+
+- **Status:** Deferred by user, 2026-12-15; outside VunaPOS and VunaPOS Mobile.
+- **Current behavior:** The NL VMS Sales Order credit summary obtains outstanding invoices for balance and again for overdue calculations.
+- **Completion check:** Profile a customer with a long invoice history before changing anything; verify identical balances and overdue results with partial payments and payment terms.
+
+## DEF-023 — Repeat live POS peripheral acceptance
+
+- **Status:** Deferred by user, 2026-12-15, until test hardware is connected.
+- **Completion checks:** Scan a known product/UOM, print and inspect a customer receipt and kitchen ticket, and verify the cash drawer opens for the intended action. Software receipt generation is not a paper-print check.
+
+## DEF-024 — Provide fixtures for common POS roles and permissions
+
+- **Status:** Deferred by user, 2026-12-15; role matrix and rollout policy not yet agreed.
+- **Current behavior:** Profile feature switches do not supply native permissions; Meru acceptance found cashier paths blocked by batch selection, address reads and accounting permissions.
+- **Completion checks:** Verify each enabled cashier workflow under an ordinary test login and verify prohibited stock cancellation, finance approval and out-of-scope document access remain denied. Preserve site-specific restrictions during migration.
+
+## DEF-025 — Revisit the opening shift summary
+
+- **Status:** Deferred by user, 2026-12-15.
+- **Current behavior:** Opening shift shows the profile and opening balances without a summary. Closing reconciliation retains its summary.
+- **Intended outcome and checks:** Reintroduce a summary only if cashiers need it. Verify it leaves room for four to five payment methods and does not move the Start shift button when switching profiles.
+
+## DEF-026 — Check mobile web shift sizing on the CS50C
+
+- **Status:** In verification, 2026-12-15. Chrome on the CS50C reported a 360 × 592 CSS-pixel viewport at 1× zoom. Updated the shared phone frame and payment-list sizing; closing and keyboard checks remain pending.
+- **Current behavior:** The cashier reports that both shift forms look zoomed in in the device browser.
+- **Intended outcome and checks:** Measure the actual browser viewport and scale, then verify comfortable sizing, keyboard entry, and reachable actions on opening and closing without disabling user zoom.
+
+## DEF-027 — Revisit retail cart rate editing presentation
+
+- **Status:** Deferred by user, 2026-12-15; leave rate controls unchanged while introducing Duplicate line.
+- **Current behavior:** Existing permitted rate editors remain in expanded cart details; the quantity × rate display remains informational.
+- **Intended outcome:** Revisit whether permitted rate editing should move to the displayed unit rate. No decision to remove rate-editing capability or change profile permissions.
+- **Completion checks:** Obtain approval for the interaction, preserve effective permissions and pricing audit/reset behavior, and validate keyboard/touch editing on web and APK.
+
+## DEF-028 — Hold restaurant orders across authorized devices
+
+- **Status:** Deferred by user, 2026-12-16; not implemented.
+- **Reconfirmed:** 2026-12-17; user explicitly left Restaurant Hold for a later iteration.
+- **Area:** Restaurant / web, PWA and native Android carts.
+- **Current behavior:** Unplaced restaurant drafts are device-local. There is no
+  cross-device Hold action. Existing kiosk/QR draft Sales Orders have separate
+  approval/payment lifecycles and cannot be reused as freely editable held rounds.
+- **Intended outcome:** Hold an unplaced order, return to the table to confirm
+  details, then resume and amend it on any authorized device before explicitly
+  choosing Place order. Preserve table/service type, customer, items, UOMs,
+  modifiers and notes without sending tickets to the kitchen on Hold.
+- **Decisions to resolve:** Server-side draft storage and lifecycle; access and
+  ownership across users/profiles; table occupancy while held; expiry/discard
+  policy; concurrent edit/claim behavior and offline failure handling.
+- **Completion checks:** Verify web-to-APK and APK-to-web resume under effective
+  permissions, no lost cart on failed hold/resume, stale-edit conflict protection,
+  and retries without duplicate placement. Revalidate pricing, stock and tracking
+  before placement. Holding must not submit a kitchen order or take payment;
+  preserve existing kiosk/QR and active-visit safeguards.
+
+## DEF-029 — Revisit restaurant service-type placement
+
+- **Status:** Completed and committed, 2026-12-17.
+- **Area:** Restaurant catalogue / cart, web/PWA and native Android.
+- **Current behavior:** Service mode now uses the shared retail-style selector
+  in the application header on web/PWA and Android. Guest editing moves to the
+  order/session identity area, outside the cart. Implementation commits:
+  [web ef11c5b](https://github.com/navariltd/vunapos/commit/ef11c5b) and
+  [Android 076be1b](https://github.com/navariltd/vunapos_mobile/commit/076be1b)
+  (local commits; links become available after push).
+  See [implementation and validation](restaurant/ordering-controls-refinement-2026-12-17.md).
+- **Intended outcome:** Choose a quieter, discoverable position for service type
+  without changing service rules or the required table-selection flow.
+- **Decision:** User selected the retail Invoice/Order selector position and
+  interaction, preserving restaurant service restrictions and table selection.
+- **Completion checks:** Verify phone/tablet/desktop layouts, dine-in table
+  requirements, takeaway/delivery, existing visits with locked service type,
+  permissions and draft preservation when changing context.
+
+## DEF-030 — Resume restaurant UI refinement after retail
+
+- **Status:** Resumed by user, 2026-12-17; Phase 1 implemented with representative validation, Phase 2 started.
+- **Area:** Restaurant web/PWA and native Android interface.
+- **Current behavior:** Live web/APK role walkthrough completed. Shared theme
+  alignment is implemented in both clients; template price cues, duplicate web
+  cart heading and waiter technical pricing metadata are also refined. Home
+  density and remaining phases are not yet complete. See
+  [restaurant UI audit and phased plan](restaurant/ui-refinement-audit-2026-12-17.md).
+  Implementation commits: web `7c6db81`, `1e47e4d`; Android `aaa1561`,
+  `322d639`, `9a44f17`, `eb5f24d`. Remaining phases are still in progress.
+- **Intended outcome:** Resume restaurant-specific review after retail sign-off;
+  retain waiter/cashier permissions and restaurant ordering workflows.
+- **Completion checks:** Review both clients with the user before resuming;
+  track cross-device Hold and service-type placement separately in DEF-028/029.
+
+## DEF-032 — Investigate recurring VS Code crashes
+
+- **Status:** Resumed by user, 2026-12-17; local mitigations applied, sustained stability verification pending.
+- **Recorded:** 2026-12-17
+- **Area:** Development environment / VS Code stability.
+- **Current behavior:** Previous-boot systemd-oomd journal confirms VS Code
+  process-group kills at 07:47:31, 12:38:36, 12:43:57 and 12:47:42 EAT on
+  2026-12-17. The last two groups used 8.2G and 7.9G respectively. The final
+  event reports sustained user-session memory pressure of 73.28%, exceeding
+  the 50% limit for over 20 seconds with reclaim activity. This pressure value
+  is not percentage of RAM used. Installed Code version: 1.149.0-1796167719.
+  After reboot, the machine reports 14Gi RAM and approximately 10Gi used,
+  with 4.7–5.2Gi swap used. Large live consumers include Pylance, Code,
+  Frappe/esbuild/Vite watchers, Tailwind language service and Brave. These
+  post-reboot observations do not establish which process caused the earlier
+  peaks. Gradle permits parallel work with a 2Gi JVM heap; build workers and
+  editor subprocesses require separate attribution before blaming one tool.
+- **Reason:** Restaurant development paused at the user's request to investigate
+  repeated editor exits. User subsequently authorized targeted mitigations:
+  local Gradle settings cap workers at two, disable parallel projects, retain
+  the 2Gi heap and expire idle daemons after one minute. A local Gradle init
+  script caps Metro bundling workers at two for the mobile-shifts checkout.
+  VS Code user settings disable Pylance indexing, limit diagnostics to open
+  files and exclude generated/dependency directories from editor watching.
+  Python auto-import discovery may be reduced; builds may be slower.
+  OOM protection, extensions, services and application behavior are unchanged.
+  See [local memory mitigations](development-memory-mitigations.md) for paths,
+  rollback and validation. Sustained workload verification remains pending.
+- **Intended outcome:** Identify the cause and apply a targeted, verified fix
+  without losing workspace settings or unsaved work.
+- **Completion checks:** Record VS Code version and crash timing; inspect editor,
+  extension-host and system logs (including any OOM events); correlate resource
+  use with builds/tests and file watchers; isolate extensions or GPU issues only
+  when evidence supports it. Preserve settings and confirm sustained stability
+  under the usual development workload. Do not assume builds or an extension
+  caused the crashes without evidence.
+
+## DEF-033 — Native tablet and rotation acceptance
+
+- **Status:** Deferred by user, 2026-12-17; not fully validated.
+- **Area:** Native Android responsive layouts, including restaurant workflows.
+- **Current behavior:** Phone portrait and representative responsive web layouts
+  have been reviewed; native tablet and orientation coverage is incomplete.
+- **Reason:** User chose to revisit native tablet and rotation checks later.
+- **Intended outcome:** Confirm usable layouts and retained transaction context
+  across native tablet widths and portrait/landscape transitions.
+- **Completion checks:** Verify scrolling, keyboard/safe areas, drawers, active
+  drafts and payment safeguards during rotation, in both themes and with larger
+  font scaling. Record device/emulator evidence before marking complete.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Pause, Trash2 } from "lucide-react";
+import { Pause, ShoppingCart, Trash2 } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import { cn } from "../../../lib/cn";
@@ -18,8 +18,10 @@ import { formatCurrency, getInvoiceTotal } from "../utils";
 import { CartItemRow } from "./CartItemRow";
 import { CustomerSelector } from "./CustomerSelector";
 import { CustomerLoyaltyCard } from "./CustomerLoyaltyCard";
+import { CartHeader } from "./CartHeader";
 
 type CartPanelProps = {
+  showHeader?: boolean;
   lastAddedLine?: string;
   presentation?: {
     invoice: InvoiceDTO;
@@ -39,6 +41,7 @@ type CartPanelProps = {
   allowedPriceLists?: Array<{ name: string; currency?: string }>;
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
+  showPricingDetails?: boolean;
   className?: string;
   currency?: string;
   customerLoyalty?: CustomerLoyaltyDTO | null;
@@ -76,10 +79,8 @@ type CartPanelProps = {
     uom: string,
     conversionFactor: number
   ) => Promise<void>;
-  onAddItemUom?: (
+  onDuplicateItem?: (
     lineId: string,
-    uom: string,
-    conversionFactor: number,
   ) => Promise<void>;
   onUpdateSerialAllocations: (
     rowName: string,
@@ -92,6 +93,7 @@ type CartPanelProps = {
 };
 
 export function CartPanel({
+  showHeader = true,
   lastAddedLine,
   renderItemFooter,
   presentation,
@@ -105,6 +107,7 @@ export function CartPanel({
   allowDiscountChange,
   allowCustomerCreation,
   allowRateChange,
+  showPricingDetails = true,
   allowPriceListSwitching,
   allowedPriceLists = [],
   className,
@@ -130,7 +133,7 @@ export function CartPanel({
   onUpdateNote,
   onUpdateBatchAllocations,
   onUpdateUom,
-  onAddItemUom,
+  onDuplicateItem,
   onUpdateSerialAllocations,
   isOnline,
   posProfile,
@@ -168,10 +171,11 @@ export function CartPanel({
   return (
     <aside
       className={cn(
-        "flex min-h-0 flex-col border-t border-outline-variant bg-surface p-4 xl:border-l xl:border-t-0",
+        "flex min-h-0 flex-col border-t border-outline-variant bg-surface p-4 xl:border-l xl:border-t-0 [@media(max-height:500px)]:overflow-y-auto",
         className
       )}
     >
+      {showHeader && <div className="-mx-4 -mt-4 mb-3"><CartHeader lines={items.length} /></div>}
       <div className="shrink-0">
         {beforeCustomer}
         <div
@@ -180,6 +184,8 @@ export function CartPanel({
           inert={customerDisabled}
         >
           <CustomerSelector
+            borderLabel="Customer"
+            showIcon
             allowCreate={allowCustomerCreation !== false}
             posProfile={posProfile}
             selectedCustomer={selectedCustomer}
@@ -194,14 +200,14 @@ export function CartPanel({
           isLoading={isCustomerLoyaltyLoading}
         />
         {customerAddressesLoading || customerAddresses.length ? (
-          <label className="mt-2 block text-sm font-medium text-on-surface">
-            Shipping address
+          <label className="relative mt-3 block text-sm font-medium text-on-surface min-[600px]:mt-2">
+            <span className="pointer-events-none absolute -top-2 left-3 z-10 max-w-[90%] truncate bg-surface px-1 text-xs font-normal leading-4 text-on-surface-variant min-[600px]:static min-[600px]:bg-transparent min-[600px]:p-0 min-[600px]:text-sm min-[600px]:font-medium min-[600px]:text-on-surface">Shipping address</span>
             <select
               aria-label="Shipping address"
               value={shippingAddressName}
               disabled={customerAddressesLoading}
               onChange={(event) => onSelectShippingAddress(event.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary"
+              className="h-11 w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary min-[600px]:mt-1 min-[600px]:h-10"
             >
               {customerAddresses.map((address) => (
                 <option key={address.name} value={address.name}>
@@ -242,33 +248,25 @@ export function CartPanel({
         ) : null}
       </div>
 
-      <div className="mt-5 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1 [@media(max-height:500px)]:min-h-36 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
         {items?.length ? (
           items?.map((item) => {
             // Keep the React identity stable when the cashier changes UOM. The
             // expanded item details should remain open while its pricing and
             // conversion factor are recalculated.
             const rowIdentity = getCartLineId(item);
-            const usedUoms = new Set(
-              items
-                .filter((row) => row.item_code === item.item_code)
-                .map((row) => row.uom || row.stock_uom || ""),
-            );
-            const additionalUoms = (item.uoms || []).filter(
-              (row) => row.uom && !usedUoms.has(row.uom),
-            );
             return (
               <div key={rowIdentity} data-cart-row-id={rowIdentity} data-last-added={rowIdentity === lastAddedLine ? true : undefined}>
                 <CartItemRow
                   currency={currency}
                   allowDiscountChange={allowDiscountChange}
                   allowRateChange={allowRateChange}
+                  showPricingDetails={showPricingDetails}
                   disabled={isMutating}
                   expanded={expandedRow === rowIdentity}
                   lastAdded={lastAddedLine === rowIdentity}
                   isOnline={isOnline}
                   item={item}
-                  additionalUoms={additionalUoms}
                   onLoadBatches={onLoadBatches}
                   onRemove={onRemoveItem}
                   onToggle={() =>
@@ -281,7 +279,7 @@ export function CartPanel({
                   onUpdateNote={onUpdateNote}
                   onUpdateBatchAllocations={onUpdateBatchAllocations}
                   onUpdateUom={onUpdateUom}
-                  onAddItemUom={onAddItemUom}
+                  onDuplicateItem={onDuplicateItem}
                   onUpdateSerialAllocations={onUpdateSerialAllocations}
                   warehouse={warehouse}
                 />
@@ -290,31 +288,32 @@ export function CartPanel({
             );
           })
         ) : (
-          <div className="rounded-md border border-dashed border-outline-variant bg-surface-container-low p-6 text-center">
-            <p className="text-sm font-medium text-on-surface">Cart is empty</p>
+          <div className="flex min-h-36 h-full flex-col items-center justify-center px-4 py-6 text-center">
+            <ShoppingCart aria-hidden="true" className="mb-3 size-6 text-on-surface-variant" />
+            <p className="text-sm font-semibold text-on-surface">Your cart is empty</p>
             <p className="mt-1 text-xs text-on-surface-variant">
-              Select an item to start a sale.
+              Select a product or scan a barcode to begin.
             </p>
           </div>
         )}
       </div>
 
-      <div className="mt-4 shrink-0 border-t border-outline-variant bg-surface pt-4">
+      <div className="mt-2 shrink-0 border-t border-outline-variant bg-surface pt-2">
         {afterItems}
         {totalsNote ? (
           <p className="mb-2 text-xs text-on-surface-variant">{totalsNote}</p>
         ) : null}
-        <div className="space-y-1.5 text-xs">
-          <div className="flex justify-between">
+        <div className="space-y-1 text-xs leading-4 tabular-nums">
+          <div className="flex flex-wrap justify-between gap-x-3">
             <span className="text-on-surface-variant">Subtotal</span>
-            <span className="font-medium">
+            <span className="text-right text-on-surface-variant">
               {formatCurrency(invoice?.totals?.net_total, currency)}
             </span>
           </div>
           {!estimated ? (
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-3">
               <span className="text-on-surface-variant">Taxes</span>
-              <span className="font-medium">
+              <span className="text-right text-on-surface-variant">
                 {formatCurrency(
                   invoice?.totals?.total_taxes_and_charges ??
                     taxes.reduce(
@@ -326,21 +325,21 @@ export function CartPanel({
               </span>
             </div>
           ) : null}
-          <div className="flex justify-between text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 border-t border-outline-variant pt-1 text-sm leading-6">
             <span className="font-semibold text-on-surface">
               {estimated ? "Estimated total" : "Grand total"}
             </span>
-            <span className="font-semibold text-on-surface">
+            <span className="text-right text-lg font-semibold leading-6 text-on-surface">
               {formatCurrency(total, currency)}
             </span>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-2">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {!hideHold ? (
             <Button
-              variant="ghost"
-              className="gap-2 bg-tertiary text-on-tertiary hover:bg-tertiary-container hover:text-on-tertiary-container"
+              variant="outline"
+              className="h-12 gap-2 rounded-lg font-semibold"
               disabled={isMutating || !items.length}
               onClick={onHold}
               data-hold-sale
@@ -352,8 +351,8 @@ export function CartPanel({
             </Button>
           ) : null}
           <Button
-            variant="danger"
-            className="gap-2"
+            variant="dangerOutline"
+            className="h-12 gap-2 rounded-lg font-semibold"
             disabled={isMutating || !items.length}
             onClick={onClearCart}
             data-clear-cart
@@ -365,7 +364,7 @@ export function CartPanel({
           </Button>
           <div className="col-span-2">
             <Button
-              className="w-full"
+              className="h-12 w-full rounded-lg font-semibold"
               data-review-checkout={presentation ? undefined : true}
               aria-keyshortcuts={presentation ? undefined : "F8"}
               disabled={

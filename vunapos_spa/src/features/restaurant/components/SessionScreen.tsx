@@ -1,4 +1,5 @@
 import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
+import { HeaderModeSelector, WorkspaceHeaderMode } from "../../../components/layout/HeaderModeSelector";
 import { checkRound } from "../stockSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
@@ -41,7 +42,7 @@ import { tableSelectionRequired } from "../tableContext";
 import {
   addMenuItem,
   changeSellingUnit,
-  addUnsentUom,
+  duplicateUnsentLine,
   effectiveHeader,
   newOrderDraft,
   planSave,
@@ -805,6 +806,52 @@ export function SessionScreen({
         onChanged={() => void result.refresh()}
       />
     ) : null;
+  const guestControls = (
+        <label>
+          Guests{" "}
+          <input
+            aria-label="Guests"
+            className="ml-1 h-11 w-20 rounded-md border border-outline-variant bg-surface px-2 py-1 tabular-nums focus:outline-primary"
+            type="number"
+            min={0}
+            disabled={readOnly}
+            value={guestEdit ?? session?.guest_count ?? header?.pax ?? 0}
+            onChange={(event) => {
+              if (!session)
+                updateDraft((current) =>
+                  setHeader(current, {
+                    pax: Math.max(
+                      0,
+                      Math.floor(Number(event.target.value) || 0)
+                    ),
+                  })
+                );
+              else setGuestEdit(event.target.value);
+            }}
+            onBlur={() => {
+              if (session && guestEdit !== null) {
+                const value = Math.max(0, Math.floor(Number(guestEdit) || 0));
+                void updateVisit({
+                  session: session.name,
+                  guest_count: value,
+                })
+                  .then(async () => {
+                    markChanged();
+                    await result.refresh();
+                    setGuestEdit(null);
+                  })
+                  .catch((caught: unknown) =>
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "Unable to update guests."
+                    )
+                  );
+              }
+            }}
+          />
+        </label>
+  );
   const context = (
     <div className="mb-3 space-y-2">
       {storageError ? (
@@ -826,44 +873,6 @@ export function SessionScreen({
           onChanged={() => void result.refresh()}
         />
       ) : null}
-      <div className="flex flex-wrap gap-2" aria-label="Service type">
-        {serviceTypes?.map((service) => (
-          <button
-            key={service.name}
-            type="button"
-            aria-pressed={type?.name === service.name}
-            disabled={busy || Boolean(session && service.name !== type?.name)}
-            className={`h-10 cursor-pointer rounded-md border px-3 text-sm font-medium disabled:opacity-50 ${
-              type?.name === service.name
-                ? "border-primary bg-primary text-on-primary"
-                : "border-outline-variant bg-surface-container-low"
-            }`}
-            onClick={() => {
-              updateDraft((current) =>
-                setContext(current, {
-                  service_type: service.name,
-                  table: service.requires_table ? current.table : null,
-                  table_label: service.requires_table
-                    ? current.table_label
-                    : null,
-                })
-              );
-              setCategory("");
-              if (service.requires_table) {
-                setTableAction("join");
-                setSelectedTables(
-                  session?.tables
-                    .filter((row) => !row.released_at)
-                    .map((row) => row.table) || []
-                );
-                setTablePicker(true);
-              } else setCartOpen(false);
-            }}
-          >
-            {service.service_type_name}
-          </button>
-        ))}
-      </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {session && !viewingOrder ? (
           <Button variant="ghost" onClick={() => setAddingToSession(null)}>
@@ -924,50 +933,6 @@ export function SessionScreen({
             </Button>
           </>
         ) : null}
-        <label>
-          Guests{" "}
-          <input
-            aria-label="Guests"
-            className="ml-1 w-16 rounded-md border border-outline-variant bg-surface px-2 py-1"
-            type="number"
-            min={0}
-            disabled={readOnly}
-            value={guestEdit ?? session?.guest_count ?? header?.pax ?? 0}
-            onChange={(event) => {
-              if (!session)
-                updateDraft((current) =>
-                  setHeader(current, {
-                    pax: Math.max(
-                      0,
-                      Math.floor(Number(event.target.value) || 0)
-                    ),
-                  })
-                );
-              else setGuestEdit(event.target.value);
-            }}
-            onBlur={() => {
-              if (session && guestEdit !== null) {
-                const value = Math.max(0, Math.floor(Number(guestEdit) || 0));
-                void updateVisit({
-                  session: session.name,
-                  guest_count: value,
-                })
-                  .then(async () => {
-                    markChanged();
-                    await result.refresh();
-                    setGuestEdit(null);
-                  })
-                  .catch((caught: unknown) =>
-                    setError(
-                      caught instanceof Error
-                        ? caught.message
-                        : "Unable to update guests."
-                    )
-                  );
-              }
-            }}
-          />
-        </label>
         {session ? (
           <Button variant="ghost" onClick={() => setRoundsOpen(true)}>
             View orders ({session.rounds.length})
@@ -1003,10 +968,11 @@ export function SessionScreen({
     roundCount: session?.rounds.length || 0,
     readOnly,
   });
-  const renderCart = (className: string) => (
+  const renderCart = (className: string, showHeader = true) => (
     <CartPanel
+      showHeader={showHeader}
       lastAddedLine={lastAddedLine}
-      className={className}
+      className={`retail-theme ${className}`}
       presentation={{
         invoice,
         customer: header?.customer
@@ -1049,14 +1015,14 @@ export function SessionScreen({
       customerDisabled={customerControls.disabled}
       primaryActionLabel={busy ? "Placing order…" : "Place Order"}
       hideHold
-      totalsNote="Current order totals. Prices and taxes are recalculated when the order is placed."
       currency={currency}
       posProfile={posProfile}
       isOnline={navigator.onLine}
       allowCustomerCreation={customerControls.allowCreate}
       warehouse={bootstrap.data?.warehouse}
-      allowRateChange={bootstrap.data?.allow_rate_change}
-      allowDiscountChange={bootstrap.data?.allow_discount_change}
+      showPricingDetails={Boolean(bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant)}
+      allowRateChange={Boolean((bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant) && bootstrap.data?.allow_rate_change)}
+      allowDiscountChange={Boolean((bootstrap.data?.can_take_payment || bootstrap.data?.can_manage_restaurant) && bootstrap.data?.allow_discount_change)}
       allowPriceListSwitching={!session && !activeDraft.restaurant_session && bootstrap.data?.allow_price_list_switching}
       allowedPriceLists={bootstrap.data?.allowed_price_lists}
       defaultPriceList={type?.price_list || bootstrap.data?.price_list}
@@ -1101,8 +1067,8 @@ export function SessionScreen({
           ),
         }));
       }}
-      onAddItemUom={(id, uom) => checkedEdit(current =>
-        addUnsentUom(current, id, uom, newId, bootstrap.data?.new_item_position !== "Bottom")
+      onDuplicateItem={(id) => checkedEdit(current =>
+        duplicateUnsentLine(current, id, newId, bootstrap.data?.new_item_position !== "Bottom")
       )}
       onUpdatePricing={(id, pricing_override) => editSellingLine(id, { pricing_override })}
       onUpdateBatchAllocations={(id, batch_allocations) => editSellingLine(id, { batch_allocations, trackingNeedsReview: false })}
@@ -1112,6 +1078,20 @@ export function SessionScreen({
   );
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+      <WorkspaceHeaderMode><HeaderModeSelector label="Service mode" value={type?.name || ""}
+        options={(serviceTypes || []).map(service => ({ value: service.name, label: service.service_type_name }))}
+        disabled={busy || Boolean(session)} onChange={value => {
+          const service = serviceTypes?.find(row => row.name === value);
+          if (!service || busy || session) return;
+          updateDraft(current => setContext(current, {
+            service_type: service.name, table: service.requires_table ? current.table : null,
+            table_label: service.requires_table ? current.table_label : null,
+          }));
+          setCategory("");
+          if (service.requires_table) {
+            setTableAction("join"); setSelectedTables([]); setTablePicker(true);
+          } else setCartOpen(false);
+        }} /></WorkspaceHeaderMode>
       {routingIssue ? (
         <KitchenRoutingPicker
           issue={routingIssue}
@@ -1187,17 +1167,21 @@ export function SessionScreen({
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold">
+                  Placed orders
+                </h2>
+                <p className="font-medium">
                   {session.tables
                     .filter((row) => !row.released_at)
                     .map((row) => `Table ${row.table_label}`)
                     .join(" + ") || session.service_type}
-                </h2>
+                </p>
                 <p className="text-sm text-on-surface-variant">
                   {session.name} · {session.customer_name || session.customer}
                 </p>
                 <p className="text-sm text-on-surface-variant">
                   Waiter: {session.waiter_name || session.waiter}
                 </p>
+                {type?.requires_table && <div className="mt-2 text-sm">{guestControls}</div>}
               </div>
               <div className="flex flex-wrap gap-2">
                 {billAction}
@@ -1257,6 +1241,7 @@ export function SessionScreen({
         </section>
       ) : (
         <SellingWorkspace
+          itemGroupFilter={{ value: category, onChange: setCategory, options: (menu.menu?.categories || []).map(row => ({ value: row.item_group, label: row.label })) }}
           shortcutsEnabled={!readOnly && !cartOpen && !cameraOpen && !customizing && !template && !tablePicker && !roundsOpen && !clearConfirm && !routingIssue && !ticketName}
           items={needsTable ? [] : visibleItems}
           isLoading={menu.isLoading}
@@ -1294,32 +1279,13 @@ export function SessionScreen({
                   </Button>
                 </div>
               ) : null}
-              <div
-                className="mt-3 flex gap-2 overflow-x-auto"
-                aria-label="Menu categories"
-              >
-                {[
-                  { item_group: "", label: "All" },
-                  ...(menu.menu?.categories || []),
-                ].map((row) => (
-                  <button
-                    key={row.item_group}
-                    type="button"
-                    aria-pressed={category === row.item_group}
-                    className={`shrink-0 cursor-pointer rounded-full border px-3 py-1 text-sm ${
-                      category === row.item_group
-                        ? "bg-primary text-on-primary"
-                        : "border-outline-variant"
-                    }`}
-                    onClick={() => setCategory(row.item_group)}
-                  >
-                    {row.label}
-                  </button>
-                ))}
-              </div>
+              {type?.requires_table && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant py-2 text-sm">
+                <span className="text-on-surface-variant">{session?.customer_name || header?.customer_name || "Customer"}{session?.waiter_name ? ` · ${session.waiter_name}` : ""}</span>
+                {guestControls}
+              </div>}
             </>
           }
-          mobileCart={renderCart("min-h-0 flex-1")}
+          mobileCart={renderCart("min-h-0 flex-1", false)}
           mobileCartOpen={cartOpen}
           onMobileCartOpenChange={setCartOpen}
           cartQuantity={(visibleDraft || activeDraft).unsent.reduce(

@@ -91,6 +91,7 @@ export function SharedRestaurantPages({
   const customer = getCustomerFromPath(path);
   return customer ? (
     <CustomerDetailsPage
+      allowReceivePayment={navAccess.receive}
       customer={customer}
       posProfile={bootstrap.pos_profile}
       onStartSale={startSale}

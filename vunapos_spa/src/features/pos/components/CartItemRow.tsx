@@ -1,15 +1,16 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { UnitShortcutContext } from "../unitShortcutContext";
 import {
   AlertCircle,
   ChevronDown,
-  Plus,
+  Copy,
   RefreshCw,
   WandSparkles,
 } from "lucide-react";
 
 import { CartLineSummary } from "./CartLineSummary";
 import { Button } from "../../../components/ui/Button";
+import { OutlinedField } from "../../../components/ui/OutlinedField";
 import type {
   BatchAllocationDTO,
   InvoiceItemDTO,
@@ -21,13 +22,9 @@ import { formatCurrency } from "../utils";
 import { getCartLineId } from "../stores/cartStore";
 
 type CartItemRowProps = {
-  additionalUoms?: Array<{
-    uom: string;
-    conversion_factor: number;
-    rate?: number | null;
-  }>;
   allowDiscountChange?: boolean;
   allowRateChange?: boolean;
+  showPricingDetails?: boolean;
   currency?: string;
   disabled?: boolean;
   expanded: boolean;
@@ -55,11 +52,7 @@ type CartItemRowProps = {
     uom: string,
     conversionFactor: number
   ) => Promise<void>;
-  onAddItemUom?: (
-    rowName: string,
-    uom: string,
-    conversionFactor: number
-  ) => Promise<void>;
+  onDuplicateItem?: (lineId: string) => Promise<void>;
   onUpdateSerialAllocations: (
     rowName: string,
     allocations: SerialAllocationDTO[]
@@ -76,9 +69,9 @@ function plainDescription(description?: string) {
 }
 
 export function CartItemRow({
-  additionalUoms = [],
   allowDiscountChange,
   allowRateChange,
+  showPricingDetails = true,
   currency,
   disabled,
   expanded,
@@ -92,7 +85,7 @@ export function CartItemRow({
   onUpdatePricing,
   onUpdateNote,
   onUpdateUom,
-  onAddItemUom,
+  onDuplicateItem,
   onUpdateSerialAllocations,
   isOnline,
   warehouse,
@@ -100,8 +93,8 @@ export function CartItemRow({
   const lineId = getCartLineId(item);
   const [changingUom, setChangingUom] = useState(false);
   const [uomError, setUomError] = useState<string | null>(null);
-  const [addUomOpen, setAddUomOpen] = useState(false);
-  const [addUomError, setAddUomError] = useState<string | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [batchData, setBatchData] = useState<ItemBatchesDTO | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchExpanded, setBatchExpanded] = useState(false);
@@ -156,9 +149,7 @@ export function CartItemRow({
 
   return (
     <article
-      className={`overflow-hidden rounded-md border bg-surface-container-low transition-colors ${
-        expanded ? "border-primary shadow-sm" : "border-outline-variant"
-      }`}
+      className="border-b border-outline-variant bg-surface"
     >
       <CartLineSummary item={item} lineId={lineId} expanded={expanded} disabled={disabled} currency={currency} lastAdded={lastAdded}
         onToggle={onToggle} onRemove={onRemove} onUpdateQty={onUpdateQty}
@@ -168,7 +159,7 @@ export function CartItemRow({
             data-sale-unit
             aria-keyshortcuts={unitHint}
             aria-label={`Selling unit for ${item.item_name}`}
-            className="h-11 min-w-24 max-w-40 cursor-pointer rounded-md border border-outline-variant bg-surface px-3 text-base font-medium focus-visible:outline-primary disabled:cursor-default"
+            className="h-11 min-[600px]:min-w-24 max-w-40 cursor-pointer rounded-lg border border-outline-variant bg-surface px-2 min-[600px]:px-3 text-[13px] min-[600px]:text-base font-medium focus-visible:outline-primary disabled:cursor-default"
             disabled={itemDisabled || changingUom}
             value={item.uom || item.stock_uom}
             onChange={async (event) => {
@@ -198,7 +189,7 @@ export function CartItemRow({
       {expanded && !item.is_free_item ? (
         <div
           id={`cart-item-details-${lineId}`}
-          className="space-y-4 border-t border-primary bg-surface-container-low p-4"
+          className="mb-3 space-y-3 rounded-lg bg-surface-container-low p-3"
         >
           {description ? (
             <p className="rounded-md bg-surface px-3 py-2 text-xs leading-5 text-on-surface-variant">
@@ -227,68 +218,22 @@ export function CartItemRow({
             </div>
           ) : null}
 
-          {additionalUoms.length > 0 && onAddItemUom && <div className="rounded-md border border-outline-variant bg-surface p-3">
-            <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={`flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${
-                    addUomOpen
-                      ? "border-primary bg-primary-container text-on-primary-container"
-                      : "border-outline-variant text-primary hover:border-primary hover:bg-primary-container"
-                  }`}
-                  disabled={itemDisabled}
-                  onClick={() => {
-                    setAddUomError(null);
-                    setAddUomOpen((value) => !value);
-                  }}
-                  aria-expanded={addUomOpen}
-                  aria-label="Add another selling UOM"
-                >
-                  <Plus className="size-3.5" />
-                  Add UOM
-                </button>
-            </div>
-                {addUomOpen ? (
-                  <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant pt-3">
-                    {additionalUoms.map((row) => (
-                      <button
-                        key={row.uom}
-                        type="button"
-                        className="cursor-pointer rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-xs font-medium text-on-surface hover:border-primary hover:bg-primary-container hover:text-on-primary-container"
-                        onClick={() => {
-                          setAddUomError(null);
-                          void onAddItemUom(
-                            lineId,
-                            row.uom,
-                            row.conversion_factor
-                          ).then(
-                            () => setAddUomOpen(false),
-                            (error: unknown) =>
-                              setAddUomError(
-                                error instanceof Error
-                                  ? error.message
-                                  : "Unable to add this UOM."
-                              )
-                          );
-                        }}
-                      >
-                        {row.uom} ({row.conversion_factor} {item.stock_uom})
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {addUomError ? (
-                  <p
-                    role="alert"
-                    className="mt-2 flex items-start gap-1.5 text-xs font-medium text-error"
-                  >
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{addUomError}</span>
-                  </p>
-                ) : null}
-          </div>}
-
           <PricingEditor
+            showFields={showPricingDetails}
+            actions={onDuplicateItem ? <div>
+            <button type="button" disabled={itemDisabled || duplicating}
+              className="flex min-h-11 items-center gap-2 rounded-md px-2 text-sm text-on-surface hover:bg-surface-container disabled:opacity-50"
+              onClick={async () => {
+                setDuplicateError(null);
+                setDuplicating(true);
+                try { await onDuplicateItem(lineId); }
+                catch (error) { setDuplicateError(error instanceof Error ? error.message : "Unable to duplicate this line."); }
+                finally { setDuplicating(false); }
+              }}>
+              <Copy className="size-4" />{duplicating ? "Duplicating…" : "Duplicate line"}
+            </button>
+            {duplicateError ? <p role="alert" className="text-xs text-error">{duplicateError}</p> : null}
+          </div> : null}
             key={`${item.uom}-${item.rate}-${item.discount_percentage || 0}-${
               item.discount_amount || 0
             }`}
@@ -299,19 +244,16 @@ export function CartItemRow({
             item={item.pricing_base ? { ...item, ...item.pricing_base } : item}
             onUpdate={(override) => onUpdatePricing(lineId, override)}
           />
-          {item.pricing_override ? (
-            <div className="mt-3 rounded-md border border-tertiary bg-tertiary-container px-3 py-2 text-xs text-on-tertiary-container">
-              <span className="font-semibold">Manual price override:</span>{" "}
+          {showPricingDetails && (item.pricing_override ? (
+            <div className="text-xs text-on-surface-variant">
+              Custom price ·{" "}
               {pricingOverrideLabel(item.pricing_override, currency)}
-              {item.pricing_override_by
-                ? ` · ${item.pricing_override_by}`
-                : " · current cashier"}
             </div>
           ) : item.pricing_rules ? (
             <div className="mt-3 rounded-md bg-secondary-container px-3 py-2 text-xs text-on-secondary-container">
               Promotion or pricing rule applied: {item.pricing_rules}
             </div>
-          ) : null}
+          ) : null)}
 
           <ItemNoteEditor
             key={item.item_note || "empty-note"}
@@ -353,18 +295,18 @@ export function CartItemRow({
             </div>
           ) : null}
           {isBatchTracked && !isSerialTracked ? (
-            <div className="overflow-hidden rounded-md border border-outline-variant bg-surface">
+            <div className="overflow-hidden border-t border-outline-variant">
               <button
                 type="button"
                 className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-surface-container"
                 onClick={() => setBatchExpanded((value) => !value)}
                 aria-expanded={batchExpanded}
               >
-                <span>
-                  <span className="block text-xs font-medium uppercase tracking-wide text-on-surface-variant">
-                    Batch allocation
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-on-surface">
+                    Batches
                   </span>
-                  <span className="mt-1 block text-xs text-on-surface-variant">
+                  <span className="text-xs text-on-surface-variant">
                     {item.batch_allocations?.length
                       ? `${item.batch_allocations.length} batch${
                           item.batch_allocations.length === 1 ? "" : "es"
@@ -437,20 +379,18 @@ function ItemNoteEditor({
     }
   };
   return (
-    <div className="overflow-hidden rounded-md border border-outline-variant bg-surface">
+    <div className="overflow-hidden border-t border-outline-variant">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-surface-container"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
       >
-        <span>
-          <span className="block text-xs font-medium uppercase tracking-wide text-on-surface-variant">
-            Item note
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs font-medium text-on-surface">
+            {note.trim() ? "Note" : "Add note"}
           </span>
-          <span className="mt-1 block max-w-72 truncate text-xs text-on-surface-variant">
-            {note.trim() || "No note added"}
-          </span>
+          {note.trim() ? <span className="max-w-72 truncate text-xs text-on-surface-variant">{note.trim()}</span> : null}
         </span>
         <ChevronDown
           className={`size-4 shrink-0 text-on-surface-variant transition-transform ${
@@ -612,6 +552,8 @@ function SerialAllocationEditor({
 }
 
 function PricingEditor({
+  showFields = true,
+  actions,
   allowDiscountChange,
   allowRateChange,
   currency,
@@ -619,6 +561,8 @@ function PricingEditor({
   item,
   onUpdate,
 }: {
+  actions?: ReactNode;
+  showFields?: boolean;
   allowDiscountChange: boolean;
   allowRateChange: boolean;
   currency?: string;
@@ -653,6 +597,8 @@ function PricingEditor({
       setError("Enter a valid non-negative amount.");
       return;
     }
+    const current = type === "rate" ? item.rate : type === "discount_percentage" ? item.discount_percentage || 0 : item.discount_amount || 0;
+    if (value === Number(current)) return;
     setSaving(true);
     setError(null);
     try {
@@ -707,31 +653,30 @@ function PricingEditor({
     );
   };
 
+  if (!showFields) return <>{actions}</>;
   return (
-    <div className="rounded-md border border-outline-variant bg-surface p-3">
+    <div className="space-y-2">
       <div className={taxRate > 0 ? "grid grid-cols-2 gap-3" : ""}>
         <PriceInput
           label={
             mixedTaxTreatment
-              ? "Selling rate (partly incl. tax)"
+              ? "Selling rate (partly incl.)"
               : taxInclusive
-              ? "Selling rate (incl. tax)"
+              ? "Selling rate (incl.)"
               : taxRate > 0
-              ? "Selling rate (excl. tax)"
+              ? "Selling rate (excl.)"
               : "Selling rate"
           }
           value={rate}
           readOnly={!allowRateChange || disabled}
           onChange={setRate}
           onApply={() => apply("rate", rate)}
-          onReset={item.pricing_override ? () => void reset() : undefined}
-          resetDisabled={disabled || saving}
         />
         {taxRate > 0 ? (
           <ReadOnlyPrice
             label={
               mixedTaxTreatment || !taxInclusive
-                ? "Rate (incl. tax)"
+                ? "Rate (incl.)"
                 : "Base rate"
             }
             value={
@@ -741,7 +686,7 @@ function PricingEditor({
           />
         ) : null}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-2">
         <PriceInput
           label="Discount %"
           value={discountPercentage}
@@ -757,6 +702,15 @@ function PricingEditor({
           onChange={changeDiscountAmount}
           onApply={() => apply("discount_amount", discountAmount)}
         />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {item.pricing_override ? (
+          <button type="button" className="min-h-11 rounded-md px-2 text-sm text-on-surface hover:bg-surface-container disabled:opacity-50"
+            disabled={disabled || saving} onClick={() => void reset()}>
+            Reset pricing
+          </button>
+        ) : null}
+        {actions}
       </div>
       {error ? <p className="mt-2 text-xs text-error">{error}</p> : null}
     </div>
@@ -779,12 +733,11 @@ function ReadOnlyPrice({
 
 function ReadOnlyValue({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <span className="text-xs text-on-surface-variant">{label}</span>
-      <div className="mt-1 flex h-[34px] items-center justify-end rounded-md border border-outline-variant bg-surface-container px-2 text-[13px] text-on-surface-variant">
+    <OutlinedField label={label}>
+      <div className="flex min-h-10 items-center justify-end text-right text-[13px] tabular-nums text-on-surface-variant">
         {value}
       </div>
-    </div>
+    </OutlinedField>
   );
 }
 
@@ -793,41 +746,24 @@ function PriceInput({
   max,
   onApply,
   onChange,
-  onReset,
   readOnly,
-  resetDisabled,
   value,
 }: {
   label: string;
   max?: number;
   onApply: () => void;
   onChange: (value: string) => void;
-  onReset?: () => void;
   readOnly?: boolean;
-  resetDisabled?: boolean;
   value: string;
 }) {
   return (
-    <div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-on-surface-variant">{label}</span>
-        {onReset ? (
-          <button
-            type="button"
-            className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
-            disabled={resetDisabled}
-            onClick={onReset}
-          >
-            Reset
-          </button>
-        ) : null}
-      </div>
+    <OutlinedField label={label}>
       <input
         aria-label={label}
-        className={`mt-1 h-[34px] w-full rounded-md border border-outline-variant px-2 text-right text-[13px] outline-none ${
+        className={`h-10 w-full min-w-0 border-0 bg-transparent px-1 text-right text-[13px] tabular-nums outline-none ${
           readOnly
-            ? "bg-surface-container text-on-surface-variant"
-            : "bg-surface focus:border-primary"
+            ? "text-on-surface-variant"
+            : "text-on-surface"
         }`}
         readOnly={readOnly}
         inputMode="decimal"
@@ -844,7 +780,7 @@ function PriceInput({
           if (event.key === "Enter" && !readOnly) event.currentTarget.blur();
         }}
       />
-    </div>
+    </OutlinedField>
   );
 }
 

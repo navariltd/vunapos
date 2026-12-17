@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ReceiptText, Send } from "lucide-react";
+import { ArrowLeft, Plus, ReceiptText, Send } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
@@ -55,6 +55,7 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
   const showToast = useUiFeedbackStore((s) => s.showToast);
   const startOrder = useStartOrder();
   const [tab, setTab] = useState<Tab>("menu");
+  const [addingItems, setAddingItems] = useState(!orderName);
   const [loadError, setLoadError] = useState<OrderErrorView | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<OrderPreviewDTO | null>(null);
@@ -116,7 +117,11 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
   );
 
   const send = async () => {
-    if (await save()) showToast({ type: "info", message: "Order sent." });
+    if (await save()) {
+      setAddingItems(false);
+      setTab("order");
+      showToast({ type: "info", message: "Order sent." });
+    }
   };
 
   const viewBill = async () => {
@@ -179,8 +184,19 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
       ) : null}
       {error ? <ErrorBanner error={error} onDismiss={clearError} onPickAgain={() => setPickerOpen(true)} /> : null}
 
+      <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-4 py-3">
+        <h3 className="font-semibold">{addingItems ? "Add items" : "Placed orders"}</h3>
+        {addingItems ? (
+          <Button variant="outline" onClick={() => setAddingItems(false)}>Placed orders</Button>
+        ) : !readOnly ? (
+          <Button className="gap-2" onClick={() => { setAddingItems(true); setTab("menu"); }}>
+            <Plus className="size-4" aria-hidden="true" />Add items
+          </Button>
+        ) : null}
+      </div>
+
       {/* Phones: one panel at a time. */}
-      <div className="flex border-b border-outline-variant lg:hidden" role="tablist" aria-label="Order screen">
+      {addingItems ? <div className="flex border-b border-outline-variant lg:hidden" role="tablist" aria-label="Order screen">
         {(["menu", "order"] as const).map((value) => (
           <button
             key={value}
@@ -196,11 +212,11 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
             {value === "menu" ? "Menu" : `Order${waiting ? ` (${waiting} new)` : ""}`}
           </button>
         ))}
-      </div>
+      </div> : null}
 
       {/* Explicit columns: an implicit (auto) column would grow to fit unwrapped text. */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_clamp(24rem,30vw,30rem)]">
-        <div className={cn("min-h-0 min-w-0 flex-col p-3 sm:p-4", tab === "menu" ? "flex" : "hidden lg:flex")}>
+      <div className={cn("grid min-h-0 flex-1 grid-cols-1", addingItems && "lg:grid-cols-[minmax(0,1fr)_clamp(24rem,30vw,30rem)]")}>
+        {addingItems ? <div className={cn("min-h-0 min-w-0 flex-col p-3 sm:p-4", tab === "menu" ? "flex" : "hidden lg:flex")}>
           <MenuPanel
             menu={menu.menu}
             isLoading={menu.isLoading}
@@ -211,11 +227,11 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
             onRetry={menu.reload}
             onAddItem={addItem}
           />
-        </div>
+        </div> : null}
         <aside
           className={cn(
             "min-h-0 min-w-0 flex-col border-outline-variant lg:border-l",
-            tab === "order" ? "flex" : "hidden lg:flex",
+            !addingItems || tab === "order" ? "flex" : "hidden lg:flex",
           )}
         >
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
