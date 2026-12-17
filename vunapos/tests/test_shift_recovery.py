@@ -8,6 +8,89 @@ from vunapos.services import pos_closing
 
 
 class TestShiftRecovery(TestCase):
+	def test_desk_recovery_visibility_checks_each_required_permission(self):
+		from vunapos.vunapos.doctype.vunapos_checkout.vunapos_checkout import VunaPOSCheckout
+
+		for denied in (None, "read", "write", "submit"):
+			with self.subTest(denied=denied):
+				doc = frappe._dict(
+					reference_doctype="Sales Invoice", reference_name="INV-1", status="Failed", tenders=[]
+				)
+				doc.set_onload = Mock()
+				with (
+					patch("frappe.get_list", return_value=[frappe._dict(docstatus=0)]),
+					patch(
+						"frappe.has_permission",
+						side_effect=lambda doctype, permission, **kwargs: permission != denied,
+					),
+				):
+					VunaPOSCheckout.onload(doc)
+				doc.set_onload.assert_any_call("can_recover_submission", denied is None)
+
+	def test_manager_must_have_invoice_submit_permission(self):
+		doc = self.recovery_context()
+		doc.check_permission.side_effect = frappe.PermissionError
+		with patch("frappe.set_user") as user, patch.object(queue, "_enqueue_submission_job") as enqueue:
+			with self.assertRaises(frappe.PermissionError):
+				queue.recover_checkout_submission("CHECK-1", "Reviewed")
+			user.assert_not_called()
+			enqueue.assert_not_called()
+
+	def test_disabled_original_cashier_cannot_be_used_for_recovery(self):
+		self.recovery_context()
+		with (
+			patch(
+				"frappe.db.get_value",
+				side_effect=[frappe._dict(reference_doctype="Sales Invoice", reference_name="INV-1"), 0],
+			),
+			patch("frappe.set_user") as user,
+		):
+			with self.assertRaises(frappe.ValidationError):
+				queue.recover_checkout_submission("CHECK-1", "Reviewed")
+			user.assert_not_called()
+
+	def test_real_user_switch_restores_request_session_on_success_and_enqueue_failure(self):
+		self.recovery_context()
+		original = frappe.session.copy()
+		original_form = frappe.local.form_dict
+		try:
+			frappe.session.sid = "qa-manager-session"
+			frappe.session.data = frappe._dict(marker="original-session-data")
+			frappe.local.form_dict = frappe._dict(marker="original-request")
+			request_session = frappe.session.copy()
+			request_form = frappe.local.form_dict
+			for fail in (False, True):
+				with self.subTest(enqueue_failure=fail):
+
+					def enqueue(doc):
+						self.assertEqual(frappe.session.user, "cashier@test")
+						if fail:
+							raise RuntimeError("Queue unavailable")
+
+					with (
+						patch.object(queue, "_validate_queue_stock"),
+						patch.object(queue, "transition_invoice_queue"),
+						patch.object(queue, "_publish_queue_update"),
+						patch.object(queue, "_enqueue_submission_job", side_effect=enqueue),
+						patch(
+							"frappe.db.get_value",
+							side_effect=[
+								frappe._dict(reference_doctype="Sales Invoice", reference_name="INV-1"),
+								1,
+							],
+						),
+					):
+						if fail:
+							with self.assertRaises(RuntimeError):
+								queue.recover_checkout_submission("CHECK-1", "Reviewed")
+						else:
+							queue.recover_checkout_submission("CHECK-1", "Reviewed")
+					self.assertEqual(frappe.session, request_session)
+					self.assertIs(frappe.local.form_dict, request_form)
+		finally:
+			frappe.session.update(original)
+			frappe.local.form_dict = original_form
+
 	def test_only_actual_close_enforces_queue_drain(self):
 		with (
 			patch.object(pos_closing, "require_open_pos_session", return_value=frappe._dict(name="OPEN-1")),

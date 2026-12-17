@@ -398,6 +398,8 @@ def recover_checkout_submission(checkout: str, reason: str) -> dict:
 	if require_open_pos_session(profile.name, user=cashier).name != doc.vunapos_opening_entry:
 		frappe.throw(_("The original shift must still be open. Review the shift before retrying."))
 	manager = frappe.session.user
+	request_session = frappe.session.copy()
+	request_form = frappe.local.form_dict
 	previous_error = state.last_error or ""
 	doc.add_comment(
 		"Info",
@@ -410,13 +412,21 @@ def recover_checkout_submission(checkout: str, reason: str) -> dict:
 	try:
 		# Frappe captures the current user in the after-commit job. The worker keeps
 		# its existing provenance, permissions, stock and payment-entry checks.
-		frappe.set_user(cashier)
+		# Reviewed trust boundary: cashier comes only from the locked invoice, not
+		# request input. Checkout read + invoice read/write/submit, enabled cashier,
+		# profile assignment and original open shift are checked above. See
+		# docs/shift-submission-recovery-2026-12-17.md for the security review.
+		frappe.set_user(cashier)  # nosemgrep: frappe-setuser
 		_validate_queue_stock(doc)
 		transition_invoice_queue(doc, QUEUE_STATUS_QUEUED)
 		_enqueue_submission_job(doc)
 		_publish_queue_update(doc)
 	finally:
-		frappe.set_user(manager)
+		frappe.set_user(manager)  # nosemgrep: frappe-setuser -- always restore the authenticated request user
+		# set_user also replaces sid, session data and request arguments. Restore
+		# the authenticated request, not merely its username, before returning.
+		frappe.session.update(request_session)
+		frappe.local.form_dict = request_form
 	return {"name": doc.name, "checkout": checkout, "status": QUEUE_STATUS_QUEUED}
 
 

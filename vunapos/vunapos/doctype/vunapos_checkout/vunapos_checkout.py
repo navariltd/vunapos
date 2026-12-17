@@ -33,14 +33,16 @@ class VunaPOSCheckout(Document):
 		statuses = {entry.name: entry.docstatus for entry in entries}
 		labels = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		invoice_state = invoices[0].docstatus if invoices else None
+		can_recover = invoice_state == 0 and self.status in ("Failed", "Requires Review")
+		if can_recover:
+			for permission in ("read", "write", "submit"):
+				allowed = frappe.has_permission("Sales Invoice", permission, doc=self.reference_name)
+				if not allowed:
+					can_recover = False
+					break
 		self.set_onload(
 			"can_recover_submission",
-			invoice_state == 0
-			and self.status in ("Failed", "Requires Review")
-			and all(
-				frappe.has_permission("Sales Invoice", permission, doc=self.reference_name)
-				for permission in ("read", "write", "submit")
-			),
+			can_recover,
 		)
 		self.invoice_status = labels.get(invoice_state, _("Unavailable"))
 		for row in self.tenders:
