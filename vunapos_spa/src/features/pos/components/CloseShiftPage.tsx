@@ -150,8 +150,12 @@ export function ClosingShiftForm({
 
   async function handleClose() {
     if (!preview || busy) return;
+    if (preview.can_close === false) {
+      setError("Resolve the sales needing attention before closing this shift.");
+      return;
+    }
     if (blocker || navigator.onLine === false) {
-      setError("Reconnect to the server before closing this shift.");
+      setError(blocker || "Reconnect to the server before closing this shift.");
       return;
     }
     if (
@@ -249,7 +253,7 @@ export function ClosingShiftForm({
                 <Button
                   className="shift-action w-full"
                   aria-describedby="shift-close-consequence"
-                  disabled={busy || Boolean(blocker)}
+                  disabled={busy || Boolean(blocker) || preview.can_close === false}
                   onClick={handleClose}
                 >
                   {busy ? "Closing…" : "Close shift"}

@@ -187,6 +187,10 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	can_close?: boolean;
+	checkout_blockers?: { name: string; doctype: string; status: string; error?: string; checkout?: string | null }[];
+	checkout_blockers_more?: boolean;
+	checkout_blockers_restricted?: boolean;
 	cashier_full_name?: string | null;
 	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
 	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];

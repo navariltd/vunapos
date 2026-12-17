@@ -3,6 +3,7 @@ import { ChevronDown, RefreshCw } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import type { POSClosingPreviewDTO } from "../types";
 import { formatCurrency } from "../utils";
+import { navigateToInvoice } from "../../../lib/stores/navigationStore";
 
 export function ShiftOverview({
   profile, preview, currency, loading, refreshing = false, disabled, onRefresh, onClose, onBack, cashOperations, notice, status: sessionStatus,
@@ -16,7 +17,8 @@ export function ShiftOverview({
   const money = (value: number | null | undefined) =>
     typeof value === "number" && Number.isFinite(value) ? formatCurrency(value, currency) : "Unavailable";
   const activity = preview?.payment_activity;
-  const close = <Button disabled={disabled} onClick={onClose} className="w-full md:w-auto">Close shift</Button>;
+  const invoices = preview?.invoices ?? [];
+  const close = <Button disabled={disabled || preview?.can_close === false} onClick={onClose} className="w-full md:w-auto">Close shift</Button>;
   const status = preview?.session?.status || sessionStatus;
   return <div className="flex h-full min-h-0 flex-col bg-background text-on-surface">
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -37,6 +39,19 @@ export function ShiftOverview({
           </div>
         </header>
         {notice}
+        {preview?.can_close === false && <section aria-label="Sales needing attention" className="space-y-3 rounded-lg border border-outline-variant p-4">
+          <h2 className="font-semibold">Sales needing attention</h2>
+          <p className="text-sm text-on-surface-variant">These sales must finish submitting before you close the shift. Totals below include submitted invoices only.</p>
+          <div className="divide-y divide-outline-variant">{preview.checkout_blockers?.map(row => <div key={row.name} className="space-y-2 py-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2"><span className="break-all font-medium">{row.name}</span><span className="text-on-surface-variant">{row.status}</span></div>
+            <p className="break-words">{row.error || "Submission is pending. Refresh totals to check its progress."}</p>
+            <div className="flex flex-wrap gap-3"><Button variant="outline" onClick={() => navigateToInvoice(row.name, row.doctype)}>Review invoice</Button>
+              {row.checkout && <a className="inline-flex min-h-11 items-center text-primary" href={`/app/vunapos-checkout/${encodeURIComponent(row.checkout)}`} target="_blank" rel="noreferrer">Review in Desk</a>}
+            </div>
+          </div>)}</div>
+          {preview.checkout_blockers_restricted && <p className="text-sm">Some pending sales require a manager with invoice access to review them.</p>}
+          {preview.checkout_blockers_more && <p className="text-sm">More pending sales remain. Review the checkout queue and refresh after resolving these.</p>}
+        </section>}
         {loading && <p role="status" className="text-sm text-on-surface-variant">Loading shift totals…</p>}
         {preview && <>
           <section aria-label="Sales overview" className="grid grid-cols-2 gap-4 rounded-xl bg-surface-container p-4 tabular-nums md:grid-cols-[2fr_1fr_1fr]">
@@ -62,17 +77,17 @@ export function ShiftOverview({
             </OverviewSection>
           </div>
           <div className="md:order-3"><OverviewSection title="Sales in this shift" summary={String(preview.invoice_count ?? "Unavailable")}>
-            {preview.invoices.length ? <>
+            {invoices.length ? <>
               <table className="hidden w-full table-fixed text-left text-sm md:table">
                 <thead className="text-xs text-on-surface-variant"><tr>{["Invoice", "Customer", "Date & time", "Grand total"].map((label, i) => <th key={label} className={`border-b border-outline-variant py-2 pr-3 font-medium ${i === 3 ? "text-right" : ""}`}>{label}</th>)}</tr></thead>
-                <tbody>{preview.invoices.map(invoice => <tr key={invoice.doctype + invoice.name} className="border-b border-outline-variant last:border-0">
+                <tbody>{invoices.map(invoice => <tr key={invoice.doctype + invoice.name} className="border-b border-outline-variant last:border-0">
                   <td className="break-words py-3 pr-3 font-medium">{invoice.name}{invoice.is_return ? " (Return)" : ""}</td>
                   <td className="break-words py-3 pr-3">{invoice.customer || "—"}</td>
                   <td className="py-3 pr-3 text-on-surface-variant">{shiftDateTime(invoice.posting_date, invoice.posting_time)}</td>
                   <td className="break-words py-3 text-right font-medium tabular-nums">{money(invoice.grand_total)}</td>
                 </tr>)}</tbody>
               </table>
-              <div className="divide-y divide-outline-variant md:hidden">{preview.invoices.map(invoice => <div key={invoice.doctype + invoice.name} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+              <div className="divide-y divide-outline-variant md:hidden">{invoices.map(invoice => <div key={invoice.doctype + invoice.name} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
                 <div className="min-w-0 flex-1"><p className="break-words font-medium">{invoice.customer || "—"}</p><p className="break-all text-xs text-on-surface-variant">{invoice.name}{invoice.is_return ? " · Return" : ""}</p><p className="mt-1 text-xs text-on-surface-variant">{shiftDateTime(invoice.posting_date, invoice.posting_time)}</p></div>
                 <p className="max-w-[50%] break-words text-right font-semibold tabular-nums">{money(invoice.grand_total)}</p>
               </div>)}</div>
