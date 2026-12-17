@@ -5,13 +5,13 @@ Deferring an item does not mean it has been implemented or scheduled.
 
 ## DEF-031 — Refine stock transaction details and creation screens
 
-- **Status:** Deferred
+- **Status:** Partially completed — shared creation/editing workspace implemented; transaction details remain deferred
 - **Recorded:** 2026-12-17
 - **Area:** Stock / web, PWA and Android
 - **Reason:** The current redesign is explicitly limited to the five Stock Transactions lists.
-- **Current behavior:** Existing request, transfer, stock-entry details and creation workflows retain their current presentation.
+- **Current behavior:** Request, transfer and stock-entry details retain their existing presentation. The user authorized shared catalogue/cart item selection for Material Request and Stock Entry creation/editing on 2026-12-17; this is implemented independently of the details redesign. See `docs/stock-item-workspace.md` for verification and remaining device checks.
 - **Intended outcome:** Review these screens separately against the Quiet Professional document and form patterns.
-- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Do not change these flows as part of the list redesign.
+- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Do not change transaction details as part of the creation/editor work. Original deferral: `c02c121`. Shared editor implementation: web `6123125`, native `d240ec3`; backend catalogue support: `032a72f`. Transaction details remain deferred.
 
 ## Tracking rules
 
