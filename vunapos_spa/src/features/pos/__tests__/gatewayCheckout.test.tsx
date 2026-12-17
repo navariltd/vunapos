@@ -137,15 +137,26 @@ it("submits the verified full gateway payment once, never while pending", async 
 it("disables payments for credit sales and submits no checkout payment", async () => {
   const { node, confirm, initiate } = await setup(false);
   const credit = node.querySelector<HTMLButtonElement>('[aria-label="Enable credit sale"]')!;
+  const track = credit.querySelector<HTMLElement>('[data-credit-switch-track]')!;
+  const label = [...credit.querySelectorAll("span")].find(span => span.textContent === "Credit sale")!;
+  expect(credit.getAttribute("aria-checked")).toBe("false");
+  expect(track.classList.contains("bg-outline-variant")).toBe(true);
+  expect(track.classList.contains("bg-primary")).toBe(false);
   const cash = node.querySelector<HTMLInputElement>('[aria-label="Cash amount"]')!;
   const gateway = node.querySelector<HTMLButtonElement>('button[data-checkout-payment="F2"]')!;
-  await act(async () => credit.click());
+  await act(async () => label.click());
+  expect(credit.getAttribute("aria-checked")).toBe("true");
+  expect(track.classList.contains("bg-primary")).toBe(true);
+  expect(track.classList.contains("bg-outline-variant")).toBe(false);
+  expect([...node.querySelectorAll('[role="status"]')].some(status => status.textContent === "Credit sale")).toBe(false);
   expect(cash.disabled).toBe(true);
   expect(cash.value).toBe("");
   expect(gateway.disabled).toBe(true);
   await act(async () => gateway.click());
   expect(initiate).not.toHaveBeenCalled();
   await act(async () => credit.click());
+  expect(credit.getAttribute("aria-checked")).toBe("false");
+  expect(track.classList.contains("bg-outline-variant")).toBe(true);
   expect(cash.disabled).toBe(false);
   expect(Number(cash.value.replace(/,/g, ""))).toBe(100);
   await act(async () => credit.click());

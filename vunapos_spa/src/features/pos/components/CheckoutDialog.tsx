@@ -704,6 +704,7 @@ function CheckoutDialogContent({
             : allowPartialPayment && allocation.allocatedMinor > 0
               ? "Partial payment"
               : "Payment incomplete";
+  const showMobilePaymentStatus = paymentStatus !== "Fully allocated" && paymentStatus !== "Credit sale";
 
   const setPaidGatewayLink = useCallback(
     (modeOfPayment: string, link: GatewayPaymentLinkDTO) => {
@@ -1061,13 +1062,15 @@ function CheckoutDialogContent({
                               ),
                         );
                       }}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${isCreditSale ? "bg-primary" : "bg-outline"}`}
+                      className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50"
                     >
-                      <span
-                        className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${isCreditSale ? "translate-x-5" : "translate-x-0.5"}`}
-                      />
+                      <span aria-hidden="true" data-credit-switch-track className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${isCreditSale ? "bg-primary" : "bg-outline-variant"}`}>
+                        <span
+                          className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${isCreditSale ? "translate-x-5" : "translate-x-0.5"}`}
+                        />
+                      </span>
+                      <span>Credit sale</span>
                     </button>
-                    Credit sale
                   </div>
                   {isCreditSale ? (
                     <MobileFieldLabel className="flex min-w-48 flex-1 items-center gap-2 text-sm font-medium text-on-surface" label={<> Due date </>}>
@@ -1379,8 +1382,8 @@ function CheckoutDialogContent({
                           !isCreditSale)
                       }
                     />
-                    <div className={`col-span-full lg:col-span-1 ${paymentStatus === "Fully allocated" ? "hidden lg:block" : ""}`}>
-                      {paymentStatus !== "Fully allocated" && <p role="status" className={`text-sm lg:hidden ${hasUnverifiedGatewayPayment ? "text-warning" : "text-on-surface-variant"}`}>{paymentStatus}</p>}
+                    <div className={`col-span-full lg:col-span-1 ${!showMobilePaymentStatus ? "hidden lg:block" : ""}`}>
+                      {showMobilePaymentStatus && <p role="status" className={`text-sm lg:hidden ${hasUnverifiedGatewayPayment ? "text-warning" : "text-on-surface-variant"}`}>{paymentStatus}</p>}
                       <div className="hidden lg:block"><PaymentSummary
                         label="Status" value={paymentStatus}
                         invalid={!isPayable && !hasUnverifiedGatewayPayment} compact
