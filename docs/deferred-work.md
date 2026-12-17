@@ -3,6 +3,16 @@
 Central tracker for VunaPOS work explicitly postponed for a later iteration.
 Deferring an item does not mean it has been implemented or scheduled.
 
+## DEF-031 — Refine stock transaction details and creation screens
+
+- **Status:** Deferred
+- **Recorded:** 2026-12-17
+- **Area:** Stock / web, PWA and Android
+- **Reason:** The current redesign is explicitly limited to the five Stock Transactions lists.
+- **Current behavior:** Existing request, transfer, stock-entry details and creation workflows retain their current presentation.
+- **Intended outcome:** Review these screens separately against the Quiet Professional document and form patterns.
+- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Do not change these flows as part of the list redesign.
+
 ## Tracking rules
 
 - Record future deferrals here when agreed with the user, including bugs,
