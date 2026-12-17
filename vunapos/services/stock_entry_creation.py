@@ -509,6 +509,11 @@ def details(pos_profile, name):
 		**state,
 		"editor": _editor_values(doc) if editable else None,
 		"stock_entry_type": doc.stock_entry_type,
+		"purpose": doc.purpose,
+		"posting_date": doc.posting_date,
+		"posting_time": doc.posting_time,
+		"company": doc.company,
+		"owner": doc.owner,
 		"remarks": doc.remarks,
 		"items": [
 			{
@@ -520,6 +525,11 @@ def details(pos_profile, name):
 						"qty",
 						"uom",
 						"stock_uom",
+						"batch_no",
+						"serial_no",
+						"transfer_qty",
+						"is_finished_item",
+						"is_scrap_item",
 						"s_warehouse",
 						"t_warehouse",
 					)
@@ -630,7 +640,14 @@ def _entry_workflow(doc):
 		"name": definition.name,
 		"state": state,
 		"actions": [
-			{"action": t.action, "next_state": t.next_state}
+			{
+				"action": t.action,
+				"next_state": t.next_state,
+				"next_docstatus": next(
+					(cint(s.doc_status) for s in definition.get("states") or [] if s.state == t.next_state),
+					None,
+				),
+			}
 			for t in get_transitions(doc, workflow=definition)
 			if has_approval_access(frappe.session.user, doc, t)
 		]

@@ -232,7 +232,13 @@ class TestPOSStockOperations(IntegrationTestCase):
 			name = created["data"]["name"]
 			if outputs:
 				assert_conversion_draft(name, inputs, outputs, source, target)
-			editor = stock.pos_stock_entry_details(self.profile.name, name)["data"]["editor"]
+			details = stock.pos_stock_entry_details(self.profile.name, name)["data"]
+			self.assertEqual(details["purpose"], purpose)
+			self.assertEqual(details["company"], self.profile.company)
+			self.assertEqual(details["items"][0]["transfer_qty"], qty)
+			if outputs:
+				self.assertEqual([r["is_finished_item"] for r in details["items"]], [0, 1])
+			editor = details["editor"]
 			self.assertEqual(editor["inputs"][0]["tracking"][0]["batch_no"], row["tracking"][0]["batch_no"])
 			bundle = frappe.db.get_value(
 				"Stock Entry Detail", {"parent": name, "item_code": item}, "serial_and_batch_bundle"
@@ -1645,6 +1651,7 @@ class TestPOSStockOperations(IntegrationTestCase):
 	def test_request_workflow_does_not_auto_submit(self):
 		workflow = frappe._dict(
 			name="Request approval",
+			states=[frappe._dict(state="Pending", doc_status=0)],
 			workflow_state_field="status",
 			transitions=[
 				frappe._dict(
@@ -1688,7 +1695,7 @@ class TestPOSStockOperations(IntegrationTestCase):
 		self.assertEqual(response["data"]["workflow"]["state"], "Draft")
 		self.assertEqual(
 			response["data"]["workflow"]["actions"],
-			[{"action": "Send for approval", "next_state": "Pending"}],
+			[{"action": "Send for approval", "next_state": "Pending", "next_docstatus": 0}],
 		)
 
 	def test_request_workflow_action_revalidates_scope_and_version(self):
@@ -1833,6 +1840,31 @@ class TestPOSStockOperations(IntegrationTestCase):
 		retry = stock.end_transit(self.profile.name, entry.name, quote["fingerprint"])
 		self.assertTrue(retry["ok"], retry)
 		self.assertEqual(retry["data"]["name"], receipt.name)
+		self.assertEqual(self._qty(self.target), 3)
+
+	def test_explicit_receipt_draft_does_not_post_stock_and_retries_safely(self):
+		entry = self._dispatch()
+		quote = self._review(entry)
+		key = str(uuid4())
+		result = stock.end_transit(
+			self.profile.name, entry.name, quote["fingerprint"], request_key=key, save_draft=True
+		)
+		self.assertTrue(result["ok"], result)
+		self.assertEqual(result["data"]["docstatus"], 0)
+		self.assertEqual(self._qty(self.target), 0)
+		retry = stock.end_transit(
+			self.profile.name, entry.name, quote["fingerprint"], request_key=key, save_draft=True
+		)
+		self.assertEqual(retry["data"]["name"], result["data"]["name"])
+		self.assertEqual(retry["data"]["docstatus"], 0)
+		changed = stock.end_transit(self.profile.name, entry.name, quote["fingerprint"], request_key=key)
+		self.assertFalse(changed["ok"])
+		details = stock.receipt_details(self.profile.name, entry.name, result["data"]["name"])["data"]
+		completed = stock.complete_receipt(
+			self.profile.name, entry.name, result["data"]["name"], details["review"]
+		)
+		self.assertTrue(completed["ok"], completed)
+		self.assertEqual(completed["data"]["docstatus"], 1)
 		self.assertEqual(self._qty(self.target), 3)
 
 	def test_received_history_excludes_desk_only_receipts_but_keeps_pos_completed_desk_drafts(self):

@@ -298,5 +298,8 @@ def end_transit(
 	review: str,
 	quantities: list | str | None = None,
 	request_key: str | None = None,
+	save_draft: bool = False,
 ):
-	return stock_service.end_transit(pos_profile, stock_entry, review, quantities, request_key)
+	return stock_service.end_transit(
+		pos_profile, stock_entry, review, quantities, request_key, save_draft=save_draft
+	)
