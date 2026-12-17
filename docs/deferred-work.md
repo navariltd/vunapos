@@ -560,13 +560,19 @@ previous result while loading the next one, including switches within one floor.
 
 ## DEF-029 — Revisit restaurant service-type placement
 
-- **Status:** Deferred pending design direction, 2026-12-16.
+- **Status:** Completed and committed, 2026-12-17.
 - **Area:** Restaurant catalogue / cart, web/PWA and native Android.
-- **Current behavior:** Service type remains in its existing location while
-  customer selection and guest count move into the cart.
+- **Current behavior:** Service mode now uses the shared retail-style selector
+  in the application header on web/PWA and Android. Guest editing moves to the
+  order/session identity area, outside the cart. Implementation commits:
+  [web ef11c5b](https://github.com/navariltd/vunapos/commit/ef11c5b) and
+  [Android 076be1b](https://github.com/navariltd/vunapos_mobile/commit/076be1b)
+  (local commits; links become available after push).
+  See [implementation and validation](restaurant/ordering-controls-refinement-2026-12-17.md).
 - **Intended outcome:** Choose a quieter, discoverable position for service type
   without changing service rules or the required table-selection flow.
-- **Decision to resolve:** Final position and interaction; no replacement agreed.
+- **Decision:** User selected the retail Invoice/Order selector position and
+  interaction, preserving restaurant service restrictions and table selection.
 - **Completion checks:** Verify phone/tablet/desktop layouts, dine-in table
   requirements, takeaway/delivery, existing visits with locked service type,
   permissions and draft preservation when changing context.
