@@ -65,10 +65,11 @@ export function MobilePrimaryNav(props: Options) {
   );
 }
 export function NavigationMenu({
+  posProfile,
   features,
   mode,
   onLock,
-}: Options & { onLock?: () => void }) {
+}: Options & { posProfile?: string; onLock?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 64rem)");
@@ -101,10 +102,10 @@ export function NavigationMenu({
         }}
       >
         <div className="flex items-center justify-between px-3">
-          <strong>Navigation</strong>
+          <strong className="min-w-0 flex-1 break-words pr-3">{posProfile || "POS Profile"}</strong>
           <button
             aria-label="Close navigation menu"
-            className="grid size-11 place-items-center"
+            className="grid size-11 shrink-0 place-items-center"
             onClick={close}
           >
             <X />

@@ -51,7 +51,7 @@ export function AppShell({
       <div className={invoiceFocused ? "hidden lg:block" : undefined}><Header
         heldCount={heldCount} onOpenHeld={onOpenHeld}
         actions={headerActions}
-        navigationMenu={<NavigationMenu features={features} mode={mode} onLock={salespersonPinEnabled && salesperson ? onLockSalesperson : undefined}/>}
+        navigationMenu={<NavigationMenu posProfile={posProfile} features={features} mode={mode} onLock={salespersonPinEnabled && salesperson ? onLockSalesperson : undefined}/>}
         allowOrderTypeChange={allowOrderTypeChange}
         orderType={orderType}
         onOrderTypeChange={onOrderTypeChange}
