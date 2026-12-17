@@ -634,36 +634,36 @@ describe("stock navigation and result", () => {
       />
     );
     expect(html).toContain('aria-label="Stock views"');
-    expect(html).toContain("Draft requests</button>");
-    expect(html).toContain("Submitted requests</button>");
-    expect(html).toContain("Incoming transfers</button>");
+    expect(html).toContain("Draft Requests</button>");
+    expect(html).toContain("Submitted Requests</button>");
+    expect(html).toContain("Incoming Transfers</button>");
     expect(html).toContain("max-w-6xl");
     expect(html).toContain('role="tablist"');
-    expect(html).toContain('aria-label="Receipt status"');
-    expect(html).toContain('<option value="received">Received</option>');
-    expect(html).not.toContain("Draft stock entries</button>");
-    expect(html).toContain("Clear filters</button>");
-    expect(html).toContain("Back to POS</button>");
+    expect(html).toContain('aria-label="Filters"');
+    expect(html).not.toContain('<option value="received">Received</option>');
+    expect(html).not.toContain("Draft Stock Entries</button>");
+    expect(html).not.toContain("Documents on this page");
+    expect(html).not.toContain("Back to POS</button>");
     expect(html).not.toContain("New material request</button>");
-    expect(html).not.toContain("Create stock entry</button>");
+    expect(html).not.toContain("New stock entry</button>");
   });
   it("lets a creation-only till open the entry form without exposing receiving or requests", () => {
     const html = renderToStaticMarkup(<StockOperationsPage profile="P" warehouse="W"
       canCreateEntry canReceive={false} canViewRequests={false}/>);
-    expect(html).toContain("Create stock entry</button>");
-    expect(html).toContain("Draft stock entries</button>");
-    expect(html).toContain("Submitted stock entries</button>");
+    expect(html).toContain("New stock entry</button>");
+    expect(html).toContain("Draft Stock Entries</button>");
+    expect(html).toContain("Submitted Stock Entries</button>");
     expect(html).not.toContain("My stock entries");
-    expect(html).not.toContain("Incoming transfers</button>");
-    expect(html).not.toContain("Draft requests</button>");
+    expect(html).not.toContain("Incoming Transfers</button>");
+    expect(html).not.toContain("Draft Requests</button>");
     expect(html).not.toContain("do not have access");
   });
   it("shows both stock entry lists to a reader without offering creation", () => {
     const viewer = renderToStaticMarkup(<StockOperationsPage profile="P" warehouse="W"
       canViewEntries canReceive={false} canViewRequests={false} />);
-    expect(viewer).toContain("Draft stock entries</button>");
-    expect(viewer).toContain("Submitted stock entries</button>");
-    expect(viewer).not.toContain("Create stock entry</button>");
+    expect(viewer).toContain("Draft Stock Entries</button>");
+    expect(viewer).toContain("Submitted Stock Entries</button>");
+    expect(viewer).not.toContain("New stock entry</button>");
   });
   it("shows request history without requiring receipt permissions", () => {
     const html = renderToStaticMarkup(
@@ -675,11 +675,11 @@ describe("stock navigation and result", () => {
         canStartRequest
       />
     );
-    expect(html).toContain("Submitted requests</button>");
+    expect(html).toContain("Submitted Requests</button>");
     expect(html).toContain("New material request</button>");
     expect(getPosPageFromPath(newRequestPath)).toBe("End Transit");
-    expect(html).not.toContain("Incoming transfers</button>");
-    expect(html).toContain('aria-label="Request number"');
+    expect(html).not.toContain("Incoming Transfers</button>");
+    expect(html).toContain('aria-label="Search transactions"');
     expect(html).not.toContain('<option value="received">');
     expect(html).not.toContain("Receive listed stock");
   });
