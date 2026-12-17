@@ -12,6 +12,7 @@ type Props = {
   lastAdded?: boolean;
   unitPicker?: ReactNode;
   currency?: string;
+  financials?: ReactNode;
   onToggle?: (id: string) => void;
   onRemove: (id: string) => void;
   onUpdateQty: (id: string, qty: number) => Promise<void>;
@@ -23,6 +24,7 @@ export function CartLineSummary({
   expanded,
   disabled,
   currency,
+  financials,
   quantityLocked,
   lastAdded,
   unitPicker,
@@ -194,14 +196,14 @@ export function CartLineSummary({
           </span>
         )}
         </div>
-        <div className="ml-auto shrink-0 text-right tabular-nums">
+        {financials !== undefined ? financials : <div className="ml-auto shrink-0 text-right tabular-nums">
           <p className="text-xs text-on-surface-variant">
             {item.qty} × {formatCurrency(item.rate, currency)}
           </p>
           <p className="text-sm font-semibold text-on-surface">
             {formatCurrency(item.amount, currency)}
           </p>
-        </div>
+        </div>}
       </div>
       {quantityError ? (
         <p

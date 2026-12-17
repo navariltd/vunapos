@@ -2,7 +2,7 @@ import { useContext, useId, useRef } from "react";
 import { UnitShortcutContext } from "../unitShortcutContext";
 import { Keyboard } from "lucide-react";
 
-export function SellingShortcutHelp({ checkout }: { checkout: boolean }) {
+export function SellingShortcutHelp({ checkout, actions }: { checkout: boolean; actions?: [string, string][] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const unitKey = useContext(UnitShortcutContext);
@@ -15,12 +15,13 @@ export function SellingShortcutHelp({ checkout }: { checkout: boolean }) {
     ] },
     { label: "Cart", rows: [
       ["F4", "Edit the last added item’s quantity"],
-      ...(unitKey !== "Disabled" ? [[unitKey, "Change the last added item’s selling unit"]] : []),
+      ...(unitKey !== "Disabled" ? [[unitKey, "Change the last added item’s unit"]] : []),
       ["Enter", "Apply the quantity"],
       ["Esc", "Discard the quantity edit"],
-      ...(checkout ? [["F8", "Open checkout for review"]] : []),
-      ...(checkout ? [["Shift + F8", "Hold the current sale"]] : []),
-      ["Shift + Delete", checkout ? "Review clearing the cart" : "Review clearing unplaced items"],
+      ...(actions ?? [
+        ...(checkout ? [["F8", "Open checkout for review"], ["Shift + F8", "Hold the current sale"]] : []),
+        ["Shift + Delete", checkout ? "Review clearing the cart" : "Review clearing unplaced items"],
+      ]),
     ] },
   ];
   return (

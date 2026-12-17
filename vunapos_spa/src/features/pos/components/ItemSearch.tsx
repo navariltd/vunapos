@@ -7,6 +7,7 @@ export type CatalogueView = "grid" | "list";
 type ItemSearchProps = {
   shortcuts?: boolean;
   checkoutShortcut?: boolean;
+  shortcutActions?: [string, string][];
   value: string;
   onChange: (value: string) => void;
   onScan?: (barcode: string) => void | Promise<void>;
@@ -20,6 +21,7 @@ type ItemSearchProps = {
 export function ItemSearch({
   shortcuts,
   checkoutShortcut = false,
+  shortcutActions,
   isLoading,
   scannerEnabled = true,
   onChange,
@@ -88,7 +90,7 @@ export function ItemSearch({
             <span className="hidden sm:inline">Scan</span>
           </button>
         )}
-        {shortcuts && <SellingShortcutHelp checkout={checkoutShortcut} />}
+        {shortcuts && <SellingShortcutHelp checkout={checkoutShortcut} actions={shortcutActions} />}
         {isLoading ? (
           <span role="status" className="shrink-0 text-on-surface-variant"><Loader2 aria-hidden="true" className="size-4 animate-spin" /><span className="sr-only">Searching...</span></span>
         ) : null}

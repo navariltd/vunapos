@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { StockEntryForm } from "../StockEntryForm";
 
+beforeEach(() => {
+  vi.stubGlobal("matchMedia",()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  vi.stubGlobal("ResizeObserver",class {observe(){} unobserve(){} disconnect(){}});
+  HTMLElement.prototype.scrollIntoView=vi.fn();
+  update.mockClear();
+  lookup.mockResolvedValue({message:{ok:true,data:[{name:"F61",has_batch_no:1,item_name:"Dairy Joy 200ml",item_group:"Fresh Milk",stock_uom:"Pcs",uoms:[{uom:"Pcs",conversion_factor:1},{uom:"Box",conversion_factor:24}],rate:25}]}});
+});
+const hostButton=(host:HTMLElement,text:string)=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===text)!;
 const field = (name: string, label: string, required = false) => ({
   name,
   label,
@@ -17,9 +25,9 @@ const field = (name: string, label: string, required = false) => ({
   in_list_view: true,
   column: 0,
 });
-const { update, suggest } = vi.hoisted(() => ({ update: vi.fn(), suggest: vi.fn() }));
+const { update, suggest, lookup } = vi.hoisted(() => ({ update: vi.fn(), suggest: vi.fn(), lookup:vi.fn() }));
 vi.mock("frappe-react-sdk", () => ({
-  useFrappePostCall: (method: string) => ({ call: method.endsWith("get_auto_data") ? suggest : method.endsWith("update_stock_entry") ? update : vi.fn() }),
+  useFrappePostCall: (method: string) => ({ call: method.endsWith("get_auto_data") ? suggest : method.endsWith("update_stock_entry") ? update : lookup }),
   useFrappeGetCall: (method: string) =>
     method.endsWith("get_auto_data") ? {data:{message:[{batch_no:"B1",qty:40},{batch_no:"B2",qty:80}]}} : method.endsWith("search_link") ? {data:{message:[]}} : method.endsWith("stock_entry_form")
       ? {
@@ -75,7 +83,7 @@ vi.mock("frappe-react-sdk", () => ({
         },
 }));
 
-it("waits for an explicit type selection and shows Desk-style item suggestions", async () => {
+it("opens the shared catalogue only after type selection and confirms without saving", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -93,27 +101,24 @@ it("waits for an explicit type selection and shows Desk-style item suggestions",
     await act(() =>
       host.querySelector<HTMLButtonElement>('[role="option"]')!.click(),
     );
-    expect(host.querySelectorAll("table")).toHaveLength(2);
-    expect(host.textContent).toContain("Items consumed");
-    expect(host.textContent).toContain("Items produced");
+    expect(host.textContent).toContain("Consumed items");
+    expect(host.textContent).toContain("Produced items");
     expect(host.textContent).toContain("Remarks");
-    expect(host.textContent).not.toContain("Additional details");
-    expect(host.textContent).not.toContain("Breakdown reason");
-    await act(() =>
-      host.querySelector<HTMLInputElement>('input[role="combobox"]')!.focus(),
-    );
-    const option = host.querySelector('[role="option"]')!;
-    expect(option.children[0].textContent).toBe("F61");
-    expect(option.children[1].textContent).toBe("Dairy Joy 200ml · Fresh Milk");
-    await act(() => (option as HTMLButtonElement).click());
-    expect(host.textContent).toContain("Batch B1");
-    expect(document.querySelector("dialog")).toBeNull();
-    const unit = host.querySelector<HTMLSelectElement>('select[aria-label="UOM for F61"]')!;
-    await act(() => {
-      unit.value = "Box";
-      unit.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(unit.closest("tr")!.textContent).toContain("600.00");
+    await act(()=>hostButton(host,"Add items").click());
+    await act(()=>new Promise(resolve=>setTimeout(resolve,250)));
+    expect(host.textContent).not.toContain("Save draft");
+    const add=host.querySelector<HTMLButtonElement>('[aria-label="Add Dairy Joy 200ml"]')!;
+    await act(()=>add.click());
+    expect(host.querySelector('[aria-label="Dairy Joy 200ml quantity"]')).not.toBeNull();
+    await act(()=>hostButton(host,"Confirm items").click());
+    expect(host.querySelectorAll("table")).toHaveLength(1);
+    expect(host.textContent).toContain("Dairy Joy 200ml");
+    expect(update).not.toHaveBeenCalled();
+    await act(()=>hostButton(host,"Add items").click());
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Dairy Joy 200ml quantity"]')?.value).toBe("1");
+    await act(()=>host.querySelector<HTMLButtonElement>('[aria-label="Remove Dairy Joy 200ml"]')!.click());
+    await act(()=>host.querySelector<HTMLButtonElement>('[aria-label="Cancel item selection"]')!.click());
+    expect(host.textContent).toContain("Dairy Joy 200ml");
   } finally {
     await act(() => root.unmount());
     host.remove();
@@ -132,13 +137,15 @@ it("prefills a draft and saves against the reviewed name and version", async () 
     await act(() => root.render(<StockEntryForm profile="P" close={vi.fn()} onSaved={saved}
       draft={{name:"STE-1", modified:"v1", type:"Repack", source:"Depot", target:"Depot",
         inputs:[{...line,has_batch_no:1}], outputs:[{...line, name:"PACK"}], values:{remarks:"Rebag"}}} />));
-    expect(host.querySelector<HTMLInputElement>('[aria-label="Quantity for F61"]')?.value).toBe("2");
+    expect(host.textContent).toContain("Milk");
     const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(save.textContent).toBe("Save changes");
     await act(() => save.click());
     expect(host.textContent).toContain("48 Pcs required");
     expect(update).not.toHaveBeenCalled();
-    const open = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
+    await act(()=>hostButton(host,"Add items").click());
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Milk quantity"]')?.value).toBe("2");
+    const open = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')].find(button=>button.textContent?.includes("batch"))!.click();
     await act(open);
     const fill = async (index:number, value:string) => act(()=>{
       const input=document.querySelector<HTMLInputElement>(`[aria-label="Quantity ${index}"]`)!;
@@ -171,7 +178,8 @@ it("prefills a draft and saves against the reviewed name and version", async () 
     await act(open);
     await fill(2,"5");
     await act(()=>button("Cancel").click());
-    await act(() => save.click());
+    await act(()=>hostButton(host,"Confirm items").click());
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(update).toHaveBeenCalledWith(expect.objectContaining({name:"STE-1", modified:"v1", values:{remarks:"Rebag"}}));
     expect(update.mock.calls[0][0].inputs[0].tracking).toEqual([{batch_no:"B1",qty:40},{batch_no:"B2",qty:8}]);
     expect(saved).toHaveBeenCalledOnce();

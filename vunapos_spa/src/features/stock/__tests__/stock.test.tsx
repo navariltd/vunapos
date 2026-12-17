@@ -737,15 +737,15 @@ describe("stock navigation and result", () => {
     expect(html).toContain("24 Pcs");
     expect(html).toContain(stockPath("requests", "MR-1"));
   });
-  it("shows warehouse and required date above the request items table", () => {
+  it("shows warehouse and required date above requested items", () => {
     const html = renderToStaticMarkup(<RequestPage profile="P" warehouse="W" user="U" atTop fromStock />);
     expect(html).toContain("New material request");
-    expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("<table"));
+    expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("Requested items"));
     expect(html).toContain('type="date"');
-    expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("<table"));
-    for(const label of ["Item name","Qty","UOM","Est. rate","Est. amount","Hold","Submit request"]) expect(html).toContain(label);
+    expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("Requested items"));
+    for(const label of ["Requested items","Add items","Hold","Submit request"]) expect(html).toContain(label);
     expect(html).not.toContain("Checkout");
-    expect(html).toContain('aria-label="Scan with camera"');
+    expect(html).not.toContain('aria-label="Scan with camera"');
   });
   it("estimates in the requested UOM and leaves missing valuations unknown",()=>{
     const row={item:{...item,valuation_rate:10,uoms:[{uom:"Carton",conversion_factor:24}]},qty:3,uom:"Carton"};
