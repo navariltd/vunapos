@@ -347,6 +347,7 @@ export type ItemDTO = {
 		has_serial_no?: boolean;
 	}>;
 	has_variants?: boolean | number;
+	variant_price_range?: { min: number; max: number } | null;
 	variant_count?: number;
 	variant_based_on?: string | null;
 	variant_of?: string | null;

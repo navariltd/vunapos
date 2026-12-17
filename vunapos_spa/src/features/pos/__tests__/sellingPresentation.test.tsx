@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ItemCard } from "../components/ItemCard";
+import { ItemListRow } from "../components/ItemListRow";
 import type { ItemDTO } from "../types";
 
 let host: HTMLDivElement;
@@ -15,6 +16,21 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(() => root.unmount()); host.remove(); });
 describe("shared selling card interactions", () => {
+  it.each([ItemCard, ItemListRow])("shows the authoritative variant price range", async (Card) => {
+    const add = vi.fn();
+    await act(() => root.render(<Card item={{ ...item, has_variants: true, rate: 0, variant_price_range: { min: 156, max: 300 } }} currency="KES" onAdd={add} />));
+    expect(host.textContent).toContain("156.00");
+    expect(host.textContent).toContain("300.00");
+    expect(host.textContent).not.toContain("Choose options");
+    expect(host.textContent).not.toContain("Tax at checkout");
+    host.querySelector<HTMLButtonElement>('[aria-label="Add Premium carton"]')!.click();
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ has_variants: true }));
+  });
+  it("still displays an actual zero price for a non-template item", async () => {
+    await act(() => root.render(<ItemCard item={{ ...item, rate: 0 }} currency="KES" onAdd={vi.fn()} />));
+    expect(host.textContent).toContain("0.00");
+    expect(host.textContent).not.toContain("Choose options");
+  });
   it("adds from the name and badge but isolates stock details and the add button", async () => {
     const add = vi.fn();
     await act(() => root.render(<ItemCard item={item} currency="KES" onAdd={add} />));

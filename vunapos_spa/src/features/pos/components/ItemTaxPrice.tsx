@@ -1,4 +1,5 @@
 import type { ItemDTO } from "../types";
+import { cataloguePrice } from "../cataloguePrice";
 import { formatCurrency } from "../utils";
 import { FittedText } from "../../../components/ui/FittedText";
 
@@ -18,6 +19,9 @@ export function ItemTaxLabel({
   reserveSpace?: boolean;
   catalogue?: boolean;
 }) {
+  if (item.has_variants) {
+    return reserveSpace ? <span aria-hidden="true" className="block h-4" /> : null;
+  }
   const tax = item.item_tax;
   if (!tax || (tax.tax_rate <= 0 && !catalogue)) {
     if (catalogue) return <p className="text-[11px] text-on-surface-variant">Tax at checkout</p>;
@@ -42,9 +46,17 @@ export function ItemTaxPrice({
   align = "left",
   fit = false,
 }: ItemTaxPriceProps) {
+  if (item.has_variants) {
+    const range = item.variant_price_range;
+    const text = range ? range.min === range.max
+      ? formatCurrency(range.min, currency)
+      : `${formatCurrency(range.min, currency)} – ${formatCurrency(range.max)}`
+      : "Price unavailable";
+    return <p className={`text-sm font-semibold tabular-nums text-on-surface ${align === "right" ? "text-right" : "text-left"}`}>{text}</p>;
+  }
   const tax = item.item_tax;
   const alignment = align === "right" ? "text-right" : "text-left";
-  const effectiveRate = tax?.tax_rate ? tax.gross_rate : Number(item.rate || 0);
+  const effectiveRate = cataloguePrice(item);
   const originalRate = Number(item.price_list_rate ?? item.rate ?? 0);
   const originalDisplayRate =
     Number(item.rate || 0) > 0
