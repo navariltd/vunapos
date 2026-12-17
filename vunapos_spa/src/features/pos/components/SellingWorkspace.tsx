@@ -6,8 +6,10 @@ import { ShoppingCart, X } from "lucide-react";
 import type { ItemDTO } from "../types";
 import { ItemGrid } from "./ItemGrid";
 import { ItemSearch, type CatalogueView } from "./ItemSearch";
+import type { ItemGroupFilter } from "./ItemGroupSelector";
 
 type Props = {
+  itemGroupFilter?: ItemGroupFilter;
   className?: string;
   shortcutsEnabled?: boolean;
   checkoutShortcut?: boolean;
@@ -58,6 +60,7 @@ export function SellingWorkspace(props: Props) {
       >
         <section className="flex min-w-0 min-h-0 flex-col px-4 pt-0 min-[600px]:pt-4">
           <ItemSearch
+            itemGroupFilter={props.itemGroupFilter}
             shortcuts={props.shortcutsEnabled !== false}
             checkoutShortcut={props.checkoutShortcut}
             shortcutActions={props.shortcutActions}

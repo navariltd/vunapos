@@ -1,4 +1,5 @@
 import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
+import { HeaderModeSelector, WorkspaceHeaderMode } from "../../../components/layout/HeaderModeSelector";
 import { checkRound } from "../stockSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
@@ -810,7 +811,7 @@ export function SessionScreen({
           Guests{" "}
           <input
             aria-label="Guests"
-            className="ml-1 w-16 rounded-md border border-outline-variant bg-surface px-2 py-1"
+            className="ml-1 h-11 w-20 rounded-md border border-outline-variant bg-surface px-2 py-1 tabular-nums focus:outline-primary"
             type="number"
             min={0}
             disabled={readOnly}
@@ -872,44 +873,6 @@ export function SessionScreen({
           onChanged={() => void result.refresh()}
         />
       ) : null}
-      <div className="flex flex-wrap gap-2" aria-label="Service type">
-        {serviceTypes?.map((service) => (
-          <button
-            key={service.name}
-            type="button"
-            aria-pressed={type?.name === service.name}
-            disabled={busy || Boolean(session && service.name !== type?.name)}
-            className={`h-10 cursor-pointer rounded-md border px-3 text-sm font-medium disabled:opacity-50 ${
-              type?.name === service.name
-                ? "border-primary bg-primary text-on-primary"
-                : "border-outline-variant bg-surface-container-low"
-            }`}
-            onClick={() => {
-              updateDraft((current) =>
-                setContext(current, {
-                  service_type: service.name,
-                  table: service.requires_table ? current.table : null,
-                  table_label: service.requires_table
-                    ? current.table_label
-                    : null,
-                })
-              );
-              setCategory("");
-              if (service.requires_table) {
-                setTableAction("join");
-                setSelectedTables(
-                  session?.tables
-                    .filter((row) => !row.released_at)
-                    .map((row) => row.table) || []
-                );
-                setTablePicker(true);
-              } else setCartOpen(false);
-            }}
-          >
-            {service.service_type_name}
-          </button>
-        ))}
-      </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {session && !viewingOrder ? (
           <Button variant="ghost" onClick={() => setAddingToSession(null)}>
@@ -1020,7 +983,7 @@ export function SessionScreen({
           : null,
         isMutating: readOnly,
       }}
-      beforeCustomer={<>{context}<div className="mb-3">{guestControls}</div></>}
+      beforeCustomer={context}
       renderItemFooter={(id) => {
         const line = activeDraft.unsent.find((row) => row.line_id === id);
         const item = [...(menu.menu?.items || []), ...knownItems].find(
@@ -1115,6 +1078,20 @@ export function SessionScreen({
   );
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+      <WorkspaceHeaderMode><HeaderModeSelector label="Service mode" value={type?.name || ""}
+        options={(serviceTypes || []).map(service => ({ value: service.name, label: service.service_type_name }))}
+        disabled={busy || Boolean(session)} onChange={value => {
+          const service = serviceTypes?.find(row => row.name === value);
+          if (!service || busy || session) return;
+          updateDraft(current => setContext(current, {
+            service_type: service.name, table: service.requires_table ? current.table : null,
+            table_label: service.requires_table ? current.table_label : null,
+          }));
+          setCategory("");
+          if (service.requires_table) {
+            setTableAction("join"); setSelectedTables([]); setTablePicker(true);
+          } else setCartOpen(false);
+        }} /></WorkspaceHeaderMode>
       {routingIssue ? (
         <KitchenRoutingPicker
           issue={routingIssue}
@@ -1201,6 +1178,7 @@ export function SessionScreen({
                 <p className="text-sm text-on-surface-variant">
                   Waiter: {session.waiter_name || session.waiter}
                 </p>
+                {type?.requires_table && <div className="mt-2 text-sm">{guestControls}</div>}
               </div>
               <div className="flex flex-wrap gap-2">
                 {billAction}
@@ -1260,6 +1238,7 @@ export function SessionScreen({
         </section>
       ) : (
         <SellingWorkspace
+          itemGroupFilter={{ value: category, onChange: setCategory, options: (menu.menu?.categories || []).map(row => ({ value: row.item_group, label: row.label })) }}
           shortcutsEnabled={!readOnly && !cartOpen && !cameraOpen && !customizing && !template && !tablePicker && !roundsOpen && !clearConfirm && !routingIssue && !ticketName}
           items={needsTable ? [] : visibleItems}
           isLoading={menu.isLoading}
@@ -1297,29 +1276,10 @@ export function SessionScreen({
                   </Button>
                 </div>
               ) : null}
-              <div
-                className="mt-3 flex gap-2 overflow-x-auto"
-                aria-label="Menu categories"
-              >
-                {[
-                  { item_group: "", label: "All" },
-                  ...(menu.menu?.categories || []),
-                ].map((row) => (
-                  <button
-                    key={row.item_group}
-                    type="button"
-                    aria-pressed={category === row.item_group}
-                    className={`shrink-0 cursor-pointer rounded-full border px-3 py-1 text-sm ${
-                      category === row.item_group
-                        ? "bg-primary text-on-primary"
-                        : "border-outline-variant"
-                    }`}
-                    onClick={() => setCategory(row.item_group)}
-                  >
-                    {row.label}
-                  </button>
-                ))}
-              </div>
+              {type?.requires_table && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant py-2 text-sm">
+                <span className="text-on-surface-variant">{session?.customer_name || header?.customer_name || "Customer"}{session?.waiter_name ? ` · ${session.waiter_name}` : ""}</span>
+                {guestControls}
+              </div>}
             </>
           }
           mobileCart={renderCart("min-h-0 flex-1", false)}

@@ -1,4 +1,5 @@
-import { ChevronDown, CircleUserRound, CirclePause, Lock, Unlock } from "lucide-react";
+import { CircleUserRound, CirclePause, Lock, Unlock } from "lucide-react";
+import { HeaderModeSelector } from "./HeaderModeSelector";
 import type { ReactNode } from "react";
 
 import { useThemeSync } from "../../features/pos/hooks/useThemeSync";
@@ -90,28 +91,11 @@ export function Header({
             </button>
           ) : null}
           {orderType && onOrderTypeChange ? (
-            <label className="flex items-center gap-2 text-xs text-on-surface-variant">
-              <span className="hidden sm:inline">Order Type</span>
-              <span className="relative">
-                <select
-                  aria-label="Order type"
-                  className="h-11 max-w-36 appearance-none rounded-md border border-outline-variant bg-surface-container-low py-0 pl-2 pr-7 text-sm font-medium text-on-surface outline-none hover:border-outline focus:border-primary sm:max-w-none sm:pl-3 sm:pr-8"
-                  disabled={orderTypes.length < 2}
-                  value={orderType}
-                  onChange={(event) =>
-                    onOrderTypeChange(event.target.value as OrderType)
-                  }
-                >
-                  {orderTypes.map((type) => (
-                    <option key={type} value={type}>
-                      {type === "Sales Invoice" ? "Invoice" : "Order"}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" />
-              </span>
-            </label>
+            <HeaderModeSelector label="Order type" value={orderType}
+              options={orderTypes.map(type => ({ value: type, label: type === "Sales Invoice" ? "Invoice" : "Order" }))}
+              onChange={value => onOrderTypeChange(value as OrderType)} />
           ) : null}
+          <span id="workspace-header-mode" className="empty:hidden" />
           <button
             type="button"
             className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"

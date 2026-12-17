@@ -1,10 +1,12 @@
 import { Camera, Grid2X2, List, Search, Loader2 } from "lucide-react";
 import { useHardwareScanner } from "../hooks/useHardwareScanner";
 import { SellingShortcutHelp } from "./SellingShortcutHelp";
+import { ItemGroupSelector, type ItemGroupFilter } from "./ItemGroupSelector";
 
 export type CatalogueView = "grid" | "list";
 
 type ItemSearchProps = {
+  itemGroupFilter?: ItemGroupFilter;
   shortcuts?: boolean;
   checkoutShortcut?: boolean;
   shortcutActions?: [string, string][];
@@ -19,6 +21,7 @@ type ItemSearchProps = {
 };
 
 export function ItemSearch({
+  itemGroupFilter,
   shortcuts,
   checkoutShortcut = false,
   shortcutActions,
@@ -60,6 +63,7 @@ export function ItemSearch({
         />
         {shortcuts && <kbd aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-outline-variant px-1 text-xs text-on-surface-variant xl:inline">F2</kbd>}
         </div>
+        {itemGroupFilter && <ItemGroupSelector {...itemGroupFilter} />}
         {onViewChange ? (
           <button
             type="button"
