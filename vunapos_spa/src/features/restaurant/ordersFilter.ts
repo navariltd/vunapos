@@ -34,9 +34,13 @@ function matchesQuery(order: RestaurantOrderSummaryDTO, needle: string): boolean
 	// "47" or "Order 47" finds kiosk order 47.
 	const number = needle.replace(/^order\s*/, "");
 	if (order.order_number && number === String(order.order_number)) return true;
-	return [order.table_label, order.name, order.customer, ...(order.sales_orders ?? [])].some((value) =>
-		value?.toLowerCase().includes(needle),
-	);
+	return [
+		order.table_label,
+		order.name,
+		order.customer,
+		...(order.sales_orders ?? []),
+		...(order.sales_person_names ?? []),
+	].some((value) => value?.toLowerCase().includes(needle));
 }
 
 export function isAwaitingPayment(order: RestaurantOrderSummaryDTO): boolean {

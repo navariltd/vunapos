@@ -155,7 +155,13 @@ def _load(session, for_update=False):
 
 
 def session_to_dict(doc):
-	from vunapos.dto.restaurant import cancellation_histories, order_to_dict, waiter_name
+	from vunapos.dto.restaurant import (
+		ORDER_STATUS_CANCELLED,
+		cancellation_histories,
+		merge_names,
+		order_to_dict,
+		waiter_name,
+	)
 	from vunapos.services.floor_plan_service import is_floor_plan_manager
 	from vunapos.services.kitchen_lifecycle_service import preparation_summary
 	from vunapos.services.kitchen_service import session_tickets
@@ -185,6 +191,9 @@ def session_to_dict(doc):
 		"Sales Order", filters={"vunapos_restaurant_session": doc.name}, pluck="name", order_by="creation asc"
 	)
 	histories = cancellation_histories(orders)
+	rounds = [
+		order_to_dict(frappe.get_doc("Sales Order", name), cancellations=histories[name]) for name in orders
+	]
 	return {
 		"name": doc.name,
 		"restaurant": doc.restaurant,
@@ -201,6 +210,9 @@ def session_to_dict(doc):
 		"waiter": doc.waiter,
 		"available_waiters": available_waiters,
 		"waiter_name": waiter_name(doc.waiter),
+		"sales_person_names": merge_names(
+			[order["sales_person_names"] for order in rounds if order["status"] != ORDER_STATUS_CANCELLED]
+		),
 		"guest_count": cint(doc.guest_count),
 		"status": doc.status,
 		"kiosk_status": doc.get("kiosk_status") or None,
@@ -227,14 +239,12 @@ def session_to_dict(doc):
 			}
 			for row in doc.tables
 		],
-		"rounds": [
-			order_to_dict(frappe.get_doc("Sales Order", name), cancellations=histories[name])
-			for name in orders
-		],
+		"rounds": rounds,
 	}
 
 
 def list_sessions(pos_profile):
+	from vunapos.dto.restaurant import merge_names, sales_person_names
 	from vunapos.services.kitchen_lifecycle_service import preparation_summary
 
 	profile = resolve_pos_profile(pos_profile)
@@ -337,11 +347,13 @@ def list_sessions(pos_profile):
 	rounds = [
 		order for order in rounds if order.docstatus == 1 or order.vunapos_restaurant_session in awaiting
 	]
+	sales_persons = sales_person_names([order.name for order in rounds])
 	for row in rows:
 		row["preparation_status"] = preparation_summary(
 			[ticket for ticket in tickets if ticket.restaurant_session == row.name]
 		)
 		row["sales_orders"] = [order.name for order in rounds if order.vunapos_restaurant_session == row.name]
+		row["sales_person_names"] = merge_names(sales_persons.get(order) for order in row["sales_orders"])
 	return rows
 
 

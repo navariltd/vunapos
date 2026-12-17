@@ -14,6 +14,7 @@ import { formatCurrency, getPaymentModes } from "../../pos/utils";
 import { printHtml } from "../../../lib/printHtml";
 import { autoPrintCheckoutReceipt } from "../../../services/checkoutPrinting";
 import { pendingBillMessage } from "../billQueue";
+import { soldByText } from "../soldBy";
 import {
   checkoutSession,
   confirmKioskPayment,
@@ -492,6 +493,7 @@ export function SessionBill({
                 .filter((row) => !row.released_at)
                 .map((row) => row.table_label)
                 .join(", ") || session.service_type}
+              {soldByText(session) ? ` · ${soldByText(session)}` : ""}
             </p>
             <ul className="divide-y divide-outline-variant">
               {bill.invoice.items.map((row, index) => (

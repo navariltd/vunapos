@@ -1,6 +1,7 @@
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { useRef, useState } from "react";
 import { unwrapVunaResponse, vunaMethods } from "../../../services/vunaApi";
+import { soldByText } from "../soldBy";
 import type { KitchenTicketDTO } from "../types";
 import { Sheet } from "../../../components/ui/Sheet";
 import { KitchenActions } from "./KitchenActions";
@@ -154,9 +155,9 @@ export function KitchenTicketSheet({
               >
                 {ticket.status}
               </span>
-              {ticket.waiter ? (
+              {soldByText(ticket) ? (
                 <span className="ml-2 text-sm text-on-surface-variant">
-                  Waiter: {ticket.waiter_name || ticket.waiter}
+                  {soldByText(ticket)}
                 </span>
               ) : null}
             </div>
