@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { useState } from "react";
+import { CartLineSummary } from "../pos/components/CartLineSummary";
+import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
 import { Button } from "../../components/ui/Button";
+import { StockItemWorkspace, StockSelectedItems } from "./StockItemWorkspace";
 import { stockQty } from "./stockFormatting";
 import { newRequestDraft } from "./requestDraft";
 import {
   initialReceiptSelection,
   receiptLineState,
+  receiptLimitError,
   type AcceptedQuantity,
   type ReceiptSelection,
 } from "./receiving";
@@ -26,271 +29,115 @@ export function ReceiveStockDialog({
   onClose: () => void;
   onReceive: (quantities: AcceptedQuantity[], key: string) => void;
 }) {
+  const [query,setQuery]=useState("");
+  const showToast = useUiFeedbackStore(state => state.showToast);
+  const [review,setReview]=useState(false);
+  const [removed,setRemoved]=useState<Record<string,boolean>>({});
+  const [selectionError,setSelectionError]=useState("");
+  const [confirmed,setConfirmed]=useState<{selection:ReceiptSelection;removed:Record<string,boolean>}|null>(null);
   const rows = transfer.items.filter((row) => row.remaining_qty > 0);
   const [selection, setSelection] = useState(() =>
     initialReceiptSelection(rows)
   );
   const [key] = useState(() => newRequestDraft().key);
-  const dialog = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    dialog.current?.focus();
-    return () => {
-      document.body.style.overflow = overflow;
-      previous?.focus();
-    };
-  }, []);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const states = rows.map((row) => receiptLineState(row, selection[row.name]));
   const accepted = states.filter((row) => row.stock > 0).length;
-  const partial = states.some((row) => row.left > 0);
   const invalid = !accepted || states.some((row) => row.error);
-  const update = (name: string, change: Partial<ReceiptSelection[string]>) =>
+  const update = (name: string, change: Partial<ReceiptSelection[string]>) => {
+    const row = rows.find(item => item.name === name);
+    if (!row) return;
+    const issue = receiptLimitError(row, { ...selection[name], ...change });
+    if (issue) {
+      showToast({ type: "error", message: issue });
+      return;
+    }
     setSelection((current) => ({
       ...current,
       [name]: { ...current[name], ...change },
     }));
-  return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-2 sm:p-4">
-      <div
-        ref={dialog}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="receive-stock-title"
-        className="flex h-[calc(100dvh-1rem)] max-h-[48rem] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-xl sm:h-[calc(100dvh-2rem)]"
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !busy) onClose();
-          if (event.key === "Tab") {
-            const controls = dialog.current?.querySelectorAll<HTMLElement>(
-              "button:not(:disabled),input:not(:disabled),select:not(:disabled)"
-            );
-            if (!controls?.length) {
-              event.preventDefault();
-              return;
-            }
-            const first = controls[0],
-              last = controls[controls.length - 1];
-            if (
-              event.shiftKey &&
-              (document.activeElement === first ||
-                document.activeElement === dialog.current)
-            ) {
-              event.preventDefault();
-              last.focus();
-            } else if (
-              !event.shiftKey &&
-              (document.activeElement === last ||
-                document.activeElement === dialog.current)
-            ) {
-              event.preventDefault();
-              first.focus();
-            }
-          }
-        }}
-      >
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-outline-variant p-4 sm:p-5">
-          <div>
-            <h2 id="receive-stock-title" className="text-lg font-semibold">
-              Receive stock
-            </h2>
-            <p className="mt-1 text-sm text-on-surface-variant">
-              {transfer.name} → {transfer.warehouse}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close receiving form"
-            disabled={busy}
-            onClick={onClose}
-            className="rounded-md p-2 hover:bg-surface-container"
-          >
-            <X className="size-5" />
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-on-surface-variant">
-              Enter accepted quantities. Use 0 for items not received; the
-              remainder stays in transit.
-            </p>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setSelection(initialReceiptSelection(rows))}
-              >
-                Accept all
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  setSelection((current) =>
-                    Object.fromEntries(
-                      Object.entries(current).map(([id, value]) => [
-                        id,
-                        {
-                          ...value,
-                          qty: "0",
-                          allocations: value.allocations ? [] : undefined,
-                        },
-                      ])
-                    )
-                  )
-                }
-              >
-                Set all to zero
-              </Button>
-            </div>
-          </div>
-          <div className="overflow-hidden rounded-lg border border-outline-variant">
-            <div className="hidden grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(11rem,1fr)_minmax(0,1fr)] gap-4 bg-surface-container-low px-4 py-3 text-xs font-medium text-on-surface-variant md:grid">
-              <span>Item</span>
-              <span>Remaining in transit</span>
-              <span>Accepted now</span>
-              <span>Left in transit</span>
-            </div>
-            {rows.map((row, index) => {
+  };
+
+  const save = () => onReceive(rows.map((row,index)=>({
+    source_row:row.name,qty:states[index].qty,uom:selection[row.name].uom,
+    allocations:states[index].stock>0?selection[row.name].allocations:[],
+  })),key);
+  const restore = (name:string) => {
+    if(!removed[name])return;
+    const row=rows.find(row=>row.name===name);
+    if(!row)return;
+    setRemoved(current=>({...current,[name]:false}));
+    setSelection(current=>({...current,...initialReceiptSelection([row])}));
+  };
+  if (review) return <div className="retail-theme fixed inset-0 z-[80] flex items-center justify-center bg-surface-container-low text-on-surface sm:p-6">
+    <section aria-label="Receipt draft review" className="flex h-full w-full flex-col overflow-hidden bg-surface sm:h-auto sm:max-h-[calc(100dvh-3rem)] sm:max-w-3xl sm:rounded-xl sm:border sm:border-outline-variant">
+    <header className="flex shrink-0 items-center justify-between gap-3 border-b border-outline-variant p-4">
+      <div className="min-w-0"><h1 className="text-lg font-semibold">Receipt draft</h1><p className="break-words text-sm text-on-surface-variant">{transfer.name} · {transfer.warehouse}</p></div>
+      <Button variant="ghost" disabled={busy} onClick={()=>setReview(false)}>Edit items</Button>
+    </header>
+    <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:flex-initial">
+      <StockSelectedItems rows={rows.flatMap((row,index)=>states[index].stock>0?[{key:row.name,name:row.item_name,code:row.item_code,qty:selection[row.name].qty,uom:selection[row.name].uom}]:[])}/>
+      {error && <p role="alert" className="mt-4 text-error">{error}</p>}
+      {!online && <p role="alert">Reconnect to save this receipt.</p>}
+    </div>
+    <footer className="flex shrink-0 justify-end gap-3 border-t border-outline-variant p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button disabled={busy||!online||invalid} onClick={save}>{busy?"Saving…":"Save"}</Button>
+    </footer>
+  </section></div>;
+  return <StockItemWorkspace title="Receive stock" warehouse={transfer.warehouse}
+    items={rows.filter(row=>[row.item_code,row.item_name].some(value=>value.toLowerCase().includes(query.toLowerCase()))).map(row=>({
+      catalogue_key:row.name,stock_info_disabled:true,item_code:row.item_code,item_name:rows.filter(other=>other.item_code===row.item_code).length>1?`${row.item_name} · Line ${rows.indexOf(row)+1}`:row.item_name,stock_uom:row.stock_uom,actual_qty:row.remaining_qty,is_stock_item:true,
+    }))} loading={false} query={query} onQuery={setQuery} count={rows.filter(row=>!removed[row.name]).length}
+    error={selectionError || error} onAdd={item=>{if(item.catalogue_key)restore(item.catalogue_key);}} onScan={async value=>{
+      const matches=rows.filter(row=>row.item_code===value || row.serial_no?.split("\n").includes(value));
+      if(matches.length===1){restore(matches[0].name);setSelectionError("");}
+      else setSelectionError(matches.length?"Multiple transfer lines match. Select the intended item.":"No transferred item matches this code or serial.");
+    }} onCancel={()=>{if(confirmed){setSelection(structuredClone(confirmed.selection));setRemoved({...confirmed.removed});setSelectionError("");setReview(true);}else onClose();}} disabled={busy} onConfirm={()=>{
+      if(invalid){setSelectionError("Check accepted quantities and batch/serial allocations before confirming.");return;}
+      setConfirmed({selection:structuredClone(selection),removed:{...removed}});setSelectionError("");setReview(true);
+    }}>
+                {rows.map((row, index) => {
               const choice = selection[row.name];
               const state = states[index];
+              if (removed[row.name]) return null;
               return (
                 <div
                   key={row.name}
-                  className="grid gap-4 border-t border-outline-variant p-4 first:border-t-0 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(11rem,1fr)_minmax(0,1fr)]"
+                  className="border-b border-outline-variant last:border-b-0"
                 >
-                  <div>
-                    <p className="text-sm font-semibold">{row.item_name}</p>
-                    <p className="mt-1 text-xs text-on-surface-variant">
-                      {row.item_code}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="mb-1 text-xs text-on-surface-variant md:hidden">
-                      Remaining in transit
-                    </p>
-                    <p className="text-sm font-medium">
-                      {stockQty(
-                        row.remaining_qty / (row.conversion_factor || 1)
-                      )}{" "}
-                      {row.uom}
-                    </p>
-                    {row.uom !== row.stock_uom ? (
-                      <p className="mt-1 text-xs text-on-surface-variant">
-                        {stockQty(row.remaining_qty)} {row.stock_uom}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <label className="block text-xs text-on-surface-variant">
-                      <span className="md:sr-only">
-                        Accepted quantity for {row.item_name}
-                      </span>
-                      <input
-                        aria-label={`Accepted quantity for ${row.item_name}`}
-                        aria-invalid={Boolean(state.error)}
-                        aria-describedby={
-                          state.error ? `receive-error-${index}` : undefined
-                        }
-                        type="number"
-                        min="0"
-                        max={
-                          row.remaining_qty /
-                          (choice?.uom === row.stock_uom
-                            ? 1
-                            : row.conversion_factor || 1)
-                        }
-                        step="any"
-                        value={choice?.qty || ""}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const qty = event.target.value;
-                          const tracking = row.tracking || [];
-                          const stock =
-                            Number(qty) *
-                            (choice?.uom === row.stock_uom
-                              ? 1
-                              : row.conversion_factor || 1);
-                          update(row.name, {
-                            qty,
-                            ...(stock === 0
-                              ? {
-                                  allocations: tracking.length ? [] : undefined,
-                                }
-                              : tracking.length === 1 && !tracking[0].serial_no
-                              ? {
-                                  allocations: [{ ...tracking[0], qty: stock }],
-                                }
-                              : {}),
-                          });
-                        }}
-                        className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-right text-base text-on-surface focus:border-primary"
-                      />
-                    </label>
-                    {row.uom !== row.stock_uom ? (
-                      <select
-                        aria-label={`Receipt UOM for ${row.item_name}`}
-                        value={choice?.uom}
-                        disabled={busy}
-                        className="mt-2 h-9 w-full rounded-md border border-outline-variant bg-surface px-2 text-sm"
-                        onChange={(event) => {
-                          const uom = event.target.value;
-                          const stock =
-                            Number(choice.qty) *
-                            (choice.uom === row.stock_uom
-                              ? 1
-                              : row.conversion_factor || 1);
-                          update(row.name, {
-                            uom,
-                            qty: String(
-                              stock /
-                                (uom === row.stock_uom
-                                  ? 1
-                                  : row.conversion_factor || 1)
-                            ),
-                          });
-                        }}
-                      >
-                        <option value={row.uom}>{row.uom}</option>
-                        <option value={row.stock_uom}>{row.stock_uom}</option>
-                      </select>
-                    ) : (
-                      <p className="mt-1 text-xs text-on-surface-variant">
-                        {row.uom}
-                      </p>
-                    )}
-                    {!state.error && choice?.uom !== row.stock_uom ? (
-                      <p className="mt-1 text-xs text-on-surface-variant">
-                        {stockQty(state.stock)} {row.stock_uom}
-                      </p>
-                    ) : null}
-                    {state.error ? (
-                      <p
-                        id={`receive-error-${index}`}
-                        className="mt-1 text-xs text-error"
-                      >
-                        {state.error}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <p className="mb-1 text-xs text-on-surface-variant md:hidden">
-                      Left in transit
-                    </p>
-                    <p className="text-sm font-semibold">
-                      {state.error
-                        ? "—"
-                        : `${stockQty(state.left)} ${row.stock_uom}`}
-                    </p>
-                  </div>
+                  <CartLineSummary
+                    lineId={row.name}
+                    item={{row_name:row.name,item_code:row.item_code,item_name:row.item_name,qty:Number(choice.qty),uom:choice.uom,rate:0,amount:0}}
+                    disabled={busy}
+                    expanded={!!expanded[row.name] || !!state.error}
+                    onToggle={row.tracking?.length ? () => setExpanded(current=>({...current,[row.name]:!current[row.name]})) : undefined}
+                    onRemove={()=>{setRemoved(current=>({...current,[row.name]:true}));update(row.name,{qty:"0",allocations:[]});}}
+                    onUpdateQty={async (_id,qty)=>{
+                      const stock=qty*(choice.uom===row.stock_uom?1:row.conversion_factor||1);
+                      const tracking=row.tracking||[];
+                      update(row.name,{qty:String(qty),...(stock===0?{allocations:tracking.length?[]:undefined}:tracking.length===1&&!tracking[0].serial_no?{allocations:[{...tracking[0],qty:stock}]}:{})});
+                    }}
+                    unitPicker={<select
+                      data-sale-unit
+                      aria-label={`Receipt UOM for ${row.item_name}`}
+                      value={choice.uom} disabled={busy || row.uom===row.stock_uom}
+                      className="h-11 max-w-40 rounded-lg border border-outline-variant bg-surface px-2 text-sm disabled:text-on-surface-variant"
+                      onChange={event=>{
+                        const uom=event.target.value;
+                        const stock=Number(choice.qty)*(choice.uom===row.stock_uom?1:row.conversion_factor||1);
+                        update(row.name,{uom,qty:String(stock/(uom===row.stock_uom?1:row.conversion_factor||1))});
+                      }}
+                    ><option value={row.uom}>{row.uom}</option>{row.uom!==row.stock_uom&&<option value={row.stock_uom}>{row.stock_uom}</option>}</select>}
+                    financials={<div className="ml-auto text-right text-xs tabular-nums text-on-surface-variant">
+                      <p>In transit: {stockQty(row.remaining_qty)} {row.stock_uom}</p>
+                      <p>Remaining: {state.error?"—":`${stockQty(state.left)} ${row.stock_uom}`}</p>
+                    </div>}
+                  />
+                  {state.error && <p role="alert" id={`receive-error-${index}`} className="mb-3 text-xs text-error">{state.error}</p>}
                   {row.tracking?.length ? (
-                    <fieldset disabled={busy} className="min-w-0 md:col-span-4">
-                      <legend className="mb-2 text-sm font-medium">
-                        Batches / serial numbers received · {row.stock_uom}
-                      </legend>
+                    <div id={`cart-item-details-${row.name}`} hidden={!expanded[row.name] && !state.error} className="mb-3 min-w-0 rounded-lg bg-surface-container-low p-3">
+                    <fieldset disabled={busy}>
                       <p className="mb-2 text-xs text-on-surface-variant">
                         Only stock still in transit is listed. Changing these
                         selections updates the accepted quantity.
@@ -379,62 +226,10 @@ export function ReceiveStockDialog({
                         })}
                       </div>
                     </fieldset>
+                    </div>
                   ) : null}
                 </div>
               );
             })}
-          </div>
-          {error ? (
-            <p
-              role="alert"
-              className="mt-4 rounded-md bg-error-container p-3 text-sm text-on-error-container"
-            >
-              {error}
-            </p>
-          ) : null}
-          {!online ? (
-            <p role="alert" className="mt-4 text-sm text-error">
-              Connect to the server to receive stock.
-            </p>
-          ) : null}
-        </div>
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-outline-variant bg-surface p-4 sm:p-5">
-          <div>
-            <p className="text-sm font-medium">
-              {accepted} of {rows.length} items selected
-            </p>
-            <p className="mt-1 text-xs text-on-surface-variant">
-              {partial
-                ? "Partial receipt — unaccepted quantities remain in transit."
-                : "All remaining quantities selected."}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="ghost" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              disabled={busy || !online || invalid}
-              onClick={() =>
-                onReceive(
-                  rows.map((row, index) => ({
-                    source_row: row.name,
-                    qty: states[index].qty,
-                    uom: selection[row.name].uom,
-                    allocations:
-                      states[index].stock > 0
-                        ? selection[row.name].allocations
-                        : [],
-                  })),
-                  key
-                )
-              }
-            >
-              {busy ? "Receiving…" : "Receive stock"}
-            </Button>
-          </div>
-        </footer>
-      </div>
-    </div>
-  );
+  </StockItemWorkspace>;
 }

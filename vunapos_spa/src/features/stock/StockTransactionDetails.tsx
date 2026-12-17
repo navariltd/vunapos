@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { requiresWorkflowConfirmation } from "./workflowConfirmation";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -18,7 +19,9 @@ import {
   navigateToSubmittedRequests,
 } from "./navigation";
 import { StockStatus } from "./stockUi";
-import { stockDate, stockQty } from "./stockFormatting";
+import { StockActionMenu, StockAdditionalInfo, StockDocumentActions, StockMenu, StockWarehouseRoute } from "./StockDocumentUi";
+import { stockDocumentDate as stockDate } from "./stockDetailsPresentation";
+import { stockQty } from "./stockFormatting";
 import {
   stockMethods,
   type MaterialRequestDetails,
@@ -29,18 +32,21 @@ import {
 export function StockTransferItems({
   items,
   canViewRequests,
+  source,
+  transit,
 }: {
   items: StockEntryDetails["items"];
   canViewRequests: boolean;
+  source?: string;
+  transit?: string;
 }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-outline-variant">
-      <table className="w-full min-w-[850px] text-left text-sm">
+    <div>
+      <table className="stock-items">
         <thead className="bg-surface-container-low text-xs text-on-surface-variant">
           <tr>
             <th className="p-3">Item / request</th>
             <th className="p-3">Sent quantity</th>
-            <th className="p-3">Stock quantity</th>
             <th className="p-3">Received</th>
             <th className="p-3">Remaining</th>
           </tr>
@@ -79,20 +85,19 @@ export function StockTransferItems({
                     Serial: {row.serial_no}
                   </p>
                 ) : null}
-                <p className="mt-1 text-xs text-on-surface-variant">
+                {!!row.tracking?.length && <details className="mt-1 text-xs"><summary className="cursor-pointer py-1">Batch / serial details</summary>{row.tracking.map((part,index)=><p key={index} className="break-words py-1">{[part.batch_no,part.serial_no].filter(Boolean).join(" · ")} · {stockQty(part.qty)} {row.stock_uom}</p>)}</details>}
+                {(row.source_warehouse !== source || row.transit_warehouse !== transit) && <p className="mt-1 text-xs text-on-surface-variant">
                   {row.source_warehouse} → {row.transit_warehouse}
-                </p>
+                </p>}
               </td>
-              <td className="p-3">
+              <td className="p-3" data-label="Sent">
                 {stockQty(row.qty)} {row.uom}
+                <small className="block text-on-surface-variant">{stockQty(row.stock_qty)} {row.stock_uom}</small>
               </td>
-              <td className="p-3">
-                {stockQty(row.stock_qty)} {row.stock_uom}
-              </td>
-              <td className="p-3">
+              <td className="p-3" data-label="Received">
                 {stockQty(row.received_qty)} {row.stock_uom}
               </td>
-              <td className="p-3 font-semibold">
+              <td className="p-3 font-semibold" data-label="Remaining">
                 {stockQty(row.remaining_qty)} {row.stock_uom}
               </td>
             </tr>
@@ -122,7 +127,7 @@ export function RequestDraftActions({
           Edit
         </Button>
       ) : null}
-      {request.can_submit ? (
+      {request.can_submit && !request.result.workflow ? (
         <Button disabled={disabled} onClick={onSubmit}>
           Submit Request
         </Button>
@@ -161,6 +166,7 @@ export function StockTransactionDetails({
   const [result, setResult] = useState<StockResult | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [workflowAction, setWorkflowAction] = useState<string | null>(null);
   const running = useRef(false);
   const online = useConnectivityStore((state) => state.state === "reachable");
   const reload = useCallback(async () => {
@@ -241,11 +247,16 @@ export function StockTransactionDetails({
               review: transfer?.fingerprint,
               quantities,
               request_key: requestKey,
+              save_draft: true,
             });
       const saved = unwrapVunaResponse<StockResult>(value);
       setResult(saved);
       setConfirm(false);
       setSubmitOpen(false);
+      if (view === "transfers" && saved.docstatus === 0) {
+        navigateToStock("transfers", name, saved.name);
+        return;
+      }
       if (view === "requests")
         setRequest((current) =>
           current ? { ...current, result: saved } : current
@@ -288,7 +299,7 @@ export function StockTransactionDetails({
   const draftReceipts = receivableDrafts(transfer?.receipts || []);
   const pendingReceipt = draftReceipts[0];
   return (
-    <section className="h-full min-h-0 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
+    <section className="retail-theme stock-document h-full min-h-0 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] text-on-surface lg:pb-4">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex gap-3">
@@ -324,12 +335,21 @@ export function StockTransactionDetails({
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <RequestDraftActions
+            <StockDocumentActions><RequestDraftActions
               request={request}
               disabled={busy || !online}
               onEdit={() => navigateToRequestEdit(name)}
               onSubmit={() => setSubmitOpen(true)}
             />
+            <StockActionMenu actions={request?.result.workflow?.actions || []} disabled={busy || !online}
+              onChoose={action => {if(requiresWorkflowConfirmation(action)) setWorkflowAction(action.action); else void act(action.action);}} />
+            {transfer?.fingerprint && <Button disabled={busy || !online} onClick={() => {
+              if (!pendingReceipt) { setError(""); setConfirm(true); }
+              else if (draftReceipts.length === 1) navigateToStock("transfers", name, pendingReceipt.name);
+              else document.getElementById("stock-receipts")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}>{pendingReceipt ? "Review draft receipts" : "Receive stock"}</Button>}
+            </StockDocumentActions>
+            <StockMenu>
             <Button
               variant="ghost"
               disabled={busy || loading}
@@ -359,6 +379,7 @@ export function StockTransactionDetails({
             >
               Open in Desk
             </a>
+            </StockMenu>
           </div>
         </header>
         {loading ? (
@@ -377,17 +398,9 @@ export function StockTransactionDetails({
         {result ? <StockResultNotice result={result} /> : null}
         {request || transfer ? (
           <>
-            <dl className="grid gap-4 rounded-lg border border-outline-variant bg-surface-container-low p-4 sm:grid-cols-2 lg:grid-cols-3">
+            {transfer ? <StockWarehouseRoute source={transfer.from_warehouse || "See items"} transit={transfer.to_warehouse || "See items"} destination={warehouse} /> : <dl className="grid gap-4 rounded-lg bg-surface-container-low p-4 sm:grid-cols-2">
               {[
                 { label: "Destination warehouse", value: warehouse },
-                {
-                  label: "Company",
-                  value: request?.company || transfer?.company,
-                },
-                {
-                  label: "Created by",
-                  value: request?.owner || transfer?.owner,
-                },
                 ...(request
                   ? [
                       {
@@ -395,16 +408,7 @@ export function StockTransactionDetails({
                         value: stockDate(request.required_by),
                       },
                     ]
-                  : [
-                      {
-                        label: "Source warehouse",
-                        value: transfer?.from_warehouse || "See items",
-                      },
-                      {
-                        label: "Transit warehouse",
-                        value: transfer?.to_warehouse || "See items",
-                      },
-                    ]),
+                  : []),
               ].map((field) => (
                 <div key={field.label}>
                   <dt className="text-xs text-on-surface-variant">
@@ -415,7 +419,7 @@ export function StockTransactionDetails({
                   </dd>
                 </div>
               ))}
-            </dl>
+            </dl>}
             {request?.has_other_warehouses || transfer?.has_other_warehouses ? (
               <p className="rounded-md bg-tertiary-container p-3 text-sm text-on-tertiary-container">
                 Only items for {warehouse} are shown. The full document includes
@@ -427,37 +431,11 @@ export function StockTransactionDetails({
                 {request.edit_reason}
               </p>
             ) : null}
-            {request?.result.workflow ? (
-              <section className="space-y-3 rounded-lg border border-outline-variant p-4">
-                <h2 className="font-semibold">Workflow</h2>
-                <p className="text-sm text-on-surface-variant">
-                  {request.result.workflow.name}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {request.result.workflow.actions.map((row) => (
-                    <Button
-                      key={row.action}
-                      disabled={busy || !online}
-                      title={`Move to ${row.next_state}`}
-                      onClick={() => void act(row.action)}
-                    >
-                      {row.action}
-                    </Button>
-                  ))}
-                </div>
-                {!request.result.workflow.actions.length &&
-                request.result.docstatus === 0 ? (
-                  <p className="text-sm text-on-surface-variant">
-                    No workflow actions are available to you at this stage.
-                  </p>
-                ) : null}
-              </section>
-            ) : null}
             {request ? (
               <>
                 <h2 className="font-semibold">Requested items</h2>
-                <div className="overflow-x-auto rounded-lg border border-outline-variant">
-                  <table className="w-full min-w-[640px] text-left text-sm">
+                <div>
+                  <table className="stock-items">
                     <thead className="bg-surface-container-low text-xs text-on-surface-variant">
                       <tr>
                         <th className="p-3">Item</th>
@@ -479,10 +457,10 @@ export function StockTransactionDetails({
                               <StockItemCode code={row.item_code} />
                             </div>
                           </td>
-                          <td className="p-3">
+                          <td className="p-3" data-label="Requested">
                             {stockQty(row.qty)} {row.uom}
                           </td>
-                          <td className="p-3">
+                          <td className="p-3" data-label="Stock equivalent">
                             {stockQty(row.stock_qty)} {row.stock_uom}
                           </td>
                         </tr>
@@ -491,7 +469,7 @@ export function StockTransactionDetails({
                   </table>
                 </div>
                 {request.transfers.length ? (
-                  <section className="space-y-2 rounded-lg border border-outline-variant p-4">
+                  <section className="space-y-2 border-t border-outline-variant py-4">
                     <h2 className="font-semibold">Recent stock transfers</h2>
                     {request.transfers.map((row) => (
                       <a
@@ -525,45 +503,12 @@ export function StockTransactionDetails({
                       UOM.
                     </p>
                   </div>
-                  {transfer.fingerprint && !pendingReceipt ? (
-                    <Button
-                      disabled={busy || !online}
-                      onClick={() => {
-                        setError("");
-                        setConfirm(true);
-                      }}
-                    >
-                      End Transit
-                    </Button>
-                  ) : null}
-                  {pendingReceipt && transfer.fingerprint ? (
-                    <Button
-                      disabled={busy}
-                      onClick={() => {
-                        if (draftReceipts.length === 1)
-                          navigateToStock(
-                            "transfers",
-                            name,
-                            pendingReceipt.name
-                          );
-                        else
-                          document
-                            .getElementById("stock-receipts")
-                            ?.scrollIntoView({
-                              behavior: "smooth",
-                              block: "start",
-                            });
-                      }}
-                    >
-                      {draftReceipts.length === 1
-                        ? "Continue Receipt"
-                        : "Review draft receipts"}
-                    </Button>
-                  ) : null}
                 </div>
                 <StockTransferItems
                   items={transfer.items}
                   canViewRequests={canViewRequests}
+                  source={transfer.from_warehouse}
+                  transit={transfer.to_warehouse}
                 />
                 {transfer.receipts.some(
                   (row) => row.docstatus === 0 && row.has_other_warehouses
@@ -586,7 +531,7 @@ export function StockTransactionDetails({
                 {transfer.receipts.length ? (
                   <section
                     id="stock-receipts"
-                    className="space-y-2 rounded-lg border border-outline-variant p-4"
+                    className="scroll-mt-4 space-y-2 border-t border-outline-variant py-4"
                   >
                     <h2 className="font-semibold">Receipts</h2>
                     {transfer.receipts.map((row) => (
@@ -628,7 +573,7 @@ export function StockTransactionDetails({
                         </span>
                         <span>{stockDate(row.posting_date)}</span>
                         <StockStatus
-                          status={row.docstatus === 1 ? "Submitted" : "Draft"}
+                          status={row.docstatus === 1 ? "Submitted" : row.docstatus === 2 ? "Cancelled" : "Draft"}
                         />
                         <span className="underline">
                           {row.docstatus === 0 && row.has_other_warehouses
@@ -644,15 +589,24 @@ export function StockTransactionDetails({
               </>
             ) : null}
             {request?.notes || transfer?.remarks ? (
-              <section className="space-y-2 rounded-lg border border-outline-variant p-4">
+              <section className="space-y-2 border-t border-outline-variant py-4">
                 <h2 className="font-semibold">Notes</h2>
                 <p className="whitespace-pre-wrap text-sm">
                   {request?.notes || transfer?.remarks}
                 </p>
               </section>
             ) : null}
+            <StockAdditionalInfo>
+              <div><dt>Company</dt><dd>{request?.company || transfer?.company || "—"}</dd></div>
+              <div><dt>Created by</dt><dd>{request?.owner || transfer?.owner || "—"}</dd></div>
+              {request?.result.workflow && <div><dt>Workflow</dt><dd>{request.result.workflow.name}</dd></div>}
+            </StockAdditionalInfo>
           </>
         ) : null}
+        <ConfirmDialog isOpen={workflowAction !== null} title={workflowAction || "Actions"}
+          description={`Apply “${workflowAction}” to ${name}?`} confirmLabel={workflowAction || "Continue"}
+          loading={busy} confirmDisabled={!online || busy} onCancel={() => { if (!busy) setWorkflowAction(null); }}
+          onConfirm={() => { if (workflowAction) void act(workflowAction).then(() => setWorkflowAction(null)); }} />
         <ConfirmDialog
           isOpen={submitOpen}
           title="Submit Material Request?"

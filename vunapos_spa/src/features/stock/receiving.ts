@@ -16,6 +16,20 @@ export type ReceiptSelection = Record<
   string,
   { qty: string; uom: string; allocations?: TrackingAllocation[] }
 >;
+// Check hard transfer limits before committing edits. Allocation mismatches are
+// still handled by receiptLineState so multi-batch edits can be completed.
+export function receiptLimitError(item: ReceivingItem, choice: ReceiptSelection[string]) {
+  const factor = choice.uom === item.stock_uom ? 1 : item.conversion_factor || 1;
+  const stock = Number((Number(choice.qty) * factor).toFixed(item.stock_precision ?? 6));
+  if (stock > item.remaining_qty)
+    return `Only ${item.remaining_qty} ${item.stock_uom} remain in this transfer.`;
+  for (const part of choice.allocations || []) {
+    const available = item.tracking?.find(value => value.batch_no === part.batch_no && value.serial_no === part.serial_no);
+    if (available && part.qty > available.qty)
+      return `Only ${available.qty} ${item.stock_uom} are available for this ${part.serial_no ? "serial number" : "batch"}.`;
+  }
+  return "";
+}
 export function initialReceiptSelection(
   items: ReceivingItem[]
 ): ReceiptSelection {

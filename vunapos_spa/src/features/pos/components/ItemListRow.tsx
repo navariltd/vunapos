@@ -92,7 +92,7 @@ export const ItemListRow = memo(function ItemListRow({
                   ? ""
                   : formatAvailableStock(item, true)}
           </span>
-          {!item.is_qsr && item.actual_qty !== undefined ? (
+          {!item.is_qsr && !item.stock_info_disabled && item.actual_qty !== undefined ? (
             <StockBalanceInfo item={item} />
           ) : null}
         </div>
@@ -113,7 +113,7 @@ export const ItemListRow = memo(function ItemListRow({
                 ? "—"
                 : formatAvailableStock(item, true)}
         </span>
-        {!item.is_qsr && item.actual_qty !== undefined ? (
+        {!item.is_qsr && !item.stock_info_disabled && item.actual_qty !== undefined ? (
           <StockBalanceInfo item={item} />
         ) : null}
       </div>

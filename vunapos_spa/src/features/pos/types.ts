@@ -301,6 +301,10 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	/** Presentation identity when a document contains multiple rows of one item. */
+	catalogue_key?: string;
+	/** Document quantities are not a warehouse balance lookup. */
+	stock_info_disabled?: boolean;
 	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;

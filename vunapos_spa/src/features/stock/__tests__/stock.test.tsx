@@ -157,7 +157,8 @@ describe("stock request draft", () => {
       ).error
     ).toContain("exact batches or serial");
   });
-  it("renders a large receiving form with editable accepted quantities and fixed actions", () => {
+  it("renders transferred items with a preselected accepted cart and local confirmation", () => {
+    vi.stubGlobal("window", {matchMedia:()=>({matches:true}),innerWidth:1440});
     const transfer: StockEntryDetails = {
       name: "STE-1",
       posting_date: "2026-11-18",
@@ -198,13 +199,17 @@ describe("stock request draft", () => {
       />
     );
     expect(html).toContain("Accepted quantity from batch BATCH-1");
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain("max-w-6xl");
+    expect(html).toContain("data-focused-workflow");
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("min-h-0 flex-1 overflow-y-auto");
-    expect(html).toContain('aria-label="Accepted quantity for Milk"');
+    expect(html).toContain('aria-label="Milk quantity"');
     expect(html).toContain('aria-label="Receipt UOM for Milk"');
-    expect(html).toContain("Left in transit");
-    expect(html).toContain("Receive stock</button>");
+    expect(html).toContain("In transit:");
+    expect(html).toContain("Remaining:");
+    expect(html).toContain('aria-label="Remove Milk"');
+    expect(html).not.toContain("items selected");
+    expect(html).toContain("Confirm items</button>");
+    expect(html).not.toContain("Save</button>");
   });
   it("validates exact partial batch and serial allocations in stock UOM", () => {
     const row: StockEntryDetails["items"][number] = {
@@ -581,7 +586,7 @@ describe("stock navigation and result", () => {
     const html = renderToStaticMarkup(
       <ReceiptActions receipt={workflow} disabled={false} onChoose={vi.fn()} />
     );
-    expect(html).toContain("Send for approval</button>");
+    expect(html).toContain('aria-label="Actions"');
     expect(html).not.toContain("Submit Receipt</button>");
     expect(
       renderToStaticMarkup(

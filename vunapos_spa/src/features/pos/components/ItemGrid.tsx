@@ -52,7 +52,7 @@ export function ItemGrid({
       {items?.map((item) => (
         <ItemListRow
           hidePricing={hidePricing}
-          key={item.item_code}
+          key={item.catalogue_key || item.item_code}
           currency={currency}
           disabled={pendingItemCode === item.item_code}
           ignoreStock={ignoreStock}
@@ -67,7 +67,7 @@ export function ItemGrid({
       {items?.map((item) => (
         <ItemCard
           hidePricing={hidePricing}
-          key={item.item_code}
+          key={item.catalogue_key || item.item_code}
           currency={currency}
           disabled={pendingItemCode === item.item_code}
           ignoreStock={ignoreStock}

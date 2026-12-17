@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { requiresWorkflowConfirmation } from "./workflowConfirmation";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -8,7 +9,9 @@ import { applyDelta } from "../../lib/cacheEngine";
 import { unwrapVunaResponse } from "../../services/vunaApi";
 import { navigateToStock, stockPath } from "./navigation";
 import { StockStatus } from "./stockUi";
-import { stockDate, stockQty } from "./stockFormatting";
+import { StockActionMenu, StockAdditionalInfo, StockDocumentActions, StockMenu } from "./StockDocumentUi";
+import { stockDocumentDate as stockDate } from "./stockDetailsPresentation";
+import { stockQty } from "./stockFormatting";
 import { QualityInspectionDialog } from "./QualityInspectionDialog";
 import { stockMethods, type ReceiptDetails, type StockResult } from "./types";
 
@@ -25,16 +28,7 @@ export function ReceiptActions({
   return (
     <div className="flex flex-wrap gap-2">
       {receipt.workflow ? (
-        receipt.workflow.actions.map((row) => (
-          <Button
-            key={row.action}
-            disabled={disabled}
-            title={`Move to ${row.next_state}`}
-            onClick={() => onChoose(row.action)}
-          >
-            {row.action}
-          </Button>
-        ))
+        <StockActionMenu actions={receipt.workflow.actions} disabled={disabled} onChoose={row => onChoose(row.action)} />
       ) : receipt.can_submit ? (
         <Button disabled={disabled} onClick={() => onChoose("")}>
           Submit Receipt
@@ -131,8 +125,8 @@ export function StockReceiptDetails({
       cancelled = true;
     };
   }, [load, profile, source, name]);
-  const submit = async () => {
-    if (!receipt || action === null || running.current || !online) return;
+  const submit = async (selected = action) => {
+    if (!receipt || selected === null || running.current || !online) return;
     running.current = true;
     setBusy(true);
     setError("");
@@ -143,7 +137,7 @@ export function StockReceiptDetails({
           stock_entry: source,
           receipt: name,
           review: receipt.review,
-          action: action || undefined,
+          action: selected || undefined,
         })
       );
       setAction(null);
@@ -187,7 +181,7 @@ export function StockReceiptDetails({
     }
   };
   return (
-    <section className="h-full min-h-0 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4">
+    <section className="retail-theme stock-document h-full min-h-0 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] text-on-surface lg:pb-4">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex gap-3">
@@ -211,7 +205,7 @@ export function StockReceiptDetails({
                   <StockStatus
                     status={
                       receipt.workflow?.state ||
-                      (receipt.docstatus === 1 ? "Submitted" : "Draft")
+                      (receipt.docstatus === 1 ? "Submitted" : receipt.docstatus === 2 ? "Cancelled" : "Draft")
                     }
                     workflow={Boolean(receipt.workflow)}
                   />
@@ -220,6 +214,12 @@ export function StockReceiptDetails({
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            {receipt && <StockDocumentActions><ReceiptActions receipt={receipt} disabled={busy || !online} onChoose={selected=>{
+              const transition=receipt.workflow?.actions.find(row=>row.action===selected);
+              if(transition && !requiresWorkflowConfirmation(transition)) void submit(selected);
+              else setAction(selected);
+            }} /></StockDocumentActions>}
+            <StockMenu>
             <Button
               variant="ghost"
               disabled={busy || loading}
@@ -247,6 +247,7 @@ export function StockReceiptDetails({
             >
               Open in Desk
             </a>
+            </StockMenu>
           </div>
         </header>
         {loading ? <p role="status">Loading stock receipt…</p> : null}
@@ -280,7 +281,7 @@ export function StockReceiptDetails({
         ) : null}
         {receipt ? (
           <>
-            <dl className="grid gap-4 rounded-lg border border-outline-variant bg-surface-container-low p-4 sm:grid-cols-3">
+            <dl className="grid gap-4 rounded-lg bg-surface-container-low p-4 sm:grid-cols-2">
               <div>
                 <dt className="text-xs text-on-surface-variant">
                   Source transfer
@@ -307,10 +308,6 @@ export function StockReceiptDetails({
                 <dd className="mt-1 text-sm font-medium">
                   {receipt.warehouse}
                 </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-on-surface-variant">Company</dt>
-                <dd className="mt-1 text-sm font-medium">{receipt.company}</dd>
               </div>
             </dl>
             {receipt.blocking_reason ? (
@@ -344,20 +341,10 @@ export function StockReceiptDetails({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-semibold">Receipt items</h2>
-                {receipt.workflow ? (
-                  <p className="mt-1 text-sm text-on-surface-variant">
-                    Workflow: {receipt.workflow.name}
-                  </p>
-                ) : null}
               </div>
-              <ReceiptActions
-                receipt={receipt}
-                disabled={busy || !online}
-                onChoose={setAction}
-              />
             </div>
-            <div className="overflow-x-auto rounded-lg border border-outline-variant">
-              <table className="w-full min-w-[640px] text-left text-sm">
+            <div>
+              <table className="stock-items">
                 <thead className="bg-surface-container-low text-xs text-on-surface-variant">
                   <tr>
                     <th className="p-3">Item</th>
@@ -387,14 +374,14 @@ export function StockReceiptDetails({
                           </p>
                         ) : null}
                       </td>
-                      <td className="p-3">{row.source_warehouse}</td>
-                      <td className="p-3">
+                      <td className="p-3" data-label="From transit warehouse">{row.source_warehouse}</td>
+                      <td className="p-3" data-label="Received">
                         {stockQty(row.qty)} {row.uom}
                       </td>
-                      <td className="p-3 font-medium">
+                      <td className="p-3 font-medium" data-label="Stock equivalent">
                         {stockQty(row.stock_qty)} {row.stock_uom}
                       </td>
-                      <td className="p-3">
+                      <td className="p-3" data-label="Quality inspection">
                         <ReceiptInspection
                           inspection={row.inspection}
                           onOpen={() => setInspectionRow(row.name)}
@@ -415,6 +402,11 @@ export function StockReceiptDetails({
                 for this receipt.
               </p>
             ) : null}
+            <StockAdditionalInfo>
+              <div><dt>Company</dt><dd>{receipt.company || "—"}</dd></div>
+              <div><dt>Created by</dt><dd>{receipt.owner || "—"}</dd></div>
+              {receipt.workflow && <div><dt>Workflow</dt><dd>{receipt.workflow.name}</dd></div>}
+            </StockAdditionalInfo>
           </>
         ) : null}
         <ConfirmDialog

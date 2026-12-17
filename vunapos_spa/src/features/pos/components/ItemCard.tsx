@@ -31,7 +31,7 @@ function CardAvailability({ item }: { item: ItemDTO }) {
     <div className="absolute left-1.5 top-1.5 z-10 inline-flex max-w-[calc(100%-0.75rem)] items-center gap-1 rounded-lg border border-outline-variant bg-surface px-2 py-0.5 text-xs font-semibold leading-4 tabular-nums text-on-surface" title={title}>
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${unavailable ? "bg-error" : unknown ? "bg-on-surface-variant" : "bg-success"}`} />
       <span className="truncate">{label}</span>
-      {!item.is_qsr && tracked && <StockBalanceInfo item={item} placement="below" />}
+      {!item.is_qsr && tracked && !item.stock_info_disabled && <StockBalanceInfo item={item} placement="below" />}
     </div>
   );
 }
