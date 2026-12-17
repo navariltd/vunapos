@@ -9,6 +9,16 @@ let node: HTMLDivElement, root: Root;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); node = document.createElement("div"); document.body.append(node); root = createRoot(node); });
 afterEach(async () => { await act(async () => root.unmount()); node.remove(); document.getElementById("workspace-header-mode")?.remove(); });
 const options = [{ value: "Food", label: "Food" }, { value: "Drinks", label: "Drinks" }];
+it("gives the desktop dropdown its own readable width without changing selection", async () => {
+  const change = vi.fn();
+  await act(async () => root.render(<ItemGroupSelector value="" options={options} onChange={change} />));
+  const trigger = node.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!;
+  await act(async () => trigger.click());
+  const search = node.querySelector<HTMLInputElement>('[aria-label="Search item groups"]')!;
+  expect(search.parentElement?.parentElement?.style.width).toContain("320px");
+  await act(async () => node.querySelector<HTMLButtonElement>('[role="option"][id$="-2"]')!.click());
+  expect(change).toHaveBeenCalledWith("Drinks");
+});
 it("opens a searchable mobile sheet, selects a group and restores trigger focus", async () => {
   const change = vi.fn();
   await act(async () => root.render(<ItemGroupSelector value="" options={options} onChange={change} />));

@@ -17,7 +17,7 @@ export function ItemGroupSelector({ value, options, onChange }: ItemGroupFilter)
     <div className="hidden items-center gap-2 text-sm min-[600px]:flex">
       <label htmlFor={id} className="text-on-surface-variant">Group</label>
       <div className="w-40 [&>div]:mt-0"><SearchSelect id={id} options={rows} value={value} onSelect={onChange}
-        placeholder="All Groups" searchLabel="Search item groups" listLabel="Item groups" emptyLabel="No matching groups" popover /></div>
+        placeholder="All Groups" searchLabel="Search item groups" listLabel="Item groups" emptyLabel="No matching groups" popover popoverWidth={320} /></div>
     </div>
     <button ref={trigger} type="button" aria-label={`Item groups: ${active}`} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => { setQuery(""); setOpen(true); }}
