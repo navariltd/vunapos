@@ -5,13 +5,13 @@ Deferring an item does not mean it has been implemented or scheduled.
 
 ## DEF-031 — Refine stock transaction details and creation screens
 
-- **Status:** Partially completed — shared creation/editing workspace implemented; transaction details remain deferred
+- **Status:** Implemented, validation in progress — transaction details resumed by user request on 2026-12-17; shared creation/editing workspace implemented
 - **Recorded:** 2026-12-17
 - **Area:** Stock / web, PWA and Android
-- **Reason:** The current redesign is explicitly limited to the five Stock Transactions lists.
-- **Current behavior:** Request, transfer and stock-entry details retain their existing presentation. The user authorized shared catalogue/cart item selection for Material Request and Stock Entry creation/editing on 2026-12-17; this is implemented independently of the details redesign. See `docs/stock-item-workspace.md` for verification and remaining device checks.
+- **Reason:** Originally separated from the five Stock Transactions lists. The user has now authorized the details redesign independently of lists and creation forms.
+- **Current behavior:** Request, transfer, receipt and stock-entry details now share responsive document conventions and workflow menus on web and Android. See `docs/stock-details-refinement.md` for implementation, verification and outstanding device checks. Shared catalogue/cart creation remains independent; see `docs/stock-item-workspace.md`.
 - **Intended outcome:** Review these screens separately against the Quiet Professional document and form patterns.
-- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Do not change transaction details as part of the creation/editor work. Original deferral: `c02c121`. Shared editor implementation: web `6123125`, native `d240ec3`; backend catalogue support: `032a72f`. Transaction details remain deferred.
+- **Completion checks:** Preserve permissions, workflow actions, batch/serial allocations, warehouse direction, receipts and submission safeguards; review desktop, tablet and phone layouts in both themes. Original deferral: `c02c121`. Shared editor implementation: web `6123125`, native `d240ec3`; backend catalogue support: `032a72f`. Details and receiving implementation: web `a6e6762`, native `c05b39f`, backend `8383a2c`. CS50C portrait walkthrough completed with existing records in light/dark mode; native tablet and exhaustive role/state coverage remain pending. Details are no longer deferred.
 
 ## Tracking rules
 
