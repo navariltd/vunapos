@@ -109,7 +109,7 @@ export function StockOperationsPage({
     { id: "submitted", label: "Submitted Stock Entries", allowed: canViewEntries },
   ].filter(tab => tab.allowed);
   return (
-    <section className="retail-theme h-full min-h-0 overflow-y-auto bg-surface p-4 text-on-surface">
+    <section className="retail-theme stock-list-page h-full min-h-0 overflow-y-auto bg-surface p-4 text-on-surface">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
         <header className="flex items-center justify-between gap-3">
           <div className="min-w-0">

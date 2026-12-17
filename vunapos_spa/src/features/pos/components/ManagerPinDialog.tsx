@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
+import { useOverlayViewport } from "../../../components/ui/useOverlayViewport";
 import {
   VunaApiError,
   vunaMethods,
@@ -29,6 +30,7 @@ export function ManagerPinDialog({
   onApproved,
   action = "item_removal",
 }: ManagerPinDialogProps) {
+  const viewportRef = useOverlayViewport(isOpen);
   const call = useFrappePostCall(vunaMethods.verifyManagerPin);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -63,11 +65,12 @@ export function ManagerPinDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-4"
+      ref={viewportRef}
+      className="fixed inset-x-0 top-[var(--overlay-top,0px)] z-[85] flex h-[var(--overlay-height,100dvh)] items-center justify-center bg-black/45 p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-sm rounded-xl border border-outline-variant bg-surface p-5 shadow-xl">
+      <div className="max-h-full w-full max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-outline-variant bg-surface p-5 shadow-xl">
         <h2 className="text-lg font-semibold text-on-surface">
           Manager approval required
         </h2>

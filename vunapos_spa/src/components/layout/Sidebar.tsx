@@ -60,11 +60,11 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "workspace-desktop-sidebar flex-col border-r border-outline-variant bg-surface-container-low p-2 transition-[width]",
+        "workspace-desktop-sidebar min-h-0 shrink-0 flex-col overflow-y-auto overscroll-contain border-r border-outline-variant bg-surface-container-low p-2 transition-[width]",
         isCollapsed ? "w-[72px]" : "w-60"
       )}
     >
-      <nav className="space-y-0.5">
+      <nav className="shrink-0 space-y-0.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = isItemActive(item, activePage);
@@ -90,7 +90,7 @@ export function Sidebar({
           );
         })}
       </nav>
-      <div className="mt-auto space-y-1 border-t border-outline-variant pt-2">
+      <div className="mt-auto shrink-0 space-y-1 border-t border-outline-variant pt-2">
         <button
           type="button"
           className={cn(

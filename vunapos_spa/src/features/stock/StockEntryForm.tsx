@@ -439,7 +439,7 @@ export function StockEntryForm({
     inward={selecting === "outputs" || layout === "receipt"} derived={selecting === "outputs" ? derived : undefined}
     onCancel={() => setSelecting(null)} onConfirm={rows => { if (selecting === "inputs") setInputs(rows); else setOutputs(rows); setSelecting(null); }}/>;
   return (
-    <main data-focused-workflow className="mx-auto w-full max-w-5xl space-y-5 p-5">
+    <main data-focused-workflow className="mx-auto h-full min-h-0 w-full max-w-5xl overflow-y-auto overscroll-contain p-5 space-y-5">
       <button
         type="button"
         onClick={close}

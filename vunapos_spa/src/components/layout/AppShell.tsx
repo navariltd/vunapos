@@ -70,7 +70,7 @@ export function AppShell({
           warehouse={warehouse}
         />
         {!invoiceFocused && <BottomNav features={features} mode={mode} />}
-        <main className="min-h-0 min-w-0 flex-1 bg-surface p-0">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface p-0">
           {children}
         </main>
       </div>

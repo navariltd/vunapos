@@ -33,3 +33,20 @@ it("groups actual purpose and roles rather than custom entry type names", () => 
   expect(sharedWarehouse([{s_warehouse:"A"},{s_warehouse:"A"},{t_warehouse:"B"}],"s_warehouse")).toBe("A");
   expect(sharedWarehouse([{s_warehouse:"A"},{s_warehouse:"B"}],"s_warehouse")).toBeUndefined();
 });
+
+it("bounds a long workflow menu to available viewport space", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ top: 540, bottom: 584, left: 200, right: 360, width: 160, height: 44, x: 200, y: 540, toJSON() {} });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(() => root.render(<StockActionMenu actions={Array.from({ length: 20 }, (_, i) => ({ action: `Action ${i}`, next_state: `State ${i}` }))} onChoose={() => {}} />));
+    await act(() => host.querySelector<HTMLButtonElement>("button")!.click());
+    const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.className).toContain("overflow-y-auto");
+    expect(menu.className).toContain("fixed");
+    expect(parseFloat(menu.style.maxHeight)).toBeLessThan(window.innerHeight);
+    expect(parseFloat(menu.style.maxHeight)).toBeGreaterThan(0);
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(20);
+  } finally { await act(() => root.unmount()); host.remove(); bounds.mockRestore(); }
+});

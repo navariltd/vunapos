@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import "./stockDocument.css";
@@ -23,6 +23,41 @@ export function StockMenu({ label = "More actions", primary, disabled, children 
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || disabled) return;
+    const position = () => {
+      const anchor = root.current?.getBoundingClientRect();
+      const panel = menu.current;
+      if (!anchor || !panel) return;
+      const viewport = window.visualViewport;
+      const top = (viewport?.offsetTop ?? 0) + 12;
+      const left = (viewport?.offsetLeft ?? 0) + 12;
+      const bottom = top + (viewport?.height ?? window.innerHeight) - 24;
+      const width = Math.max(0, Math.min(320, (viewport?.width ?? window.innerWidth) - 24));
+      const above = Math.max(0, Math.min(anchor.top - 8, bottom) - top);
+      const below = Math.max(0, bottom - Math.max(anchor.bottom + 8, top));
+      const upward = primary && window.innerWidth < 1024 ? above >= below : below < 240 && above > below;
+      Object.assign(panel.style, {
+        width: `${width}px`,
+        left: `${Math.max(left, Math.min(anchor.right - width, left + (viewport?.width ?? window.innerWidth) - 24 - width))}px`,
+        top: upward ? "auto" : `${Math.max(top, anchor.bottom + 8)}px`,
+        bottom: upward ? `${window.innerHeight - Math.min(bottom, anchor.top - 8)}px` : "auto",
+        maxHeight: `${upward ? above : below}px`,
+      });
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    window.visualViewport?.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("scroll", position);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      window.visualViewport?.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("scroll", position);
+    };
+  }, [open, disabled, primary]);
   useEffect(() => {
     if (!open) return;
     const dismiss = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
@@ -36,8 +71,8 @@ export function StockMenu({ label = "More actions", primary, disabled, children 
       disabled={disabled} onClick={() => setOpen(!open)}>
       {primary ? <>{label}<ChevronDown className="ml-2 size-4" /></> : <MoreHorizontal className="size-5" />}
     </Button>
-    {open && !disabled && <div role="menu" aria-label={label}
-      className={`absolute right-0 z-40 min-w-52 max-w-[85vw] overflow-hidden rounded-lg border border-outline-variant bg-surface shadow-md ${primary ? "bottom-full mb-2 lg:bottom-auto lg:top-full lg:mb-0 lg:mt-2" : "top-full mt-2"}`}
+    {open && !disabled && <div ref={menu} role="menu" aria-label={label}
+      className="fixed z-50 overflow-y-auto overscroll-contain rounded-lg border border-outline-variant bg-surface shadow-md"
       onClick={() => setOpen(false)}>{children}</div>}
   </div>;
 }

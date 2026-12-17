@@ -19,6 +19,7 @@
   .kitchen-workspace { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   .primary-nav ~ main .kitchen-workspace { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   .primary-nav ~ main .shift-overview-shell { padding-bottom: calc(3.5rem + env(safe-area-inset-bottom)); }
+  .primary-nav ~ main .stock-list-page { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
 }
 body:has([aria-modal="true"], dialog.shift-theme[open], [data-focused-workflow]) .workspace-nav { display: none; }
 
