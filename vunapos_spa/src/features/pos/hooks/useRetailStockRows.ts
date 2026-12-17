@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { RETAIL_STOCK_COMMITTED } from "../retailStockEvents";
 
 export type RetailReply = { mapping_revision: string | null; balances: Record<string, number | null> };
 type Socket = { on(event: string, cb: (data?: unknown) => void): unknown; off(event: string, cb: (data?: unknown) => void): unknown };
@@ -6,7 +7,7 @@ type Read = (codes: string[], register: boolean) => Promise<RetailReply>;
 
 // Each registration's opaque indices are relative to exactly this batch. Keep data
 // from overlapping requests, a previous profile or a disposed search out of the UI.
-export function watchRetailWindow(socket: Socket, codes: string[], read: Read, apply: (values: RetailReply["balances"]) => void) {
+export function watchRetailWindow(socket: Socket, codes: string[], read: Read, apply: (values: RetailReply["balances"]) => void, scope?:string) {
   const batches = Array.from({length: Math.ceil(codes.length / 200)}, (_,i) => codes.slice(i*200,i*200+200));
   const mappings = new Map<string,string[]>();
   const event = "vunapos_retail_stock_changed";
@@ -52,10 +53,17 @@ export function watchRetailWindow(socket: Socket, codes: string[], read: Read, a
     if (pending.size) schedule();
   };
   const renew = () => { register=true; schedule(); };
+  const committed = (event:Event) => {
+    const detail=(event as CustomEvent<{profile:string;codes:string[]}>).detail;
+    if(!scope || detail?.profile!==scope)return;
+    for(const code of detail.codes)if(codes.includes(code))pending.add(code);
+    if(pending.size)schedule();
+  };
+  window.addEventListener(RETAIL_STOCK_COMMITTED,committed);
   socket.on(event,hint); socket.on("connect",renew);
   const renewal = setInterval(renew, 4*60*1000);
   schedule();
-  return () => {active=false; clearTimeout(timer); clearInterval(renewal); socket.off(event,hint); socket.off("connect",renew);};
+  return () => {active=false; clearTimeout(timer); clearInterval(renewal); window.removeEventListener(RETAIL_STOCK_COMMITTED,committed); socket.off(event,hint); socket.off("connect",renew);};
 }
 
 export function useRetailStockRows<T extends {item_code:string; actual_qty?:number|null; is_stock_item?: number|boolean|null; is_product_bundle?:number|boolean|null}>(
@@ -68,7 +76,7 @@ export function useRetailStockRows<T extends {item_code:string; actual_qty?:numb
     if (!scope || codes==="[]") return;
     return bind(socket=>watchRetailWindow(socket,JSON.parse(codes),read,values=>{
       setOverlay(prev=>({key,values:{...(prev?.key===key ? prev.values : {}),...values}}));
-    }));
+    },scope));
   },[scope,codes,bind,read,key]);
   return useMemo(() => !scope || overlay?.key!==key ? rows :
     rows.map(row => typeof overlay.values[row.item_code] === "number" && row.actual_qty!==overlay.values[row.item_code]

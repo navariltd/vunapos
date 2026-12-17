@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { notifyRetailStockCommitted } from "../retailStockEvents";
 
 import type {
 	CustomerDTO,
@@ -740,6 +741,7 @@ export function refreshSoldItemStock(codes: string[], profile: string | undefine
 			await Promise.all(Object.entries(quantities).map(([code, qty]) => itemRepository.updateActualQty(code, qty)));
 		}
 		useRuntimeCacheStore.getState().touch();
+		notifyRetailStockCommitted(profile, codes);
 	}).catch(error => console.error("Failed to refresh sold item stock", error));
 }
 
@@ -1821,7 +1823,11 @@ export const useCartStore = create<CartStore>((set, get) => {
 			const stockProfile = get().posProfile;
 			const finishRetailInvoice = (submitted: InvoiceDTO): SubmitCartResult => {
 				const queued = submitted.queue_status === "Queued" || submitted.queue_status === "Processing";
-				set({ invoice: null, selectedPriceList: undefined });
+				const sourceName=invoice.source_invoice_name || invoice.name;
+				const sourceType=invoice.source_invoice_doctype || invoice.doctype;
+				set(state=>({ invoice: null, selectedPriceList: undefined,
+					heldInvoices: state.heldInvoices.filter(row=>!(row.name===sourceName && row.doctype===sourceType)),
+				}));
 				refreshSoldItemStock(soldItems.map(item => item.item_code), stockProfile, api);
 				return { invoice: submitted, printPayload: null, renderBrowserReceipt: !queued };
 			};

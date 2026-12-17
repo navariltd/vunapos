@@ -1532,12 +1532,17 @@ describe("submitCart", () => {
 			totals: { net_total: 100, total_taxes_and_charges: 0, grand_total: 100, rounded_total: 100 },
 		});
 		const renderInvoice = vi.fn().mockRejectedValue(new Error("print server down"));
+		useCartStore.setState({heldInvoices:[
+			{doctype:"Sales Invoice",name:"SINV-0005"},
+			{doctype:"Sales Invoice",name:"SINV-KEEP"},
+		]});
 
 		const result = await useCartStore
 			.getState()
 			.submitCart([{ mode_of_payment: "Cash", amount: 100 }], null, "idem-1", makeApi({ checkoutInvoice, renderInvoice }), true);
 
 		// Render failure on this path is non-fatal - the sale already succeeded server-side.
+		expect(useCartStore.getState().heldInvoices).toEqual([{doctype:"Sales Invoice",name:"SINV-KEEP"}]);
 		expect(result?.invoice.docstatus).toBe(1);
 		expect(result?.printPayload).toBeNull();
 		expect(useCartStore.getState().invoice).toBeNull();
