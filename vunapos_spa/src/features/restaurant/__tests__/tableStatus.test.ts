@@ -58,6 +58,32 @@ describe("deriveTableStatuses", () => {
 		expect(statusFor(statuses, "t3").waiters).toEqual(["mary@x"]);
 	});
 
+	it("shows the salespeople who sold a visit instead of the signed-in user", () => {
+		const visit = deriveTableStatuses([
+			{
+				table: "t4",
+				table_label: "T4",
+				floor: "f",
+				seats: 4,
+				status: "Occupied",
+				orders: [],
+				session: {
+					name: "RS-1",
+					customer: "Walk-in",
+					waiter: "cashier@x",
+					waiter_name: "Cashier Main 1",
+					sales_person_names: ["Prisca", "Tracy Amani"],
+					guest_count: 2,
+					opened_at: "2026-10-27 12:00:00",
+					service_type: "Dine In",
+					modified: "m",
+					tables: [{ table: "t4", table_label: "T4" }],
+				},
+			},
+		]);
+		expect(statusFor(visit, "t4").waiters).toEqual(["Prisca", "Tracy Amani"]);
+	});
+
 	it("treats free and unknown tables as free", () => {
 		expect(statusFor(statuses, "t1").kind).toBe("free");
 		expect(statusFor(statuses, "new-table").kind).toBe("free");

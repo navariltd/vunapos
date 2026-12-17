@@ -1,4 +1,5 @@
 import type { CachedServiceType } from "../../lib/types";
+import { soldBy } from "./soldBy";
 import type { TableOrderRefDTO, TableStatusDTO } from "./types";
 
 // Status kinds drawn on the floor. Colours come from design decision 13; later
@@ -23,7 +24,7 @@ export type TableStatusView = {
 	guests: number;
 	// The earliest open order, which the time badge counts from.
 	openedAt: string | null;
-	// Distinct waiters on the table's open orders, in order of opening.
+	// Distinct salespeople (or waiters, without the salesperson PIN) on the table's open orders, in order of opening.
 	waiters: string[];
 };
 
@@ -37,7 +38,7 @@ export function deriveTableStatuses(rows: TableStatusDTO[]): Map<string, TableSt
 			const kind = qr ? "qr" : row.status === "Paid" || row.session.status === "Settled" ? "paid" : "occupied";
 			// A pending QR order has no waiter yet: whoever accepts it becomes the waiter.
 			result.set(row.table, { kind, orders: row.orders, guests: row.session.guest_count,
-				openedAt: row.session.opened_at, waiters: qr ? [] : [row.session.waiter_name || row.session.waiter] });
+				openedAt: row.session.opened_at, waiters: qr ? [] : (soldBy(row.session)?.names ?? []) });
 			continue;
 		}
 		if (row.status === "Free") {
@@ -52,8 +53,9 @@ export function deriveTableStatuses(rows: TableStatusDTO[]): Map<string, TableSt
 		const orders = [...row.orders].sort((a, b) => a.opened_at.localeCompare(b.opened_at));
 		const waiters: string[] = [];
 		for (const order of orders) {
-			const name = order.waiter_name || order.waiter;
-			if (name && !waiters.includes(name)) waiters.push(name);
+			for (const name of soldBy(order)?.names ?? []) {
+				if (!waiters.includes(name)) waiters.push(name);
+			}
 		}
 		result.set(row.table, {
 			kind: "occupied",

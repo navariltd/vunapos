@@ -1,5 +1,6 @@
 import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
 import { checkRound } from "../stockSnapshot";
+import { soldByLabel, soldByText } from "../soldBy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartPanel } from "../../pos/components/CartPanel";
@@ -1196,7 +1197,7 @@ export function SessionScreen({
                   {session.name} · {session.customer_name || session.customer}
                 </p>
                 <p className="text-sm text-on-surface-variant">
-                  Waiter: {session.waiter_name || session.waiter}
+                  {soldByText(session)}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1294,6 +1295,7 @@ export function SessionScreen({
                   </Button>
                 </div>
               ) : null}
+<<<<<<< HEAD
               <div
                 className="mt-3 flex gap-2 overflow-x-auto"
                 aria-label="Menu categories"
@@ -1317,6 +1319,12 @@ export function SessionScreen({
                   </button>
                 ))}
               </div>
+=======
+              {type?.requires_table && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant py-2 text-sm">
+                <span className="text-on-surface-variant">{session?.customer_name || header?.customer_name || "Customer"}{soldByLabel(session) ? ` · ${soldByLabel(session)}` : ""}</span>
+                {guestControls}
+              </div>}
+>>>>>>> 61caedb (feat(restaurant): show the salesperson instead of the device user)
             </>
           }
           mobileCart={renderCart("min-h-0 flex-1")}
@@ -1418,7 +1426,7 @@ export function SessionScreen({
           )}
         </p>
         <p className="mb-3 text-xs text-on-surface-variant">
-          {session?.name} · Waiter: {session?.waiter_name || session?.waiter}
+          {[session?.name, soldByText(session)].filter(Boolean).join(" · ")}
         </p>
         {session?.available_waiters?.length ? (
           <label className="mb-3 block text-sm">

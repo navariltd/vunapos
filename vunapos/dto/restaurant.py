@@ -67,6 +67,51 @@ def waiter_name(user):
 	return frappe.utils.get_fullname(user) if user else None
 
 
+def sales_person_names(orders):
+	"""Each Sales Order's salespeople (its Sales Team), by display name, in team order.
+
+	The waiter is the user signed in on the device; the salesperson is who sold the
+	round (the PIN-verified Sales Person). Orders without a Sales Team are left out.
+	"""
+	if not orders:
+		return {}
+	team = frappe.get_all(
+		"Sales Team",
+		filters={"parenttype": "Sales Order", "parent": ["in", list(orders)]},
+		fields=["parent", "sales_person"],
+		order_by="idx asc",
+	)
+	people = {row.sales_person for row in team if row.sales_person}
+	labels = (
+		{
+			row.name: row.sales_person_name or row.name
+			for row in frappe.get_all(
+				"Sales Person", filters={"name": ["in", list(people)]}, fields=["name", "sales_person_name"]
+			)
+		}
+		if people
+		else {}
+	)
+	names = {}
+	for row in team:
+		if not row.sales_person:
+			continue
+		label = labels.get(row.sales_person) or row.sales_person
+		if label not in names.setdefault(row.parent, []):
+			names[row.parent].append(label)
+	return names
+
+
+def merge_names(groups):
+	"""Join name lists, keeping each name once, in first-seen order."""
+	names = []
+	for group in groups:
+		for name in group or []:
+			if name not in names:
+				names.append(name)
+	return names
+
+
 ORDER_STATUS_OPEN = "Open"
 ORDER_STATUS_BILLED = "Billed"
 ORDER_STATUS_CANCELLED = "Cancelled"
@@ -95,7 +140,7 @@ def line_id(row):
 	return row.get("vunapos_line_id") or row.name
 
 
-def order_summary_to_dict(row):
+def order_summary_to_dict(row, sales_persons=None):
 	return {
 		"restaurant": row.get("vunapos_restaurant"),
 		"branch": row.get("vunapos_branch"),
@@ -109,6 +154,7 @@ def order_summary_to_dict(row):
 		"pax": cint(row.vunapos_pax),
 		"waiter": row.vunapos_waiter,
 		"waiter_name": waiter_name(row.vunapos_waiter),
+		"sales_person_names": sales_persons or [],
 		"opened_at": row.vunapos_opened_at,
 		"invoice_doctype": row.vunapos_billing_doctype,
 		"invoice": row.vunapos_billing_invoice,
@@ -178,6 +224,16 @@ def order_to_dict(doc, cancellations=None):
 		"pax": cint(doc.vunapos_pax),
 		"waiter": doc.vunapos_waiter,
 		"waiter_name": waiter_name(doc.vunapos_waiter),
+		"sales_person_names": merge_names(
+			[
+				[
+					frappe.get_cached_value("Sales Person", row.sales_person, "sales_person_name")
+					or row.sales_person
+					for row in doc.get("sales_team") or []
+					if row.sales_person
+				]
+			]
+		),
 		"opened_at": doc.vunapos_opened_at,
 		"order_note": doc.vunapos_order_note,
 		"items": [

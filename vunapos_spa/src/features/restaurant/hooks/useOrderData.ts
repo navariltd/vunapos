@@ -63,6 +63,7 @@ export function useOpenOrders(posProfile?: string) {
         pax: session.guest_count,
         waiter: session.waiter,
         waiter_name: session.waiter_name,
+        sales_person_names: session.sales_person_names ?? [],
         kiosk_status: session.kiosk_status ?? null,
         order_source: session.order_source ?? null,
         qr_status: session.qr_status ?? null,
