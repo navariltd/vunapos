@@ -190,7 +190,10 @@ def _prepare_closing_entry(pos_profile, *, lock=False):
 		lock_shift(opening_entry.name)
 		require_open_pos_session(pos_profile)
 	require_read("POS Opening Entry", opening_entry.name)
-	_require_checkout_queue_drained(opening_entry)
+	# Preview remains available while posting needs attention. Only actual close
+	# holds the shift lock and enforces the queue-drained invariant.
+	if lock:
+		_require_checkout_queue_drained(opening_entry)
 	closing_entry = frappe.new_doc("POS Closing Entry")
 	closing_entry.update(
 		{
@@ -318,7 +321,30 @@ def _closing_summary(closing_entry):
 
 
 def get_closing_preview(pos_profile):
-	return _closing_summary(_prepare_closing_entry(pos_profile))
+	summary = _closing_summary(_prepare_closing_entry(pos_profile))
+	pending = queue_state.active_rows(
+		ACTIVE_QUEUE_STATUSES, filters={"vunapos_opening_entry": summary["opening_entry"]}, limit=201
+	)
+	summary["can_close"] = not pending
+	summary["checkout_blockers_more"] = len(pending) > 200
+	summary["checkout_blockers_restricted"] = False
+	summary["checkout_blockers"] = []
+	for row in pending[:200]:
+		if not frappe.has_permission("Sales Invoice", "read", doc=row.name):
+			summary["checkout_blockers_restricted"] = True
+			continue
+		summary["checkout_blockers"].append(
+			{
+				"name": row.name,
+				"doctype": "Sales Invoice",
+				"status": row.queue_status,
+				"error": frappe.utils.strip_html(row.queue_error or ""),
+				"checkout": row.checkout
+				if frappe.has_permission("VunaPOS Checkout", "read", doc=row.checkout)
+				else None,
+			}
+		)
+	return summary
 
 
 def _validate_closing_balances(closing_entry, closing_balances):

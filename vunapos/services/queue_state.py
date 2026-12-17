@@ -52,6 +52,7 @@ def active_rows(statuses, *, filters=None, permitted=False, limit=1000):
 		.on((checkout.reference_doctype == "Sales Invoice") & (checkout.reference_name == invoice.name))
 		.where(checkout.status.isin(statuses))
 		.select(
+			checkout.name.as_("checkout"),
 			checkout.status.as_("queue_status"),
 			checkout.attempts.as_("queue_attempts"),
 			checkout.last_error.as_("queue_error"),

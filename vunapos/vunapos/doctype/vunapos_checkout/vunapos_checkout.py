@@ -33,6 +33,15 @@ class VunaPOSCheckout(Document):
 		statuses = {entry.name: entry.docstatus for entry in entries}
 		labels = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		invoice_state = invoices[0].docstatus if invoices else None
+		self.set_onload(
+			"can_recover_submission",
+			invoice_state == 0
+			and self.status in ("Failed", "Requires Review")
+			and all(
+				frappe.has_permission("Sales Invoice", permission, doc=self.reference_name)
+				for permission in ("read", "write", "submit")
+			),
+		)
 		self.invoice_status = labels.get(invoice_state, _("Unavailable"))
 		for row in self.tenders:
 			row.payment_entry_status = (
@@ -60,3 +69,10 @@ class VunaPOSCheckout(Document):
 
 	def on_trash(self):
 		frappe.throw(_("Checkout records cannot be deleted."))
+
+
+@frappe.whitelist(methods=["POST"])
+def recover_submission(checkout: str, reason: str):
+	from vunapos.services.checkout_queue_service import recover_checkout_submission
+
+	return recover_checkout_submission(checkout, reason)
