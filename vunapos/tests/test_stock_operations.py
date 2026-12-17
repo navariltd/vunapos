@@ -92,6 +92,7 @@ class TestPOSStockOperations(IntegrationTestCase):
 		definition = frappe._dict(
 			name="Approval",
 			workflow_state_field="stock_entry_type",
+			states=[frappe._dict(state="Pending", doc_status=0)],
 			transitions=[
 				frappe.get_doc(
 					{
@@ -112,7 +113,10 @@ class TestPOSStockOperations(IntegrationTestCase):
 		):
 			self.assertFalse(stock.submit_repack(self.profile.name, name, modified)["ok"])
 			options = stock.pos_stock_entry_details(self.profile.name, name)["data"]["workflow"]["actions"]
-			self.assertEqual(options, [{"action": "Send for approval", "next_state": "Pending"}])
+			self.assertEqual(
+				options,
+				[{"action": "Send for approval", "next_state": "Pending", "next_docstatus": 0}],
+			)
 			self.assertFalse(
 				stock.stock_entry_workflow_action(self.profile.name, name, "Submit", modified)["ok"]
 			)
@@ -1350,17 +1354,22 @@ class TestPOSStockOperations(IntegrationTestCase):
 			return original(doctype, ptype, *args, **kwargs)
 
 		payload = {"sample_size": 1, "status": "Accepted", "readings": []}
-		with (
-			patch("frappe.has_permission", side_effect=permission),
-			patch("frappe.permissions.has_permission", side_effect=permission),
-		):
-			self.assertFalse(self._pos_inspection(entry, draft, payload)["ok"])
+		# Keep the public wrapper intact: it translates throw=True into a
+		# PermissionError, while the lower-level API only returns a boolean.
+		with patch("frappe.permissions.has_permission", side_effect=permission):
+			result = self._pos_inspection(entry, draft, payload)
+			self.assertFalse(result["ok"])
+			self.assertEqual(result["errors"][0]["code"], "PermissionError")
 			denied = "submit"
-			self.assertFalse(self._pos_inspection(entry, draft, {**payload, "submit": True})["ok"])
+			result = self._pos_inspection(entry, draft, {**payload, "submit": True})
+			self.assertFalse(result["ok"])
+			self.assertEqual(result["errors"][0]["code"], "PermissionError")
 			saved = self._pos_inspection(entry, draft, payload)
 			self.assertTrue(saved["ok"], saved)
 			denied = "write"
-			self.assertFalse(self._pos_inspection(entry, draft, saved["data"])["ok"])
+			result = self._pos_inspection(entry, draft, saved["data"])
+			self.assertFalse(result["ok"])
+			self.assertEqual(result["errors"][0]["code"], "PermissionError")
 
 	def test_pos_inspection_can_add_existing_and_new_parameters_and_preserves_saved_checks(self):
 		entry, draft = self._inspection_receipt()
