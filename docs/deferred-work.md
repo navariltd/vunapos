@@ -541,6 +541,7 @@ previous result while loading the next one, including switches within one floor.
 ## DEF-028 — Hold restaurant orders across authorized devices
 
 - **Status:** Deferred by user, 2026-12-16; not implemented.
+- **Reconfirmed:** 2026-12-17; user explicitly left Restaurant Hold for a later iteration.
 - **Area:** Restaurant / web, PWA and native Android carts.
 - **Current behavior:** Unplaced restaurant drafts are device-local. There is no
   cross-device Hold action. Existing kiosk/QR draft Sales Orders have separate
@@ -629,3 +630,16 @@ previous result while loading the next one, including switches within one floor.
   when evidence supports it. Preserve settings and confirm sustained stability
   under the usual development workload. Do not assume builds or an extension
   caused the crashes without evidence.
+
+## DEF-033 — Native tablet and rotation acceptance
+
+- **Status:** Deferred by user, 2026-12-17; not fully validated.
+- **Area:** Native Android responsive layouts, including restaurant workflows.
+- **Current behavior:** Phone portrait and representative responsive web layouts
+  have been reviewed; native tablet and orientation coverage is incomplete.
+- **Reason:** User chose to revisit native tablet and rotation checks later.
+- **Intended outcome:** Confirm usable layouts and retained transaction context
+  across native tablet widths and portrait/landscape transitions.
+- **Completion checks:** Verify scrolling, keyboard/safe areas, drawers, active
+  drafts and payment safeguards during rotation, in both themes and with larger
+  font scaling. Record device/emulator evidence before marking complete.

@@ -124,3 +124,13 @@ This completes this refinement pass, not global POS UI sign-off. Broader kitchen
 board review, native tablet/orientation/font-scale checks, installed-PWA-specific
 acceptance and the unresolved desktop test remain. Restaurant cross-device Hold
 remains explicitly deferred under DEF-028.
+
+## User acceptance scope update
+
+On 17 December 2026 the user accepted the existing KDS design and explicitly
+requested no further KDS redesign. It is not a remaining redesign requirement.
+Native tablet/rotation acceptance is deferred under DEF-033; Restaurant Hold
+remains deferred under DEF-028. Failed-invoice recovery and actionable shift
+blockers were addressed separately from visual sign-off, along with the desktop
+preview regression. See [shift submission recovery](../shift-submission-recovery-2026-12-17.md)
+for the implementation, validation and remaining acceptance limits.
