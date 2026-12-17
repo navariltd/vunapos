@@ -1167,11 +1167,14 @@ export function SessionScreen({
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold">
+                  Placed orders
+                </h2>
+                <p className="font-medium">
                   {session.tables
                     .filter((row) => !row.released_at)
                     .map((row) => `Table ${row.table_label}`)
                     .join(" + ") || session.service_type}
-                </h2>
+                </p>
                 <p className="text-sm text-on-surface-variant">
                   {session.name} · {session.customer_name || session.customer}
                 </p>
