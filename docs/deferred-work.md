@@ -573,12 +573,53 @@ previous result while loading the next one, including switches within one floor.
 
 ## DEF-030 — Resume restaurant UI refinement after retail
 
-- **Status:** Paused by user, 2026-12-16, pending completion of retail screens.
+- **Status:** Resumed by user, 2026-12-17; Phase 1 implemented with representative validation, Phase 2 started.
 - **Area:** Restaurant web/PWA and native Android interface.
-- **Current behavior:** Existing restaurant cart refinements, including customer
-  and guest controls inside the cart, remain intact. No further restaurant UI
-  changes are part of the submitted retail invoice history refinement.
+- **Current behavior:** Live web/APK role walkthrough completed. Shared theme
+  alignment is implemented in both clients; template price cues, duplicate web
+  cart heading and waiter technical pricing metadata are also refined. Home
+  density and remaining phases are not yet complete. See
+  [restaurant UI audit and phased plan](restaurant/ui-refinement-audit-2026-12-17.md).
+  Implementation commits: web `7c6db81`, `1e47e4d`; Android `aaa1561`,
+  `322d639`, `9a44f17`, `eb5f24d`. Remaining phases are still in progress.
 - **Intended outcome:** Resume restaurant-specific review after retail sign-off;
   retain waiter/cashier permissions and restaurant ordering workflows.
 - **Completion checks:** Review both clients with the user before resuming;
   track cross-device Hold and service-type placement separately in DEF-028/029.
+
+## DEF-032 — Investigate recurring VS Code crashes
+
+- **Status:** Resumed by user, 2026-12-17; local mitigations applied, sustained stability verification pending.
+- **Recorded:** 2026-12-17
+- **Area:** Development environment / VS Code stability.
+- **Current behavior:** Previous-boot systemd-oomd journal confirms VS Code
+  process-group kills at 07:47:31, 12:38:36, 12:43:57 and 12:47:42 EAT on
+  2026-12-17. The last two groups used 8.2G and 7.9G respectively. The final
+  event reports sustained user-session memory pressure of 73.28%, exceeding
+  the 50% limit for over 20 seconds with reclaim activity. This pressure value
+  is not percentage of RAM used. Installed Code version: 1.149.0-1796167719.
+  After reboot, the machine reports 14Gi RAM and approximately 10Gi used,
+  with 4.7–5.2Gi swap used. Large live consumers include Pylance, Code,
+  Frappe/esbuild/Vite watchers, Tailwind language service and Brave. These
+  post-reboot observations do not establish which process caused the earlier
+  peaks. Gradle permits parallel work with a 2Gi JVM heap; build workers and
+  editor subprocesses require separate attribution before blaming one tool.
+- **Reason:** Restaurant development paused at the user's request to investigate
+  repeated editor exits. User subsequently authorized targeted mitigations:
+  local Gradle settings cap workers at two, disable parallel projects, retain
+  the 2Gi heap and expire idle daemons after one minute. A local Gradle init
+  script caps Metro bundling workers at two for the mobile-shifts checkout.
+  VS Code user settings disable Pylance indexing, limit diagnostics to open
+  files and exclude generated/dependency directories from editor watching.
+  Python auto-import discovery may be reduced; builds may be slower.
+  OOM protection, extensions, services and application behavior are unchanged.
+  See [local memory mitigations](development-memory-mitigations.md) for paths,
+  rollback and validation. Sustained workload verification remains pending.
+- **Intended outcome:** Identify the cause and apply a targeted, verified fix
+  without losing workspace settings or unsaved work.
+- **Completion checks:** Record VS Code version and crash timing; inspect editor,
+  extension-host and system logs (including any OOM events); correlate resource
+  use with builds/tests and file watchers; isolate extensions or GPU issues only
+  when evidence supports it. Preserve settings and confirm sustained stability
+  under the usual development workload. Do not assume builds or an extension
+  caused the crashes without evidence.
