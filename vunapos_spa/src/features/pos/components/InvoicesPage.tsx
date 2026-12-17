@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, LoaderCircle, Pencil, ShoppingCart } from "lucide-react";
+import { ScrollableTabs } from "../../../components/ui/ScrollableTabs";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { LoaderCircle, Pencil, ShoppingCart } from "lucide-react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
@@ -142,34 +143,6 @@ export function InvoicesPage({
     setStart(0);
     setFilters(current => ({ ...current, status: "", payment_mode: "", sale_type: "" }));
   };
-  const tabsRef = useRef<HTMLDivElement>(null);
-  const [tabScroll, setTabScroll] = useState({ left: false, right: false });
-  useEffect(() => {
-    const node = tabsRef.current;
-    if (!node) return;
-    const reveal = () => {
-      const active = node.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (!active || !node.clientWidth) return;
-      const strip = node.getBoundingClientRect();
-      const item = active.getBoundingClientRect();
-      if (item.left < strip.left) node.scrollLeft += item.left - strip.left;
-      else if (item.right > strip.right) node.scrollLeft += item.right - strip.right;
-    };
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [tab]);
-  useEffect(() => {
-    const node = tabsRef.current;
-    if (!node) return;
-    const measure = () => setTabScroll({ left: node.scrollLeft > 1, right: node.scrollLeft + node.clientWidth < node.scrollWidth - 1 });
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    node.addEventListener("scroll", measure);
-    measure();
-    return () => { observer.disconnect(); node.removeEventListener("scroll", measure); };
-  }, []);
   const call = useFrappeGetCall<unknown>(
     vunaMethods.getInvoiceHistory,
     {
@@ -258,26 +231,14 @@ export function InvoicesPage({
           </div>
           <div className={tab !== "queue" ? "hidden sm:block" : undefined}><Button variant={tab !== "queue" ? "ghost" : "primary"} onClick={onBack}>Back to POS</Button></div>
         </div>
-        <div className="sticky -top-4 z-30 flex h-12 min-w-0 shrink-0 items-center border-b border-outline-variant bg-surface md:static">
-          <button aria-label="Scroll tabs left" disabled={!tabScroll.left} className="flex size-11 shrink-0 items-center justify-center disabled:opacity-30 lg:hidden" onClick={() => tabsRef.current?.scrollBy({ left: -220, behavior: "smooth" })}><ChevronLeft size={20}/></button>
-        <div ref={tabsRef} role="tablist" aria-label="Sales documents" className="flex min-w-0 flex-1 overflow-x-auto">
-          <Tab active={tab === "history"} onClick={() => selectTab("history")}>
-            Sales Invoices
-          </Tab>
-          <Tab active={tab === "issues"} onClick={() => selectTab("issues")}>
-            Draft Invoices
-          </Tab>
-          <Tab active={tab === "orders"} onClick={() => selectTab("orders")}>
-            Sales Orders
-          </Tab>
-          <Tab active={tab === "draft-orders"} onClick={() => selectTab("draft-orders")}>
-            Draft Orders
-          </Tab>
-          <Tab active={tab === "queue"} onClick={() => selectTab("queue")}>
-            Checkout Queue
-          </Tab>
-        </div>
-          <button aria-label="Scroll tabs right" disabled={!tabScroll.right} className="flex size-11 shrink-0 items-center justify-center disabled:opacity-30 lg:hidden" onClick={() => tabsRef.current?.scrollBy({ left: 220, behavior: "smooth" })}><ChevronRight size={20}/></button>
+        <div className="sticky -top-4 z-30 bg-surface md:static">
+          <ScrollableTabs label="Sales documents" active={tab} tabs={[
+            { id: "history", label: "Sales Invoices" },
+            { id: "issues", label: "Draft Invoices" },
+            { id: "orders", label: "Sales Orders" },
+            { id: "draft-orders", label: "Draft Orders" },
+            { id: "queue", label: "Checkout Queue" },
+          ]} onSelect={key => selectTab(key as typeof tab)}/>
         </div>
         {tab === "queue" ? (
           <CheckoutQueuePanel posProfile={posProfile} currency={currency} />
@@ -319,26 +280,5 @@ export function InvoicesPage({
         )}
       </div>
     </section>
-  );
-}
-
-function Tab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      role="tab"
-      aria-selected={active}
-      className={`shrink-0 cursor-pointer whitespace-nowrap px-5 py-3 text-sm font-medium transition-colors hover:text-primary ${active ? "border-b-2 border-primary text-primary" : "text-on-surface-variant"}`}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }
