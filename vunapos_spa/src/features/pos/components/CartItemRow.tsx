@@ -244,7 +244,7 @@ export function CartItemRow({
             item={item.pricing_base ? { ...item, ...item.pricing_base } : item}
             onUpdate={(override) => onUpdatePricing(lineId, override)}
           />
-          {item.pricing_override ? (
+          {showPricingDetails && (item.pricing_override ? (
             <div className="text-xs text-on-surface-variant">
               Custom price ·{" "}
               {pricingOverrideLabel(item.pricing_override, currency)}
@@ -253,7 +253,7 @@ export function CartItemRow({
             <div className="mt-3 rounded-md bg-secondary-container px-3 py-2 text-xs text-on-secondary-container">
               Promotion or pricing rule applied: {item.pricing_rules}
             </div>
-          ) : null}
+          ) : null)}
 
           <ItemNoteEditor
             key={item.item_note || "empty-note"}

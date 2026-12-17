@@ -11,6 +11,17 @@ vi.mock("../Sidebar", () => ({ Sidebar: () => null, BottomNav: () => null }));
 vi.mock("../MobileNavigation", () => ({ NavigationMenu: () => null }));
 afterEach(() => vi.unstubAllGlobals());
 
+it("scopes the shared restaurant palette without changing the retail shell", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+  try {
+    await act(() => root.render(<AppShell mode="Restaurant"><section>Orders</section></AppShell>));
+    expect(host.querySelector("main")?.closest(".restaurant-theme")).not.toBeNull();
+    await act(() => root.render(<AppShell mode="Retail"><section>Selling</section></AppShell>));
+    expect(host.querySelector(".restaurant-theme")).toBeNull();
+  } finally { await act(() => root.unmount()); host.remove(); }
+});
+
 it("constrains shared pages without adding a competing outer scroller", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);

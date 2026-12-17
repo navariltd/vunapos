@@ -5,6 +5,9 @@ import { expect, it, vi } from "vitest";
 import { UserProfilePage } from "../components/UserProfilePage";
 import type { BootstrapData } from "../types";
 const setTheme = vi.hoisted(() => vi.fn());
+vi.mock("../hooks/usePosSessionStatus", () => ({
+  usePosSessionStatus: () => ({ session: { cashier_full_name: "QA Cashier" } }),
+}));
 vi.mock("../hooks/useThemeSync", () => ({
   useThemeSync: () => ({ setTheme }),
 }));
@@ -17,7 +20,6 @@ it("keeps configuration readable and separates account actions from identity", a
   const close = vi.fn();
   const bootstrap = {
     current_user: "cashier@example.test",
-    session: { cashier_full_name: "QA Cashier" },
     pos_profile: "Retail",
     warehouse: "A long warehouse name that must remain readable",
     company: "Company",

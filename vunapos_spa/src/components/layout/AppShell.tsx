@@ -47,7 +47,7 @@ export function AppShell({
   const path = useNavigationStore(state => state.currentPath);
   const invoiceFocused = !!getInvoiceFromPath(path);
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background">
+    <div className={`${mode === "Restaurant" ? "restaurant-theme " : ""}flex h-[100dvh] flex-col overflow-hidden bg-surface text-on-background`}>
       <div className={invoiceFocused ? "hidden lg:block" : undefined}><Header
         heldCount={heldCount} onOpenHeld={onOpenHeld}
         actions={headerActions}

@@ -1005,8 +1005,9 @@ export function SessionScreen({
     roundCount: session?.rounds.length || 0,
     readOnly,
   });
-  const renderCart = (className: string) => (
+  const renderCart = (className: string, showHeader = true) => (
     <CartPanel
+      showHeader={showHeader}
       lastAddedLine={lastAddedLine}
       className={`retail-theme ${className}`}
       presentation={{
@@ -1321,7 +1322,7 @@ export function SessionScreen({
               </div>
             </>
           }
-          mobileCart={renderCart("min-h-0 flex-1")}
+          mobileCart={renderCart("min-h-0 flex-1", false)}
           mobileCartOpen={cartOpen}
           onMobileCartOpenChange={setCartOpen}
           cartQuantity={(visibleDraft || activeDraft).unsent.reduce(

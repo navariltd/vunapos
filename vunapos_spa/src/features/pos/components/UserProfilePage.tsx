@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { cn } from "../../../lib/cn";
 import { useThemeStore, type ThemeMode } from "../../../lib/stores/themeStore";
 import { useThemeSync } from "../hooks/useThemeSync";
+import { usePosSessionStatus } from "../hooks/usePosSessionStatus";
 import type { BootstrapData, CustomerDTO } from "../types";
 import { LogoutButton } from "./LogoutButton";
 
@@ -19,6 +20,7 @@ export function UserProfilePage({
   roleLabel,
   onCloseShift,
 }: UserProfilePageProps) {
+  const { session } = usePosSessionStatus(bootstrap?.pos_profile, bootstrap?.current_user);
   const defaultCustomer = formatDefaultCustomer(bootstrap?.default_customer);
   const themeMode = useThemeStore((s) => s.mode);
   const { setTheme } = useThemeSync();
@@ -34,7 +36,7 @@ export function UserProfilePage({
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="break-words text-lg font-semibold text-on-surface">
-              {bootstrap?.session?.cashier_full_name ||
+              {session?.cashier_full_name || bootstrap?.session?.cashier_full_name ||
                 bootstrap?.current_user ||
                 "Cashier"}
             </h2>
