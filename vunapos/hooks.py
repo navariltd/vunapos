@@ -99,10 +99,12 @@ app_include_icons = ["/assets/vunapos/icons/vunapos-icons.svg"]
 # ----------
 
 # add methods and filters to jinja environment
-# jinja = {
-# 	"methods": "vunapos.utils.jinja_methods",
-# 	"filters": "vunapos.utils.jinja_filters"
-# }
+jinja = {
+	"methods": [
+		"vunapos.utils.print_context.vunapos_receipt_context",
+		"vunapos.utils.print_context.vunapos_kitchen_ticket_context",
+	],
+}
 
 # Installation
 # ------------

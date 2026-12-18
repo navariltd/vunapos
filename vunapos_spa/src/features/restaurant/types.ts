@@ -121,6 +121,7 @@ export type TableOrderRefDTO = {
 	pax: number;
 	waiter: string;
 	waiter_name: string | null;
+	sales_person_names?: string[];
 	opened_at: string;
 };
 
@@ -171,6 +172,7 @@ export type RestaurantOrderDTO = {
 	pax: number;
 	waiter: string;
 	waiter_name: string | null;
+	sales_person_names?: string[];
 	opened_at: string;
 	order_note: string | null;
 	items: RestaurantOrderLineDTO[];
@@ -191,6 +193,7 @@ export type RestaurantOrderSummaryDTO = Pick<
 	| "pax"
 	| "waiter"
 	| "waiter_name"
+	| "sales_person_names"
 	| "opened_at"
 	| "invoice_doctype"
 	| "invoice"
@@ -229,6 +232,7 @@ export type RestaurantSessionSummaryDTO = {
 	qr_status?: QrOrderStatus | null;
 	order_number?: number | null;
 	sales_orders?: string[];
+	sales_person_names?: string[];
 };
 
 export type RestaurantSessionDTO = Omit<RestaurantSessionSummaryDTO, "tables"> & {
@@ -337,7 +341,7 @@ export type KitchenTicketDTO = KitchenTicketSummaryDTO & {
 	actions?: Array<{ name: string; action: string; outcome: "Succeeded" | "Failed"; from_status: string; to_status: string; actor: string; occurred_at: string; reason?: string; approved_by?: string; error_message?: string; stock_entries?: string; item_quantities?: { deltas: Record<string, number>; journal_entry?: string; invoice?: string; replacement_ticket?: string; disposition?: string; charge?: string; charge_item?: string; materials?: Array<{ id: string; item_name: string; used_qty: number; max_qty: number; uom: string; kind: string }>; stock_entries?: string[] } | null }>;
 	restaurant_session: string; table_labels?: string | null; service_type?: string | null;
 	customer_name?: string | null; placed_at?: string | null; service_color?: string | null;
-	sent_by: string; sent_by_name?: string | null; waiter?: string | null; waiter_name?: string | null; order_note?: string | null; note_updated?: boolean;
+	sent_by: string; sent_by_name?: string | null; waiter?: string | null; waiter_name?: string | null; sales_person_names?: string[]; order_note?: string | null; note_updated?: boolean;
 	items: Array<{ line_id: string; work_order?: string | null; parent_line_id?: string | null; item_code: string; item_name: string;
 		qty: number; uom: string; stock_qty: number; stock_uom: string; note?: string | null; note_updated?: boolean;
 		modifiers: Array<{ label: string }>; temporary_routing: boolean } & Partial<KitchenLineProgress>>;

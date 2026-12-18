@@ -10,6 +10,7 @@ import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { HistoryDialog } from "../../pos/components/SubmittedInvoiceHistory";
 import { DEFAULT_ORDERS_FILTER, type OrdersFilter } from "../ordersFilter";
+import { soldByLabel } from "../soldBy";
 import {
   navigateToOrder,
   navigateToRestaurantSession,
@@ -120,7 +121,7 @@ export function OrdersPage({ posProfile }: { posProfile?: string }) {
         <div className="hidden grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr_20px] gap-4 border-b border-outline-variant px-3 py-2 text-xs text-on-surface-variant lg:grid">
           <span>Order / Table</span>
           <span>Customer</span>
-          <span>Waiter</span>
+          <span>Salesperson</span>
           <span>Opened / Elapsed</span>
           <span>Status</span>
           <span />
@@ -160,7 +161,7 @@ export function OrdersPage({ posProfile }: { posProfile?: string }) {
                 <span className="col-start-1 row-start-3 min-w-0 break-words text-xs text-on-surface-variant lg:col-auto lg:row-auto">
                   {isPendingQrOrder(order)
                     ? "—"
-                    : order.waiter_name || order.waiter || "—"}
+                    : soldByLabel(order) || "—"}
                 </span>
                 <span className="col-start-2 row-start-1 text-right text-xs tabular-nums text-on-surface-variant lg:col-auto lg:row-auto lg:text-left">
                   <span className="block">

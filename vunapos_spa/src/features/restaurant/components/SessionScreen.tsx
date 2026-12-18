@@ -1,6 +1,7 @@
 import { requiresManualSelection, searchCatalogue } from "../../../lib/catalogueSearch";
 import { HeaderModeSelector, WorkspaceHeaderMode } from "../../../components/layout/HeaderModeSelector";
 import { checkRound } from "../stockSnapshot";
+import { soldByLabel, soldByText } from "../soldBy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartPanel } from "../../pos/components/CartPanel";
@@ -1179,7 +1180,7 @@ export function SessionScreen({
                   {session.name} · {session.customer_name || session.customer}
                 </p>
                 <p className="text-sm text-on-surface-variant">
-                  Waiter: {session.waiter_name || session.waiter}
+                  {soldByText(session)}
                 </p>
                 {type?.requires_table && <div className="mt-2 text-sm">{guestControls}</div>}
               </div>
@@ -1280,7 +1281,7 @@ export function SessionScreen({
                 </div>
               ) : null}
               {type?.requires_table && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant py-2 text-sm">
-                <span className="text-on-surface-variant">{session?.customer_name || header?.customer_name || "Customer"}{session?.waiter_name ? ` · ${session.waiter_name}` : ""}</span>
+                <span className="text-on-surface-variant">{session?.customer_name || header?.customer_name || "Customer"}{soldByLabel(session) ? ` · ${soldByLabel(session)}` : ""}</span>
                 {guestControls}
               </div>}
             </>
@@ -1384,7 +1385,7 @@ export function SessionScreen({
           )}
         </p>
         <p className="mb-3 text-xs text-on-surface-variant">
-          {session?.name} · Waiter: {session?.waiter_name || session?.waiter}
+          {[session?.name, soldByText(session)].filter(Boolean).join(" · ")}
         </p>
         {session?.available_waiters?.length ? (
           <label className="mb-3 block text-sm">
