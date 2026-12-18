@@ -1,8 +1,12 @@
+import base64
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from vunapos.api.pos import get_pos_bootstrap_config
 from vunapos.api.print import render_invoice
+from vunapos.services.print_service import thermal_receipt_pdf
 from vunapos.tests.helpers import (
 	create_invoice_with_item,
 	ensure_test_pos_profile,
@@ -11,6 +15,29 @@ from vunapos.tests.helpers import (
 
 
 class TestVunaPOSPrint(IntegrationTestCase):
+	def test_thermal_receipt_preserves_format_and_encodes_pdf(self):
+		with (
+			patch(
+				"vunapos.services.print_service.render_invoice",
+				return_value={"html": "<p>Receipt</p><script>bad()</script>"},
+			) as render,
+			patch("frappe.utils.pdf.get_pdf", return_value=b"%PDF-test") as pdf,
+		):
+			result = thermal_receipt_pdf("Sales Invoice", "INV-TEST", "Till Receipt")
+			render.assert_called_once_with("Sales Invoice", "INV-TEST", "Till Receipt")
+			self.assertEqual(base64.b64decode(result["pdf"]), b"%PDF-test")
+			self.assertNotIn("<script", pdf.call_args.args[0])
+			self.assertEqual(pdf.call_args.args[1]["page-width"], "80mm")
+
+	def test_thermal_receipt_enforces_existing_read_permission(self):
+		with (
+			patch("vunapos.services.print_service.require_read", side_effect=frappe.PermissionError),
+			patch("frappe.utils.pdf.get_pdf") as pdf,
+		):
+			with self.assertRaises(frappe.PermissionError):
+				thermal_receipt_pdf("Sales Invoice", "INV-TEST")
+			pdf.assert_not_called()
+
 	def test_render_invoice_print_html(self):
 		invoice = create_invoice_with_item("Sales Invoice")
 
