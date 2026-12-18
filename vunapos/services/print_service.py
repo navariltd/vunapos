@@ -8,12 +8,19 @@ from vunapos.utils.permissions import require_read
 
 # Print formats VunaPOS prints only when asked for by name, never as a doctype's default.
 KIOSK_ORDER_SLIP = "Kiosk Order Slip"
-NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP,)
+# The 80 mm receipt for restaurant bills, per invoice doctype. A retail sale never
+# falls back to it; a restaurant bill uses it unless its POS Profile names a format.
+RESTAURANT_RECEIPTS = {"Sales Invoice": "Restaurant Receipt", "POS Invoice": "Restaurant POS Receipt"}
+NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP, *RESTAURANT_RECEIPTS.values())
 
 
-def resolve_print_format(invoice_doctype, print_format=None):
+def resolve_print_format(invoice_doctype, print_format=None, restaurant=False):
 	if print_format:
 		return print_format
+
+	receipt = RESTAURANT_RECEIPTS.get(invoice_doctype) if restaurant else None
+	if receipt and frappe.db.get_value("Print Format", {"name": receipt, "disabled": 0}, "name"):
+		return receipt
 
 	default_format = frappe.db.get_value(
 		"Print Format",
@@ -33,7 +40,10 @@ def render_invoice(invoice_doctype, invoice_name, print_format=None):
 	if invoice_doctype not in (*SUPPORTED_INVOICE_DOCTYPES, *SUPPORTED_ORDER_DOCTYPES):
 		frappe.throw(_("Unsupported invoice doctype: {0}").format(invoice_doctype))
 	require_read(invoice_doctype, invoice_name)
-	resolved_print_format = resolve_print_format(invoice_doctype, print_format)
+	restaurant = invoice_doctype in RESTAURANT_RECEIPTS and bool(
+		frappe.db.get_value(invoice_doctype, invoice_name, "vunapos_restaurant_session")
+	)
+	resolved_print_format = resolve_print_format(invoice_doctype, print_format, restaurant=restaurant)
 	html = frappe.get_print(invoice_doctype, invoice_name, print_format=resolved_print_format)
 	return {
 		"invoice_doctype": invoice_doctype,

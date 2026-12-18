@@ -32,6 +32,7 @@ from vunapos.dto.restaurant import (
 	order_status,
 	order_summary_to_dict,
 	order_to_dict,
+	sales_person_names,
 	waiter_name,
 )
 from vunapos.services import restaurant_request_service as requests
@@ -779,7 +780,8 @@ def list_orders(pos_profile=None, status=ORDER_STATUS_OPEN, table=None, service_
 		order_by="vunapos_opened_at asc",
 		limit_page_length=min(max(cint(limit), 1), 500),
 	)
-	return [order_summary_to_dict(row) for row in rows]
+	sales_persons = sales_person_names([row.name for row in rows])
+	return [order_summary_to_dict(row, sales_persons.get(row.name)) for row in rows]
 
 
 def update_order(order, service_type=None, table=None, customer=None, pax=None, order_note=None):
@@ -1116,6 +1118,12 @@ def get_table_status(pos_profile=None):
 				"opened_at": row.vunapos_opened_at,
 			}
 		)
+	order_sales_persons = sales_person_names(
+		[order["name"] for orders in orders_by_table.values() for order in orders]
+	)
+	for orders in orders_by_table.values():
+		for order in orders:
+			order["sales_person_names"] = order_sales_persons.get(order["name"], [])
 	from vunapos.services.restaurant_session_service import list_sessions
 
 	sessions_by_table = {

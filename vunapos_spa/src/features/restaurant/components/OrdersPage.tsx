@@ -3,7 +3,13 @@ import { ArrowDownUp, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
+<<<<<<< HEAD
 import { cn } from "../../../lib/cn";
+=======
+import { HistoryDialog } from "../../pos/components/SubmittedInvoiceHistory";
+import { DEFAULT_ORDERS_FILTER, type OrdersFilter } from "../ordersFilter";
+import { soldByLabel } from "../soldBy";
+>>>>>>> 61caedb (feat(restaurant): show the salesperson instead of the device user)
 import {
   navigateToOrder,
   navigateToRestaurantSession,
@@ -93,6 +99,7 @@ export function OrdersPage({ posProfile }: { posProfile?: string }) {
     );
   } else {
     body = (
+<<<<<<< HEAD
       <ul className="min-w-0 divide-y divide-outline-variant overflow-hidden rounded-md border border-outline-variant bg-surface">
         {visible.map((order) => (
           <li key={order.name} className="flex min-w-0 items-center">
@@ -125,6 +132,71 @@ export function OrdersPage({ posProfile }: { posProfile?: string }) {
                   <span className="font-normal text-on-surface-variant">
                     {" "}
                     · {order.name}
+=======
+      <div>
+        <div className="hidden grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr_20px] gap-4 border-b border-outline-variant px-3 py-2 text-xs text-on-surface-variant lg:grid">
+          <span>Order / Table</span>
+          <span>Customer</span>
+          <span>Salesperson</span>
+          <span>Opened / Elapsed</span>
+          <span>Status</span>
+          <span />
+        </div>
+        <ul className="min-w-0 divide-y divide-outline-variant">
+          {visible.map((order) => (
+            <li key={order.name} className="min-w-0">
+              <button
+                type="button"
+                className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-3 py-3 text-left hover:bg-surface-container-low focus-visible:outline-2 focus-visible:outline-primary lg:grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr_20px] lg:gap-4"
+                onClick={() =>
+                  order.restaurant_session
+                    ? navigateToRestaurantSession(order.restaurant_session)
+                    : navigateToOrder(order.name)
+                }
+              >
+                <span className="min-w-0 break-words">
+                  <span className="block text-sm font-semibold text-on-surface">
+                    {order.table_label
+                      ? `Table ${order.table_label} · ${order.service_type}`
+                      : order.order_number
+                        ? `Order ${order.order_number} · ${order.service_type}`
+                        : order.service_type}
+                  </span>
+                  <span className="block break-all text-xs text-on-surface-variant">
+                    {order.name}
+                  </span>
+                  {orderSourceLabel(order) ? (
+                    <span className="text-xs text-on-surface-variant">
+                      {orderSourceLabel(order)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="col-start-1 row-start-2 min-w-0 break-words text-sm lg:col-auto lg:row-auto">
+                  {order.customer || "—"}
+                </span>
+                <span className="col-start-1 row-start-3 min-w-0 break-words text-xs text-on-surface-variant lg:col-auto lg:row-auto">
+                  {isPendingQrOrder(order)
+                    ? "—"
+                    : soldByLabel(order) || "—"}
+                </span>
+                <span className="col-start-2 row-start-1 text-right text-xs tabular-nums text-on-surface-variant lg:col-auto lg:row-auto lg:text-left">
+                  <span className="block">
+                    {elapsedLabel(order.opened_at, now)}
+                  </span>
+                  <span className="block">
+                    {order.opened_at
+                      ? parseServerDatetime(order.opened_at).toLocaleString(
+                          "en-GB",
+                          {
+                            day: "2-digit",
+                            month: "2-digit",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          },
+                        )
+                      : "—"}
+>>>>>>> 61caedb (feat(restaurant): show the salesperson instead of the device user)
                   </span>
                 </span>
                 <span className="block truncate text-xs text-on-surface-variant">
