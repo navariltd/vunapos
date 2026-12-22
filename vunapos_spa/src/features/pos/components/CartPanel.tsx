@@ -48,6 +48,7 @@ type CartPanelProps = {
   customerLoyaltyError?: string | null;
   isCustomerLoyaltyLoading?: boolean;
   customerAddresses?: CustomerAddressDTO[];
+  showShippingAddress?: boolean;
   customerAddressesLoading?: boolean;
   shippingAddressName?: string;
   onSelectShippingAddress: (addressName: string) => void;
@@ -116,6 +117,7 @@ export function CartPanel({
   customerLoyaltyError,
   isCustomerLoyaltyLoading,
   customerAddresses = [],
+  showShippingAddress,
   customerAddressesLoading = false,
   shippingAddressName = "",
   onSelectShippingAddress,
@@ -199,7 +201,7 @@ export function CartPanel({
           error={customerLoyaltyError}
           isLoading={isCustomerLoyaltyLoading}
         />
-        {customerAddressesLoading || customerAddresses.length ? (
+        {(showShippingAddress ?? (customerAddressesLoading || customerAddresses.length > 0)) ? (
           <label className="relative mt-3 block text-sm font-medium text-on-surface min-[600px]:mt-2">
             <span className="pointer-events-none absolute -top-2 left-3 z-10 max-w-[90%] truncate bg-surface px-1 text-xs font-normal leading-4 text-on-surface-variant min-[600px]:static min-[600px]:bg-transparent min-[600px]:p-0 min-[600px]:text-sm min-[600px]:font-medium min-[600px]:text-on-surface">Shipping address</span>
             <select
@@ -209,6 +211,8 @@ export function CartPanel({
               onChange={(event) => onSelectShippingAddress(event.target.value)}
               className="h-11 w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary min-[600px]:mt-1 min-[600px]:h-10"
             >
+              <option value="">{customerAddressesLoading ? "Loading addresses…" : customerAddresses.length ? "Select an address" : "No saved addresses"}</option>
+              {shippingAddressName && !customerAddresses.some(address => address.name === shippingAddressName) && <option value={shippingAddressName}>{shippingAddressName}</option>}
               {customerAddresses.map((address) => (
                 <option key={address.name} value={address.name}>
                   {address.address_title || address.name}

@@ -428,6 +428,11 @@ describe("stock navigation and result", () => {
       />
     );
     expect(html).toContain("Temperature");
+    expect(html).not.toContain("Enter at least one reading.");
+    const invalid = renderToStaticMarkup(<InspectionFields inspection={{...inspection, sample_size:0}} disabled={false} onChange={vi.fn()} attempted />);
+    expect(invalid).toContain("Enter a sample size greater than zero.");
+    expect(invalid).toContain("Enter at least one reading.");
+    expect(invalid).toContain('aria-invalid="true"');
     expect(html).toContain("<table");
     expect(html).toContain("Numeric</th>");
     expect(html).not.toContain("Check type");

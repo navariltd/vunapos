@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 
@@ -134,6 +134,8 @@ export function ClosingShiftForm({
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const balanceFields = useRef<HTMLDivElement>(null);
   function dismiss() {
     if (!busy) {
       setConfirmOpen(false);
@@ -158,6 +160,12 @@ export function ClosingShiftForm({
       setError(blocker || "Reconnect to the server before closing this shift.");
       return;
     }
+    setAttempted(true);
+    requestAnimationFrame(() => {
+      const first = balanceFields.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      first?.scrollIntoView?.({block:"center"});
+      first?.focus();
+    });
     if (
       preview.payments.some(
         (row) =>
@@ -274,13 +282,14 @@ export function ClosingShiftForm({
                   </div>
                 ) : null}
                 <h2 className="font-semibold">Closing balances</h2>
-                <ShiftBalanceList>
+                <div ref={balanceFields}><ShiftBalanceList>
                   {preview.payments.map((row) => {
                     const rawAmount = countedAmount(
                       row.mode_of_payment,
                       row.expected_amount,
                     );
                     const counted = parseAmountInput(rawAmount);
+                    const invalid = attempted && (!rawAmount.trim() || !Number.isFinite(counted) || counted < 0);
                     const difference =
                       rawAmount?.trim() && Number.isFinite(counted)
                         ? counted - row.expected_amount
@@ -317,6 +326,8 @@ export function ClosingShiftForm({
                           currency={currency}
                           inputMode="decimal"
                           aria-label={row.mode_of_payment + " counted amount"}
+                          aria-invalid={invalid || undefined}
+                          aria-describedby={invalid ? `closing-${encodeURIComponent(row.mode_of_payment)}-error` : undefined}
                           placeholder="Counted amount"
                           value={rawAmount}
                           onChange={(event) =>
@@ -328,10 +339,11 @@ export function ClosingShiftForm({
                             }))
                           }
                         />
+                        {invalid && <p id={`closing-${encodeURIComponent(row.mode_of_payment)}-error`} role="alert" className="text-xs text-error">Enter a valid counted amount of zero or more.</p>}
                       </ShiftBalanceCard>
                     );
                   })}
-                </ShiftBalanceList>
+                </ShiftBalanceList></div>
                 <dl className="grid gap-1 border-t border-outline-variant pt-3 tabular-nums sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
                   <div className="flex justify-between gap-2 font-semibold">
                     <dt>Total counted</dt>

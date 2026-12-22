@@ -71,6 +71,8 @@ type CheckoutDialogProps = {
   currencyPrecision?: number;
   customer?: CustomerDTO | null;
   customerAddresses?: CustomerAddressDTO[];
+  showShippingAddress?: boolean;
+  shippingAddressRequired?: Record<string, boolean>;
   customerAddressesLoading?: boolean;
   shippingAddressName?: string;
   onShippingAddressChange?: (addressName: string) => void;
@@ -198,6 +200,8 @@ function PaymentDialog({
   customer,
   customerAddresses,
   customerAddressesLoading,
+  showShippingAddress,
+  shippingAddressRequired,
   shippingAddressName: selectedShippingAddressName,
   onShippingAddressChange,
   customerLoyalty,
@@ -247,6 +251,8 @@ function PaymentDialog({
       currencyPrecision={currencyPrecision}
       customer={customer}
       customerAddresses={customerAddresses}
+      showShippingAddress={showShippingAddress}
+      shippingAddressRequired={shippingAddressRequired}
       customerAddressesLoading={customerAddressesLoading}
       shippingAddressName={selectedShippingAddressName}
       onShippingAddressChange={onShippingAddressChange}
@@ -294,6 +300,8 @@ function CheckoutDialogContent({
   customer,
   customerAddresses,
   customerAddressesLoading,
+  showShippingAddress,
+  shippingAddressRequired,
   shippingAddressName: selectedShippingAddressName,
   onShippingAddressChange,
   customerLoyalty,
@@ -340,6 +348,7 @@ function CheckoutDialogContent({
     Object.fromEntries((invoice?.payments || []).map((payment) => [payment.mode_of_payment, payment.reference_no || ""]))
   );
   const [referenceAttempted, setReferenceAttempted] = useState(false);
+  const [detailsAttempted, setDetailsAttempted] = useState(false);
   const showSalesOrderPayments = isSalesOrder && Boolean(allowSalesOrderPayments);
   const activeWorkflow = workflow?.enabled ? workflow.workflows[transactionDoctype] : undefined;
 
@@ -421,7 +430,7 @@ function CheckoutDialogContent({
       .finally(() => setLinkSearchLoading((current) => current === field.fieldname ? null : current));
   }, [onSearchCheckoutLinkOptions, posProfile]);
 	const configuredFields = useMemo(
-		() => (checkoutFields || []).filter((field) => field.doctype === transactionDoctype),
+		() => (checkoutFields || []).filter((field) => field.doctype === transactionDoctype && !["shipping_address_name", "shipping_address"].includes(field.fieldname)),
 		[checkoutFields, transactionDoctype],
 	);
 	const requiredFieldMissing = configuredFields.find(
@@ -430,10 +439,10 @@ function CheckoutDialogContent({
 
   useEffect(() => {
     const defaultAddress = customerAddresses?.find((address) => address.is_default);
-		const nextAddress = selectedShippingAddressName || defaultAddress?.name || customerAddresses?.[0]?.name || "";
+		const nextAddress = selectedShippingAddressName || invoice?.shipping_address_name || defaultAddress?.name || "";
 		setLocalShippingAddressName(nextAddress);
 		if (nextAddress && nextAddress !== selectedShippingAddressName) onShippingAddressChange?.(nextAddress);
-	}, [customer?.customer, customerAddresses, onShippingAddressChange, selectedShippingAddressName]);
+	}, [customer?.customer, customerAddresses, invoice?.shipping_address_name, onShippingAddressChange, selectedShippingAddressName]);
   const shippingAddressName = selectedShippingAddressName ?? localShippingAddressName;
   const selectedShippingAddress = customerAddresses?.find(
     (address) => address.name === shippingAddressName,
@@ -741,6 +750,10 @@ function CheckoutDialogContent({
     availableModes.reduce((sum, mode) => sum + (mode.mode_of_payment === name ? 0 :
       gatewayAmountMinor(mode.mode_of_payment)), 0));
   const openGatewayDialog = (mode: ModeOfPaymentDTO) => {
+    if (shippingAddressRequired?.[transactionDoctype] && !shippingAddressName) {
+      showToast({ type: "error", message: "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
+      return;
+    }
     if (isCreditSale) return;
     if (!mode.payment_gateway) return;
     const currentLink = gatewayLinks[mode.mode_of_payment];
@@ -915,11 +928,17 @@ function CheckoutDialogContent({
     if (
       confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable
     ) return;
+    if (shippingAddressRequired?.[transactionDoctype] && !shippingAddressName) {
+      showToast({ type: "error", message: "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
+      return;
+    }
     if (requiredFieldMissing) {
+      setDetailsAttempted(true);
       showToast({ type: "error", message: `${requiredFieldMissing.label} is required before checkout.` });
       requestAnimationFrame(() => {
         const field = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("[aria-label]") || [])
           .find(element => element.getAttribute("aria-label") === requiredFieldMissing.label);
+        field?.scrollIntoView?.({ block: "center" });
         field?.focus();
       });
       return;
@@ -1149,13 +1168,18 @@ function CheckoutDialogContent({
               ) : null}
               {configuredFields.length ? (
                 <div className="order-4 mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {configuredFields.map((field) => (
-                    <label key={`${field.doctype}-${field.fieldname}`} className="relative block">
+                  {configuredFields.map((field) => {
+                    const invalid = detailsAttempted && field.required && !String(additionalFields[field.fieldname] || "").trim();
+                    const errorId = `checkout-detail-${encodeURIComponent(field.fieldname)}-error`;
+                    const validation = { "aria-invalid": invalid || undefined, "aria-describedby": invalid ? errorId : undefined };
+                    return (
+                    <label key={`${field.doctype}-${field.fieldname}`} className={`relative block ${invalid ? "[&_input]:border-error [&_select]:border-error" : ""}`}>
                       <span className="pointer-events-none absolute -top-2 left-2 z-10 bg-surface px-1 text-[10px] font-medium text-on-surface-variant">
                         {field.label}{field.required ? " *" : ""}
                       </span>
                       {field.fieldtype === "Select" ? (
                         <select
+                          {...validation}
                           aria-label={field.label}
                           value={additionalFields[field.fieldname] || ""}
                           onChange={(event) => setAdditionalFields((current) => ({ ...current, [field.fieldname]: event.target.value }))}
@@ -1167,6 +1191,7 @@ function CheckoutDialogContent({
                       ) : field.fieldtype === "Link" ? (
                         <div className="relative">
                           <input
+                            {...validation}
                             aria-label={field.label}
                             value={additionalFields[field.fieldname] || ""}
                             onFocus={() => {
@@ -1209,6 +1234,7 @@ function CheckoutDialogContent({
                         </div>
                       ) : (
                         <input
+                          {...validation}
                           aria-label={field.label}
                           type={field.fieldtype === "Date" ? "date" : field.fieldtype === "Check" ? "checkbox" : "text"}
                           value={field.fieldtype === "Check" ? undefined : additionalFields[field.fieldname] || ""}
@@ -1219,8 +1245,9 @@ function CheckoutDialogContent({
                         />
                       )}
                       {field.help_text ? <span className="mt-1 block text-xs text-on-surface-variant">{field.help_text}</span> : null}
+                      {invalid && <span id={errorId} role="alert" className="mt-1 block text-xs text-error">{field.label} is required.</span>}
                     </label>
-                  ))}
+                  );})}
                 </div>
               ) : null}
               </CheckoutSection>)}
@@ -1230,7 +1257,7 @@ function CheckoutDialogContent({
                   {activeWorkflow?.transitions?.length ? " · Actions available after checkout" : ""}
                 </div>
               ) : null}
-              {customerAddressesLoading || customerAddresses?.length ? (
+              {(showShippingAddress ?? (customerAddressesLoading || Boolean(customerAddresses?.length))) ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
                   <MobileFieldLabel className="block text-sm font-medium text-on-surface" label={<> Shipping address </>}>
                   <select
@@ -1243,6 +1270,8 @@ function CheckoutDialogContent({
                       }}
                       className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
                     >
+                      <option value="">{customerAddressesLoading ? "Loading addresses…" : customerAddresses?.length ? "Select an address" : "No saved addresses"}</option>
+                      {shippingAddressName && !customerAddresses?.some(address => address.name === shippingAddressName) && <option value={shippingAddressName}>{shippingAddressName}</option>}
                       {customerAddresses?.map((address) => (
                         <option key={address.name} value={address.name}>
                           {address.address_title || address.name}
@@ -1887,6 +1916,8 @@ export function GatewayPaymentDialog({
   const pendingGateway = isPendingGatewayLink(gatewayLink);
   const blocking = Boolean(busy) || pendingGateway;
   const validAmount = amountMinor > 0 && amountMinor <= maxMinor;
+  const [gatewayAttempted, setGatewayAttempted] = useState(false);
+  const gatewayPhoneInput = useRef<HTMLInputElement>(null);
   const [showManualCheck, setShowManualCheck] = useState(false);
   const c2bSearchReady = c2bQuery.trim().length >= 3;
   const selectedC2bName =
@@ -1922,10 +1953,12 @@ export function GatewayPaymentDialog({
               <GatewayMethodTabs value={activeTab} onChange={setActiveTab} />
               <MobileFieldLabel className="block text-sm font-medium" label={<> Amount {currency ? `(${currency})` : ""} </>}>
               <input aria-label={`${mode.mode_of_payment} gateway amount`} inputMode="decimal" value={inputAmount}
+                  aria-invalid={!validAmount}
+                  aria-describedby={!validAmount ? "checkout-gateway-amount-error" : undefined}
                   className={gatewayInputClass}
                   onChange={event => onAmountChange(event.target.value)} />
               </MobileFieldLabel>
-              {!validAmount && <p role="alert" className="text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>}
+              {!validAmount && <p id="checkout-gateway-amount-error" role="alert" className="text-sm text-error">Enter an amount above zero and no more than {formatCurrency(maxMinor / scale, currency, precision)}.</p>}
               {gatewayLink && <div role="status" className="space-y-1 text-sm">
                 <p className={gatewayLink.status === "Failed" ? "font-semibold text-error" : "font-semibold text-on-surface"}>
                   {gatewayLink.status === "Failed" ? "Payment failed" : gatewayLink.status === "Expired" ? "Confirmation expired" : `Payment status: ${gatewayLink.status}`}
@@ -1935,10 +1968,19 @@ export function GatewayPaymentDialog({
               {activeTab === "stk" ? <GatewayInteractionPanel>
                 <MobileFieldLabel className="block text-sm font-medium" label={<> Customer phone number </>}>
                 <input aria-label={`${mode.mode_of_payment} phone number`} inputMode="tel" placeholder="Phone number" value={phone}
+                    ref={gatewayPhoneInput}
+                    aria-invalid={gatewayAttempted && !phone.trim()}
+                    aria-describedby={gatewayAttempted && !phone.trim() ? "checkout-gateway-phone-error" : undefined}
                     onChange={event => onPhoneChange(event.target.value)}
-                    className={gatewayInputClass} />
+                    className={gatewayInputClass + " aria-invalid:border-error"} />
                 </MobileFieldLabel>
-                <Button className="w-full" disabled={!validAmount} onClick={onInitiateStk}>Send payment request</Button>
+                {gatewayAttempted && !phone.trim() ? <p id="checkout-gateway-phone-error" role="alert" className="text-sm text-error">Enter the customer phone number.</p> : null}
+                <Button className="w-full" disabled={!validAmount} onClick={() => {
+                  if (blocking || paid || !validAmount) return;
+                  setGatewayAttempted(true);
+                  if (!phone.trim()) { gatewayPhoneInput.current?.focus(); return; }
+                  onInitiateStk();
+                }}>Send payment request</Button>
               </GatewayInteractionPanel> : <GatewayInteractionPanel>
                 <MobileFieldLabel className="block text-sm font-medium" label={<> Reference, name or phone </>}>
                 <input aria-label={`${mode.mode_of_payment} C2B search`} placeholder="Search payments" value={c2bQuery}

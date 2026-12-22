@@ -50,12 +50,15 @@ export function CancelOrderItems({
   );
   const [values, setValues] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState(saved.error);
   const [open, setOpen] = useState(false);
   const [pin, setPin] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const load = async () => {
+    setAttempted(false);
     setOpen(true);
     if (pending || saved.error) return;
     setBusy(true);
@@ -169,12 +172,15 @@ export function CancelOrderItems({
           Boolean(saved.error) ||
           !quote ||
           (!pending &&
-            (invalid || !Object.keys(selected).length || !reason.trim()))
+            (invalid || !Object.keys(selected).length))
         }
         onCancel={() => {
           if (!busy) setOpen(false);
         }}
         onConfirm={() => {
+          if (busy || saved.error || !quote) return;
+          setAttempted(true);
+          if (!pending && !reason.trim()) { reasonInput.current?.focus(); return; }
           if ((pending?.quote || quote)?.requires_manager_pin) setPin(true);
           else void submit();
         }}
@@ -216,7 +222,9 @@ export function CancelOrderItems({
                 max={line.max_cancel_qty}
                 step="any"
                 aria-label={`${line.item_name} quantity to cancel`}
-                className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2"
+                className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2 aria-invalid:border-error"
+                aria-invalid={!pending && (values[line.line_id] < 0 || values[line.line_id] > line.max_cancel_qty || (line.line_id in values && !Number.isFinite(values[line.line_id]))) || undefined}
+                aria-describedby={!pending && (values[line.line_id] < 0 || values[line.line_id] > line.max_cancel_qty || (line.line_id in values && !Number.isFinite(values[line.line_id]))) ? `cancel-${line.line_id}-error` : undefined}
                 disabled={busy || Boolean(pending) || line.max_cancel_qty <= 0}
                 value={
                   pending?.command.quantities[line.line_id] ||
@@ -230,18 +238,23 @@ export function CancelOrderItems({
                   })
                 }
               />
+              {!pending && (values[line.line_id] < 0 || values[line.line_id] > line.max_cancel_qty || (line.line_id in values && !Number.isFinite(values[line.line_id]))) && <span id={`cancel-${line.line_id}-error`} role="alert" className="text-xs text-error">Enter a quantity from 0 to {line.max_cancel_qty}.</span>}
             </label>
           ))}
           {!pending ? (
             <label className="block text-sm">
               Reason
               <textarea
+                ref={reasonInput}
+                aria-invalid={attempted && !reason.trim() || undefined}
+                aria-describedby={attempted && !reason.trim() ? "cancellation-reason-error" : undefined}
                 maxLength={500}
                 disabled={busy}
-                className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+                className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
               />
+              {attempted && !reason.trim() && <span id="cancellation-reason-error" role="alert" className="text-xs text-error">Enter a reason for cancellation.</span>}
             </label>
           ) : null}
         </div>

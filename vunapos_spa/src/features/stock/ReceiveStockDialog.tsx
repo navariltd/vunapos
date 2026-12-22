@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CartLineSummary } from "../pos/components/CartLineSummary";
 import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
 import { Button } from "../../components/ui/Button";
@@ -41,6 +41,7 @@ export function ReceiveStockDialog({
   );
   const [key] = useState(() => newRequestDraft().key);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const states = rows.map((row) => receiptLineState(row, selection[row.name]));
   const accepted = states.filter((row) => row.stock > 0).length;
   const invalid = !accepted || states.some((row) => row.error);
@@ -56,6 +57,7 @@ export function ReceiveStockDialog({
       ...current,
       [name]: { ...current[name], ...change },
     }));
+    setSelectionError("");
   };
 
   const save = () => onReceive(rows.map((row,index)=>({
@@ -94,7 +96,19 @@ export function ReceiveStockDialog({
       if(matches.length===1){restore(matches[0].name);setSelectionError("");}
       else setSelectionError(matches.length?"Multiple transfer lines match. Select the intended item.":"No transferred item matches this code or serial.");
     }} onCancel={()=>{if(confirmed){setSelection(structuredClone(confirmed.selection));setRemoved({...confirmed.removed});setSelectionError("");setReview(true);}else onClose();}} disabled={busy} onConfirm={()=>{
-      if(invalid){setSelectionError("Check accepted quantities and batch/serial allocations before confirming.");return;}
+      if(invalid){
+        const index=states.findIndex((state,i)=>!!state.error && !removed[rows[i].name]);
+        if(index>=0){
+          const name=rows[index].name;
+          setExpanded(current=>({...current,[name]:true}));
+          requestAnimationFrame(()=>{
+            const line=lineRefs.current[name];
+            line?.scrollIntoView?.({block:"center"});
+            line?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
+          });
+        }else setSelectionError("Select at least one item to receive.");
+        return;
+      }
       setConfirmed({selection:structuredClone(selection),removed:{...removed}});setSelectionError("");setReview(true);
     }}>
                 {rows.map((row, index) => {
@@ -104,10 +118,12 @@ export function ReceiveStockDialog({
               return (
                 <div
                   key={row.name}
+                  ref={element=>{lineRefs.current[row.name]=element;}}
                   className="border-b border-outline-variant last:border-b-0"
                 >
                   <CartLineSummary
                     lineId={row.name}
+                    quantityErrorId={state.error ? `receive-error-${index}` : undefined}
                     item={{row_name:row.name,item_code:row.item_code,item_name:row.item_name,qty:Number(choice.qty),uom:choice.uom,rate:0,amount:0}}
                     disabled={busy}
                     expanded={!!expanded[row.name] || !!state.error}
@@ -217,7 +233,9 @@ export function ReceiveStockDialog({
                                       )
                                     }
                                     aria-label={`Accepted quantity from batch ${part.batch_no}`}
-                                    className="h-touch w-28 rounded-md border border-outline-variant bg-surface px-3 text-right"
+                                    aria-invalid={!!state.error}
+                                    aria-describedby={state.error ? `receive-error-${index}` : undefined}
+                                    className={`h-touch w-28 rounded-md border ${state.error ? "border-error" : "border-outline-variant"} bg-surface px-3 text-right`}
                                   />
                                 </span>
                               )}

@@ -166,7 +166,7 @@ export function ShiftMoneyInput({
 }) {
   return (
     <label
-      className={`flex h-11 max-w-full items-center gap-1 rounded-md border border-outline-variant bg-surface px-2 focus-within:outline-2 focus-within:outline-primary max-sm:focus-within:-outline-offset-2 ${fill ? "w-full" : "w-36"}`}
+      className={`flex h-11 max-w-full items-center gap-1 rounded-md border border-outline-variant bg-surface px-2 focus-within:outline-2 focus-within:outline-primary max-sm:focus-within:-outline-offset-2 ${fill ? "w-full" : "w-36"} ${props["aria-invalid"] === true ? "!border-error focus-within:!outline-error" : ""}`}
     >
       <span aria-hidden="true" className="text-xs text-on-surface-variant">
         {currency}

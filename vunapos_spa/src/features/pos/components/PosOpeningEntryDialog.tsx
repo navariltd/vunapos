@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
@@ -67,6 +67,12 @@ export function OpeningShiftForm({
 }) {
   const [step, setStep] = useState<"form" | "creating" | "success">("form");
   const [error, setError] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const fields = useRef<HTMLDivElement>(null);
+  const invalidAmount = (mode: string) => {
+    const value = Number(openingAmounts[mode] || 0);
+    return !Number.isFinite(value) || value < 0;
+  };
   const [openingAmounts, setOpeningAmounts] = useState<Record<string, string>>(
     {},
   );
@@ -81,6 +87,7 @@ export function OpeningShiftForm({
   );
 
   async function handleProfileChange(profile: string) {
+    setAttempted(false);
     setOpeningAmounts({});
     setError("");
     try {
@@ -95,6 +102,16 @@ export function OpeningShiftForm({
   }
 
   async function handleCreate() {
+    if (step !== "form" || profileSwitching) return;
+    setAttempted(true);
+    if (paymentMethods.some(method => invalidAmount(method.mode_of_payment))) {
+      requestAnimationFrame(() => {
+        const first = fields.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        first?.scrollIntoView?.({block:"center"});
+        first?.focus();
+      });
+      return;
+    }
     if (!profileReady) {
       setError(
         "The selected POS Profile could not be loaded. Select it again or choose another profile.",
@@ -159,7 +176,7 @@ export function OpeningShiftForm({
         }
       >
         {step === "form" ? (
-          <div className="space-y-5">
+          <div ref={fields} className="space-y-5">
             {profiles.length > 1 ? (
               <ShiftProfileField controlId="opening-pos-profile" value={posProfile}>
                 <SearchSelect
@@ -208,6 +225,8 @@ export function OpeningShiftForm({
                         fill
                         currency={currency}
                         aria-label={method.mode_of_payment + " opening balance"}
+                        aria-invalid={attempted && invalidAmount(method.mode_of_payment) || undefined}
+                        aria-describedby={attempted && invalidAmount(method.mode_of_payment) ? `opening-${encodeURIComponent(method.mode_of_payment)}-error` : undefined}
                         type="number"
                         min="0"
                         placeholder="0.00"
@@ -219,6 +238,7 @@ export function OpeningShiftForm({
                           }))
                         }
                       />
+                      {attempted && invalidAmount(method.mode_of_payment) && <p id={`opening-${encodeURIComponent(method.mode_of_payment)}-error`} role="alert" className="text-xs text-error">Enter a valid opening balance of zero or more.</p>}
                     </ShiftBalanceCard>
                   ))
                 ) : (

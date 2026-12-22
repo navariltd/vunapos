@@ -3,7 +3,7 @@ from erpnext.accounts.utils import get_currency_precision
 from frappe.utils import cint
 
 from vunapos.dto.customer import customer_to_dict
-from vunapos.services.checkout_field_service import get_global_checkout_fields
+from vunapos.services.checkout_field_service import get_global_checkout_fields, shipping_address_requirements
 from vunapos.services.checkout_queue_service import get_queue_limits
 from vunapos.services.customer_group_service import profile_customer_groups
 from vunapos.services.item_group_service import retail_item_groups
@@ -194,6 +194,9 @@ def profile_to_dict(profile, invoice_mode):
 		"invoice_mode": invoice_mode,
 		"background_submission": queue,
 		"checkout_fields": get_global_checkout_fields(profile),
+		"show_shipping_address": profile.get("vunapos_show_shipping_address") is None
+		or bool(cint(profile.get("vunapos_show_shipping_address"))),
+		"shipping_address_required": shipping_address_requirements(profile),
 		"workflow": get_pos_workflow_metadata(profile),
 		"restaurant": _restaurant_settings(profile) if pos_mode == "Restaurant" else None,
 	}

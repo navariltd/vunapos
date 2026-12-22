@@ -360,6 +360,25 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			reference_date="2026-09-08",
 		)
 
+	def test_checkout_defaults_to_customer_primary_address(self):
+		profile = ensure_test_pos_profile()
+		customer = ensure_test_customer()
+		address = ensure_test_shipping_address(customer)
+		frappe.db.set_value("Customer", customer, "customer_primary_address", address)
+		response = create_and_submit_invoice(
+			pos_profile=profile,
+			customer=customer,
+			items=[{"item_code": ensure_test_item(), "qty": 1}],
+			payments=[{"mode_of_payment": "Cash", "amount": 100}],
+			idempotency_key="primary-address-checkout-key",
+		)
+		self.assertTrue(response["ok"], response)
+		self.assertEqual(response["data"]["shipping_address_name"], address)
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", response["data"]["name"], "shipping_address_name"),
+			address,
+		)
+
 	def test_checkout_persists_customer_shipping_address(self):
 		profile = ensure_test_pos_profile()
 		customer = ensure_test_customer()

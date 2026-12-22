@@ -28,6 +28,7 @@ from vunapos.services.batch_service import (
 from vunapos.services.checkout_field_service import (
 	apply_checkout_field_values,
 	get_global_checkout_fields,
+	shipping_address_requirements,
 )
 from vunapos.services.checkout_queue_service import (
 	QUEUE_STATUS_PROCESSING,
@@ -37,7 +38,7 @@ from vunapos.services.checkout_queue_service import (
 	get_queue_limits,
 )
 from vunapos.services.customer_group_service import validate_retail_customer_group
-from vunapos.services.customer_service import validate_customer_address
+from vunapos.services.customer_service import get_customer_addresses, validate_customer_address
 from vunapos.services.gateway_payment_service import (
 	consume_gateway_payment_links,
 	gateway_payment_metadata,
@@ -485,10 +486,24 @@ def _apply_checkout_tax_id(doc, tax_id=None, *, persist=False):
 
 def _apply_shipping_address(doc, shipping_address_name=None, *, persist=False):
 	"""Validate and apply a customer-linked shipping address to a transaction."""
-	address_name = cstr(shipping_address_name or "").strip()
+	address_name = cstr(shipping_address_name or doc.get("shipping_address_name") or "").strip()
+	profile_name = doc.get("pos_profile") or doc.get("vunapos_pos_profile")
+	if not address_name and doc.get("customer"):
+		try:
+			addresses = get_customer_addresses(profile_name, doc.get("customer"))
+		except frappe.PermissionError:
+			# Do not disclose restricted addresses or break optional-address sales.
+			addresses = []
+		address_name = next((row["name"] for row in addresses if row.get("is_default")), "")
 	if not address_name:
+		profile = resolve_pos_profile(profile_name)
+		if shipping_address_requirements(profile).get(doc.doctype):
+			frappe.throw(
+				_(
+					"This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one."
+				)
+			)
 		return doc
-	profile_name = doc.get("pos_profile")
 	validate_customer_address(
 		pos_profile=profile_name,
 		customer=doc.get("customer"),

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { useActionValidation } from "../../../components/ui/useActionValidation";
 import {
   unwrapVunaResponse,
   VunaApiError,
@@ -52,6 +53,7 @@ export function RecordWaste({
   const load = async () => {
     setOpen(true);
     if (pending || saved.error) return;
+    resetValidation();
     setBusy(true);
     setError("");
     setQuote(null);
@@ -71,14 +73,18 @@ export function RecordWaste({
   const selected = Object.fromEntries(
     Object.entries(values).filter(([, qty]) => qty > 0)
   );
-  const invalid = Object.entries(values).some(
-    ([line, qty]) =>
-      !Number.isFinite(qty) ||
-      qty < 0 ||
-      qty > (quote?.lines.find((row) => row.line_id === line)?.max_qty || 0)
-  );
+  const { container: validationContainer, field, message, validate, reset: resetValidation } = useActionValidation(pending ? {} : {
+    selection: Object.keys(selected).length ? "" : "Enter at least one eligible portion.",
+    ...Object.fromEntries((quote?.lines ?? []).map(line => {
+      const qty = values[line.line_id] ?? 0;
+      return [line.line_id, !Number.isFinite(qty) || qty < 0 || qty > line.max_qty ? `Enter a quantity from 0 to ${line.max_qty} ${line.uom}.` : ""];
+    })),
+
+    reason: reason.trim() ? "" : "Enter a reason.",
+  });
   const submit = async () => {
-    if (running.current || !quote || saved.error) return;
+    if (running.current || busy || !quote || saved.error) return;
+    if (!pending && !validate()) return;
     running.current = true;
     setBusy(true);
     setError("");
@@ -150,16 +156,15 @@ export function RecordWaste({
         confirmDisabled={
           busy ||
           Boolean(saved.error) ||
-          !quote ||
-          (!pending &&
-            (invalid || !Object.keys(selected).length || !reason.trim()))
+          !quote
         }
         onCancel={() => {
           if (!busy) setOpen(false);
         }}
         onConfirm={() => void submit()}
       >
-        <div className="max-h-[45dvh] space-y-3 overflow-y-auto overscroll-contain pr-1">
+        <div ref={validationContainer} className="max-h-[45dvh] space-y-3 overflow-y-auto overscroll-contain pr-1">
+          <div tabIndex={-1} {...field("selection")}>{message("selection")}</div>
           {error ? (
             <p role="alert" className="text-sm text-error">
               {error}
@@ -207,13 +212,14 @@ export function RecordWaste({
                 ) : null}
               </span>
               <input
+                {...field(line.line_id)}
                 type="number"
                 inputMode="decimal"
                 min={0}
                 max={line.max_qty}
                 step="any"
                 aria-label={`${line.item_name} waste quantity`}
-                className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2"
+                className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2 aria-invalid:border-error"
                 value={
                   pending?.command.quantities[line.line_id] ||
                   values[line.line_id] ||
@@ -227,17 +233,20 @@ export function RecordWaste({
                   })
                 }
               />
+              {message(line.line_id)}
             </label>
           ))}
           <label className="block text-sm">
             Waste reason
             <textarea
+              {...field("reason")}
               maxLength={500}
               value={pending?.command.reason || reason}
               disabled={busy || Boolean(pending)}
               onChange={(event) => setReason(event.target.value)}
-              className="mt-1 block min-h-20 w-full rounded-md border border-outline-variant bg-surface p-2"
+              className="mt-1 block min-h-20 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             />
+            {message("reason")}
           </label>
         </div>
       </ConfirmDialog>

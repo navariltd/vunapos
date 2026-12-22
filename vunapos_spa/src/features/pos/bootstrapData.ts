@@ -65,6 +65,8 @@ export function toBootstrapData(
     retail_receipt_printer: profile.retail_receipt_printer,
     invoice_mode: profile.invoice_mode,
     checkout_fields: profile.checkout_fields,
+    show_shipping_address: profile.show_shipping_address,
+    shipping_address_required: profile.shipping_address_required,
     workflow: profile.workflow,
     restaurant: profile.restaurant,
     can_take_payment: profile.can_take_payment,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { inspectionInputErrors, inspectionCriteriaErrors } from "./inspectionValidation";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -126,13 +127,23 @@ export function InspectionFields({
   onChange,
   context,
   onTemplate,
+  attempted = false,
 }: {
   inspection: Inspection;
   disabled: boolean;
   onChange: (value: Inspection) => void;
   context?: InspectionContext;
   onTemplate?: (template: string) => void;
+  attempted?: boolean;
 }) {
+  const errors = inspectionInputErrors(inspection);
+  const fields = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!attempted) return;
+    const first = fields.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    first?.scrollIntoView?.({ block: "center" });
+    first?.focus();
+  }, [attempted]);
   const updateReading = (
     index: number,
     change: Partial<Inspection["readings"][number]>
@@ -145,7 +156,7 @@ export function InspectionFields({
       ),
     });
   return (
-    <div className="space-y-5">
+    <div ref={fields} className="space-y-5">
       {context ? (
         <div className="max-w-lg space-y-1 text-sm font-medium">
           <span>Quality Inspection Template</span>
@@ -169,9 +180,10 @@ export function InspectionFields({
         </p>
       ) : null}
       <label className="block max-w-xs text-sm font-medium">
-        Sample size
+        Sample size *
         <input
-          className={`${inputStyle} mt-1`}
+          className={`${inputStyle} mt-1 ${attempted && errors.sample ? "!border-error" : ""}`}
+          aria-invalid={attempted && !!errors.sample}
           type="number"
           min="0"
           step="any"
@@ -182,6 +194,7 @@ export function InspectionFields({
             onChange({ ...inspection, sample_size: Number(event.target.value) })
           }
         />
+        {attempted && errors.sample && <span role="alert" className="block text-xs text-error">{errors.sample}</span>}
       </label>
       <label className="flex items-center gap-2 text-sm font-medium">
         <input
@@ -200,6 +213,8 @@ export function InspectionFields({
         Manual Inspection
       </label>
       <InspectionReadingsTable
+        errors={attempted ? errors.readings : []}
+        criteriaErrors={attempted ? inspectionCriteriaErrors(inspection.readings) : []}
         readings={inspection.readings}
         context={context}
         canCreate={Boolean(inspection.can_create_parameter)}
@@ -304,6 +319,7 @@ export function QualityInspectionDialog({
   );
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [error, setError] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -411,6 +427,9 @@ export function QualityInspectionDialog({
   };
   const persist = async (submit = false, action?: string) => {
     if (!inspection || !online || running.current) return;
+    setAttempted(true);
+    const fields = inspectionInputErrors(inspection);
+    if (!action && (fields.sample || fields.readings.some(Boolean) || inspectionCriteriaErrors(inspection.readings).some(row => Object.keys(row).length))) return;
     if ((submit || action) && (dirty || !inspection.name)) {
       setConfirm(null);
       setError(
@@ -559,6 +578,7 @@ export function QualityInspectionDialog({
           ) : null}
           {inspection ? (
             <InspectionFields
+              attempted={attempted}
               inspection={inspection}
               context={{
                 pos_profile: profile,

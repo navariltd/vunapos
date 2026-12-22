@@ -609,11 +609,19 @@ def custom_field_definitions():
 				"insert_after": "vunapos_add_customer_addresses",
 			},
 			{
+				"fieldname": "vunapos_show_shipping_address",
+				"label": "Show Shipping Address",
+				"fieldtype": "Check",
+				"default": "1",
+				"insert_after": "vunapos_manage_customer_addresses",
+				"description": "Allow selecting a customer address in POS. When hidden, use the customer's primary address unless the draft already has an address.",
+			},
+			{
 				# Defined in custom/pos_profile.json; re-anchored after the customer
 				# defaults so they stay in the first operations column.
 				"fieldname": "vunapos_operations_column_break",
 				"fieldtype": "Column Break",
-				"insert_after": "vunapos_manage_customer_addresses",
+				"insert_after": "vunapos_show_shipping_address",
 			},
 			{
 				"fieldname": "vunapos_home_screen_section",

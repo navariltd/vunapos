@@ -6,6 +6,24 @@ SUPPORTED_TRANSACTION_DOCTYPES = {"Sales Invoice", "POS Invoice", "Sales Order"}
 DISALLOWED_FIELD_TYPES = {"Section Break", "Column Break", "Tab Break", "HTML", "Button"}
 
 
+def shipping_address_requirements(profile=None):
+	"""Expose address requirements without coupling them to selector visibility."""
+	configured = get_global_checkout_fields(profile)
+	result = {}
+	for doctype in sorted(SUPPORTED_TRANSACTION_DOCTYPES):
+		meta = frappe.get_meta(doctype)
+		result[doctype] = any(
+			bool(meta.get_field(name) and meta.get_field(name).reqd)
+			for name in ("shipping_address_name", "shipping_address")
+		) or any(
+			row["doctype"] == doctype
+			and row["fieldname"] in ("shipping_address_name", "shipping_address")
+			and row["required"]
+			for row in configured
+		)
+	return result
+
+
 def _field_definition(row, doctype, fieldname, required=None, label=None):
 	meta = frappe.get_meta(doctype)
 	field = meta.get_field(fieldname)

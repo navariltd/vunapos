@@ -9,6 +9,7 @@ type Props = {
   expanded?: boolean;
   disabled?: boolean;
   quantityLocked?: boolean;
+  quantityErrorId?: string;
   lastAdded?: boolean;
   unitPicker?: ReactNode;
   currency?: string;
@@ -26,6 +27,7 @@ export function CartLineSummary({
   currency,
   financials,
   quantityLocked,
+  quantityErrorId,
   lastAdded,
   unitPicker,
   onToggle,
@@ -152,8 +154,10 @@ export function CartLineSummary({
             aria-keyshortcuts={lastAdded && !quantityLocked && !itemDisabled ? "F4" : undefined}
             title={lastAdded && !quantityLocked && !itemDisabled ? "F4: Edit quantity · Enter: Apply · Esc: Cancel" : undefined}
             aria-label={`${item.item_name} quantity`}
+            aria-invalid={quantityErrorId ? true : undefined}
+            aria-describedby={quantityErrorId}
             className="h-11 w-9 appearance-none tabular-nums border-x border-outline-variant bg-surface px-1 text-center text-sm font-semibold outline-none focus:border-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-            style={{ width: `${Math.max(3.5, Math.min(10, quantity.length + 2))}ch` }}
+            style={{ width: `${Math.max(3.5, Math.min(10, quantity.length + 2))}ch`, ...(quantityErrorId ? {borderColor:"var(--color-error)"} : {}) }}
             disabled={itemDisabled || quantityLocked}
             inputMode="decimal"
             min="0.000001"

@@ -71,9 +71,14 @@ export function StockMenu({ label = "More actions", primary, disabled, children 
       disabled={disabled} onClick={() => setOpen(!open)}>
       {primary ? <>{label}<ChevronDown className="ml-2 size-4" /></> : <MoreHorizontal className="size-5" />}
     </Button>
-    {open && !disabled && <div ref={menu} role="menu" aria-label={label}
-      className="fixed z-50 overflow-y-auto overscroll-contain rounded-lg border border-outline-variant bg-surface shadow-md"
-      onClick={() => setOpen(false)}>{children}</div>}
+    {open && !disabled && <>
+      {primary && <button type="button" aria-label="Close actions menu" tabIndex={-1}
+        className="fixed inset-0 z-40 cursor-default bg-scrim/40"
+        onClick={() => { setOpen(false); root.current?.querySelector("button")?.focus(); }} />}
+      <div ref={menu} role="menu" aria-label={label}
+        className="fixed z-50 overflow-y-auto overscroll-contain rounded-xl border border-outline-variant bg-surface-container-high p-1 shadow-lg"
+        onClick={() => setOpen(false)}>{children}</div>
+    </>}
   </div>;
 }
 

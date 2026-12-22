@@ -18,6 +18,8 @@ export function InspectionReadingsTable({
   onRemove,
   context,
   canCreate = false,
+  errors = [],
+  criteriaErrors = [],
 }: {
   readings: Reading[];
   disabled: boolean;
@@ -25,12 +27,15 @@ export function InspectionReadingsTable({
   onRemove: (index: number) => void;
   context?: InspectionContext;
   canCreate?: boolean;
+  errors?: string[];
+  criteriaErrors?: Partial<Record<"specification" | "min_value" | "max_value" | "value", string>>[];
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const readingInput = (row: Reading, index: number, number: number) => (
-    <input
+    <span className="block"><input
       aria-label={`${row.specification}: Reading ${number + 1}`}
-      className={cellInput}
+      className={cellInput + (errors[index] && number === 0 ? " !border-error" : "")}
+      aria-invalid={!!errors[index] && number === 0}
       disabled={disabled}
       value={row.values[number] || ""}
       onChange={(event) =>
@@ -41,7 +46,7 @@ export function InspectionReadingsTable({
           status: "Rejected",
         })
       }
-    />
+    />{number === 0 && errors[index] && <span role="alert" className="block text-xs text-error">{errors[index]}</span>}</span>
   );
   const limitInput = (
     row: Reading,
@@ -49,13 +54,14 @@ export function InspectionReadingsTable({
     field: "min_value" | "max_value"
   ) =>
     row.additional && !disabled ? (
-      <input
+      <span><input
         aria-label={`${row.specification}: ${
           field === "min_value" ? "Minimum" : "Maximum"
         } value`}
         type="number"
         step="any"
-        className={cellInput}
+        className={cellInput + (criteriaErrors[index]?.[field] ? " !border-error" : "")}
+        aria-invalid={!!criteriaErrors[index]?.[field]}
         value={Number.isFinite(row[field]) ? row[field] : ""}
         onChange={(event) =>
           onChange(index, {
@@ -64,7 +70,7 @@ export function InspectionReadingsTable({
             status: "Rejected",
           })
         }
-      />
+      />{criteriaErrors[index]?.[field] && <span role="alert" className="block text-xs text-error">{criteriaErrors[index]?.[field]}</span>}</span>
     ) : (
       <span className="tabular-nums">{row[field]}</span>
     );
@@ -120,7 +126,7 @@ export function InspectionReadingsTable({
                 row.client_id ||
                 row.specification ||
                 `row-${index}`;
-              const open = expanded === key;
+              const open = expanded === key || !!criteriaErrors[index]?.value;
               const editable = Boolean(row.additional && !disabled);
               const range = Boolean(row.numeric && !row.formula_based_criteria);
               return (
@@ -130,6 +136,7 @@ export function InspectionReadingsTable({
                     <th scope="row" className="break-words p-2 font-medium">
                       {row.additional && context ? (
                         <InspectionParameterCell
+                          validationError={criteriaErrors[index]?.specification}
                           context={context}
                           value={row.specification}
                           canCreate={canCreate}
@@ -176,9 +183,10 @@ export function InspectionReadingsTable({
                     </td>
                     <td className="p-2">
                       {!row.numeric ? (
-                        <input
+                        <span className="block"><input
                           aria-label={`${row.specification}: Reading Value`}
-                          className={cellInput}
+                          className={cellInput + (errors[index] ? " !border-error" : "")}
+                          aria-invalid={!!errors[index]}
                           disabled={disabled}
                           value={row.reading_value || ""}
                           onChange={(event) =>
@@ -187,7 +195,7 @@ export function InspectionReadingsTable({
                               status: "Rejected",
                             })
                           }
-                        />
+                        />{errors[index] && <span role="alert" className="block text-xs text-error">{errors[index]}</span>}</span>
                       ) : (
                         "—"
                       )}
@@ -273,7 +281,8 @@ export function InspectionReadingsTable({
                           <label className="block max-w-sm text-sm">
                             Acceptance Criteria Value
                             <input
-                              className={`${cellInput} mt-1`}
+                              className={`${cellInput} mt-1 ${criteriaErrors[index]?.value ? "!border-error" : ""}`}
+                              aria-invalid={!!criteriaErrors[index]?.value}
                               value={row.value || ""}
                               disabled={!editable}
                               onChange={(event) =>
@@ -283,6 +292,7 @@ export function InspectionReadingsTable({
                                 })
                               }
                             />
+                            {criteriaErrors[index]?.value && <span role="alert" className="block text-xs text-error">{criteriaErrors[index]?.value}</span>}
                           </label>
                         ) : null}
                         {row.numeric ? (

@@ -114,6 +114,18 @@ describe("PaymentsPage tab selection", () => {
     expect(amount.className).toContain("text-right");
     expect(amount.closest("label")?.className).toContain("h-11");
   });
+  it("identifies missing bank reference fields without sending a payment", async () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 1; });
+    act(() => root.render(<PaymentsPage allowReceive allowReconciliation={false} allowHistory={false}
+      paymentModes={[{ mode_of_payment: "Bank", requires_reference: true }]} isOnline />));
+    act(() => container.querySelector<HTMLInputElement>('[aria-label="Select customer"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    const receive = container.querySelector<HTMLButtonElement>('[data-testid="receive-payment-footer"] button')!;
+    await act(() => receive.click());
+    expect(container.querySelector('[aria-label="Amount to receive"]')?.getAttribute("aria-invalid")).toBe("true");
+    expect(container.textContent).toContain("Enter the payment reference number.");
+    expect(postCall).not.toHaveBeenCalled();
+  });
 
   it("keeps reconciliation navigation visible and customer controls shrinkable", () => {
     window.localStorage.setItem(STORAGE_KEY, "reconcile");

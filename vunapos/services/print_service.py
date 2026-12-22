@@ -1,4 +1,7 @@
+import base64
 import math
+import mimetypes
+from urllib.parse import urlsplit
 
 import frappe
 from frappe import _
@@ -51,6 +54,54 @@ def render_invoice(invoice_doctype, invoice_name, print_format=None):
 		"print_format": resolved_print_format,
 		"html": html,
 	}
+
+
+def thermal_receipt_pdf(invoice_doctype, invoice_name, print_format=None):
+	from bs4 import BeautifulSoup
+	from frappe.utils.pdf import get_pdf
+	from frappe.utils.pdf_generator.page import read_local_resource
+
+	receipt = render_invoice(invoice_doctype, invoice_name, print_format)
+	soup = BeautifulSoup(receipt["html"], "html.parser")
+	# The thermal renderer runs on the site. Resolve its own files locally so
+	# neither the renderer nor the handheld has to call back through the tunnel.
+	site_hosts = {urlsplit(frappe.utils.get_url()).hostname, frappe.local.site}
+	for tag in soup.find_all(["script", "link", "img"]):
+		if tag.name == "script":
+			tag.decompose()
+			continue
+		src = tag.get("href" if tag.name == "link" else "src") or ""
+		url = urlsplit(src)
+		if url.hostname and url.hostname not in site_hosts:
+			continue
+		if not url.path.startswith(("/assets/", "/files/", "/private/files/")):
+			continue
+		if tag.name == "link" and "stylesheet" not in tag.get("rel", []):
+			continue
+		if resource := read_local_resource(src):
+			content, mime = resource
+			if tag.name == "img":
+				tag["src"] = (
+					f"data:{mime or mimetypes.guess_type(url.path)[0] or 'application/octet-stream'};base64,{content}"
+				)
+			else:
+				style = soup.new_tag("style")
+				style.string = base64.b64decode(content).decode("utf-8")
+				tag.replace_with(style)
+	pdf = get_pdf(
+		str(soup),
+		{
+			"proxy": "http://0.0.0.0:0",
+			"page-size": "Custom",
+			"page-width": "80mm",
+			"page-height": "205mm",
+			"margin-top": "1mm",
+			"margin-bottom": "1mm",
+			"margin-left": "1mm",
+			"margin-right": "1mm",
+		},
+	)
+	return {"pdf": base64.b64encode(pdf).decode("ascii")}
 
 
 def render_kitchen_ticket(ticket, action=None, delivery=False):

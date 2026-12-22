@@ -68,6 +68,9 @@ export function SessionBill({
   const handoverCall = useFrappePostCall(vunaMethods.handoverSessionPayment);
   const [handover, setHandover] = useState<string | null>(null);
   const [handoverReason, setHandoverReason] = useState("");
+  const [handoverAttempted, setHandoverAttempted] = useState(false);
+  const handoverReasonRef = useRef<HTMLTextAreaElement>(null);
+  const handoverRunning = useRef(false);
   const toast = useUiFeedbackStore((s) => s.showToast);
   const markChanged = useOrderDraftStore((s) => s.markOrdersChanged);
   const [bill, setBill] = useState<SessionBillDTO | null>(null);
@@ -457,6 +460,7 @@ export function SessionBill({
                     variant="ghost"
                     onClick={() => {
                       setHandoverReason("");
+                      setHandoverAttempted(false);
                       setHandover(link.name);
                     }}
                   >
@@ -550,12 +554,15 @@ export function SessionBill({
         description="Assign this receipt to your current till and open shift. The original cashier and shift remain recorded. This does not charge the customer or refund money."
         confirmLabel="Approve handover"
         loading={busy}
-        confirmDisabled={busy || !handoverReason.trim()}
+        confirmDisabled={busy}
         onCancel={() => {
           if (!busy) setHandover(null);
         }}
         onConfirm={() => {
-          if (!handover || busy) return;
+          if (!handover || busy || handoverRunning.current) return;
+          setHandoverAttempted(true);
+          if (!handoverReason.trim()) { handoverReasonRef.current?.focus(); return; }
+          handoverRunning.current = true;
           setBusy(true);
           void handoverCall
             .call({
@@ -570,17 +577,22 @@ export function SessionBill({
               return open();
             })
             .catch(failed)
-            .finally(() => setBusy(false));
+            .finally(() => { handoverRunning.current = false; setBusy(false); });
         }}
       >
         <label className="block text-sm">
           Reason
           <textarea
-            className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+            ref={handoverReasonRef}
+            disabled={busy}
+            aria-invalid={handoverAttempted && !handoverReason.trim()}
+            aria-describedby={handoverAttempted && !handoverReason.trim() ? "handover-reason-error" : undefined}
+            className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             maxLength={500}
             value={handoverReason}
             onChange={(event) => setHandoverReason(event.target.value)}
           />
+          {handoverAttempted && !handoverReason.trim() ? <span id="handover-reason-error" role="alert" className="mt-1 block text-sm text-error">Enter a reason for the handover.</span> : null}
         </label>
       </ConfirmDialog>
       <CheckoutDialog
@@ -601,6 +613,8 @@ export function SessionBill({
           customer_name: session.customer_name,
         }}
         customerAddresses={addresses}
+        showShippingAddress={bootstrap?.show_shipping_address}
+        shippingAddressRequired={bootstrap?.shipping_address_required}
         shippingAddressName={shippingAddress}
         onShippingAddressChange={setShippingAddress}
         customerLoyalty={loyalty}

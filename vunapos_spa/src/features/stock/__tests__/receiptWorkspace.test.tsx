@@ -11,6 +11,36 @@ vi.mock("../StockItemWorkspace",()=>({
   StockSelectedItems:({rows}:{rows:{name:string}[]})=><div>{rows.map((row,i)=><p key={i}>{row.name}</p>)}</div>,
 }));
 
+it("reveals and focuses the receipt allocation error, then permits a corrected local confirmation",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("requestAnimationFrame",(callback:FrameRequestCallback)=>{callback(0);return 1;});
+  const scroll=vi.fn();
+  const original=HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView=scroll;
+  const host=document.body.appendChild(document.createElement("div")),root=createRoot(host),save=vi.fn();
+  const transfer={name:"OUT",warehouse:"Depot",items:[{name:"row",item_code:"MILK",item_name:"Milk",qty:10,uom:"Pc",stock_uom:"Pc",remaining_qty:10,tracking:[{batch_no:"A",qty:5},{batch_no:"B",qty:5}]}]} as StockEntryDetails;
+  try{
+    await act(()=>root.render(<ReceiveStockDialog transfer={transfer} busy={false} online error="" onClose={()=>{}} onReceive={save}/>));
+    await act(()=>host.querySelector<HTMLButtonElement>('[aria-label="Decrease Milk"]')!.click());
+    const confirm=()=>Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Confirm items")!;
+    await act(()=>confirm().click());
+    const quantity=host.querySelector<HTMLInputElement>('[aria-label="Milk quantity"]')!;
+    expect(quantity.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(quantity);
+    expect(scroll).toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    const batch=host.querySelector<HTMLInputElement>('[aria-label="Accepted quantity from batch B"]')!;
+    await act(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(batch,"4");
+      batch.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    expect(quantity.hasAttribute("aria-invalid")).toBe(false);
+    await act(()=>confirm().click());
+    expect(host.textContent).toContain("Receipt draft");
+    expect(save).not.toHaveBeenCalled();
+  }finally{await act(()=>root.unmount());host.remove();HTMLElement.prototype.scrollIntoView=original;vi.unstubAllGlobals();}
+});
+
 it("preselects transfer quantities, confirms locally and saves only from review",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const host=document.body.appendChild(document.createElement("div")),root=createRoot(host),save=vi.fn(),close=vi.fn();

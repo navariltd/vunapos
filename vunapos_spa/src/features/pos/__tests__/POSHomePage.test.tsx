@@ -15,6 +15,7 @@ import { useCartStore } from "../stores/cartStore";
 import type {
   BootstrapData,
   CustomerAddressDTO,
+  InvoiceDTO,
 } from "../types";
 
 const { apiCall, fetchAddresses, commits } = vi.hoisted(() => ({
@@ -289,6 +290,32 @@ describe("POSHomePage customer address isolation", () => {
       await request.promise;
     });
   }
+
+  it("preserves a restored draft address for the same customer", async () => {
+    const first = deferredAddresses();
+    const second = deferredAddresses();
+    fetchAddresses.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderPage();
+    selectCustomer("Customer-A");
+    await finishRequest(first, [address("Customer-A", "Primary")]);
+    act(() => useCartStore.setState({ invoice: {
+      name: "DRAFT-001", doctype: "Sales Invoice", docstatus: 0,
+      customer: "Customer-A", shipping_address_name: "Draft address",
+      items: [], totals: {},
+    } as InvoiceDTO }));
+    expect(latestCommit().shippingAddress).toBe("Draft address");
+    await finishRequest(second, [address("Customer-A", "Primary")]);
+    expect(latestCommit().shippingAddress).toBe("Draft address");
+  });
+
+  it("does not choose an arbitrary address when no primary address exists", async () => {
+    const request = deferredAddresses();
+    fetchAddresses.mockReturnValueOnce(request.promise);
+    renderPage();
+    selectCustomer("Customer-A");
+    await finishRequest(request, [{ customer: "Customer-A", name: "Other", is_default: false }]);
+    expect(latestCommit().shippingAddress).toBe("");
+  });
 
   it("clears the previous shipping selection before children commit for another customer", async () => {
     const first = deferredAddresses();

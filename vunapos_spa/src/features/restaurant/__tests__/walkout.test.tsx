@@ -85,6 +85,6 @@ describe("manager walkout control", () => {
     expect(html).toContain("75.00");
     expect(html).toContain("write off");
     expect(html).toContain("workflow approval");
-    expect(html).toContain('disabled=""');
+    expect(html).not.toContain('aria-invalid="true"');
   });
 });
