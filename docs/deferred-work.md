@@ -22,6 +22,23 @@ Deferring an item does not mean it has been implemented or scheduled.
 - Link related specifications instead of duplicating entire feature plans.
 - Keep completed entries and mark them completed with the relevant commit/PR.
 
+## DEF-034 — Emulator and device acceptance for validation feedback
+
+- **Status:** Deferred by user, 2026-12-22.
+- **Area:** Web/PWA, VunaPOS Android and VMS Sales Android form validation.
+- **Current behavior:** Inline validation work is being checked with automated
+  tests and type/lint checks; current changes have not received device visual
+  acceptance. See [validation audit](form-validation-audit.md).
+- **Reason:** Continue implementation now; start the emulator and review visual
+  and device behavior later.
+- **Intended outcome:** Verify readable errors, first-invalid focus/scroll,
+  keyboard avoidance, correction feedback and retained values across clients.
+- **Completion checks:** Review light/dark themes, small screens, font scaling,
+  accessibility announcements and keyboard-open layouts; check payment locks
+  and unchanged transaction safeguards. Record emulator/device evidence and
+  relevant commits before marking complete. Related tablet/rotation work is
+  tracked separately in DEF-033.
+
 ## DEF-001 — Separate kitchen preparation duties from manager access
 
 - **Status:** Deferred
