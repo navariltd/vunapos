@@ -302,18 +302,21 @@ export function POSHomePage({
   const [addressContext, setAddressContext] = useState<{
     customer: string | undefined;
     posProfile: string | undefined;
+    draft?: string;
   }>({ customer: undefined, posProfile: undefined });
+  const addressDraft = cartInvoice && !cartInvoice.is_local ? cartInvoice.name : undefined;
 
   // Reset before children render so a new customer/profile never sees stale
   // addresses or a shipping selection from the previous request.
   if (
     addressContext.customer !== activeCustomerName ||
-    addressContext.posProfile !== bootstrap.data?.pos_profile
+    addressContext.posProfile !== bootstrap.data?.pos_profile ||
+    addressContext.draft !== addressDraft
   ) {
-    setAddressContext({ customer: activeCustomerName, posProfile: bootstrap.data?.pos_profile });
+    setAddressContext({ customer: activeCustomerName, posProfile: bootstrap.data?.pos_profile, draft: addressDraft });
     setCustomerAddresses([]);
     setCustomerAddressesCustomer(null);
-    setShippingAddressName("");
+    setShippingAddressName(cartInvoice?.customer === activeCustomerName ? cartInvoice?.shipping_address_name || "" : "");
     setCustomerAddressesLoading(Boolean(activeCustomerName));
   }
 
@@ -329,10 +332,12 @@ export function POSHomePage({
         if (!cancelled) {
           setCustomerAddresses(addresses);
           setCustomerAddressesCustomer(activeCustomerName);
+          const draft = useCartStore.getState().invoice;
+          const draftAddress = draft?.customer === activeCustomerName ? draft.shipping_address_name : undefined;
           setShippingAddressName((current) =>
             addresses.some((address) => address.name === current)
               ? current
-              : addresses.find((address) => address.is_default)?.name || addresses[0]?.name || "",
+              : draftAddress || addresses.find((address) => address.is_default)?.name || "",
           );
         }
       })
@@ -348,7 +353,7 @@ export function POSHomePage({
     return () => {
       cancelled = true;
     };
-  }, [activeCustomerName, bootstrap.data?.pos_profile, customerAddressesCall.call]);
+  }, [activeCustomerName, addressDraft, bootstrap.data?.pos_profile, customerAddressesCall.call]);
 
   const handleRemoveItem = useCallback(
     (rowName: string) => {
@@ -794,6 +799,13 @@ export function POSHomePage({
     }
     const request = new AbortController();
     openingCheckout.current = request;
+    if (customerAddressesLoading || (bootstrap.data?.shipping_address_required?.[effectiveOrderType] && !shippingAddressName)) {
+      openingCheckout.current = null;
+      showToast({ type: "error", message: customerAddressesLoading
+        ? "Loading customer addresses. Please try again shortly."
+        : "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
+      return;
+    }
     setValidatingCheckout(true);
     setIsCheckoutOpen(true);
     try {
@@ -830,6 +842,7 @@ export function POSHomePage({
     try {
       const draft = await cartActions.editDraftInvoice(invoiceDoctype, invoiceName);
       setPinChoice(kraPin(draft.tax_id));
+      setShippingAddressName(draft.shipping_address_name || "");
       if (draft.customer) {
         setSelectedCustomer({
           customer: draft.customer,
@@ -954,6 +967,7 @@ export function POSHomePage({
         false,
       );
       setPinChoice(kraPin(restoredInvoice.tax_id));
+      setShippingAddressName(restoredInvoice.shipping_address_name || "");
       setActivePage("Home");
       if (checkout) {
         setCustomerAddresses([]);
@@ -1246,6 +1260,7 @@ export function POSHomePage({
                 : []
             }
             customerAddressesLoading={customerAddressesLoading}
+            showShippingAddress={bootstrap.data?.show_shipping_address}
             shippingAddressName={shippingAddressName}
             onSelectShippingAddress={setShippingAddressName}
             onSelectPriceList={(priceList) =>
@@ -1333,6 +1348,7 @@ export function POSHomePage({
                   : []
               }
               customerAddressesLoading={customerAddressesLoading}
+              showShippingAddress={bootstrap.data?.show_shipping_address}
               shippingAddressName={shippingAddressName}
               onSelectShippingAddress={setShippingAddressName}
               onSelectPriceList={(priceList) =>
@@ -1375,6 +1391,8 @@ export function POSHomePage({
             : []
         }
         customerAddressesLoading={customerAddressesLoading}
+        showShippingAddress={bootstrap.data?.show_shipping_address}
+        shippingAddressRequired={bootstrap.data?.shipping_address_required}
         shippingAddressName={shippingAddressName}
         onShippingAddressChange={setShippingAddressName}
         defaultSaleType={bootstrap.data?.default_sale_type}

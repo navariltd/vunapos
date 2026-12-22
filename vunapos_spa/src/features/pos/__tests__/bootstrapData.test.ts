@@ -50,6 +50,8 @@ const cached: Required<CachedProfile> = {
   allow_payment_history: true,
   allow_returns: true,
   checkout_fields: [],
+  show_shipping_address: false,
+  shipping_address_required: { "Sales Invoice": true },
   workflow: { enabled: false, workflows: {} },
   default_customer: "Walk-in Customer",
   modes_of_payment: [{ mode_of_payment: "Cash", default: true }],

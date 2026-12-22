@@ -276,6 +276,8 @@ export type BootstrapData = {
 	default_customer?: CustomerDTO | string | null;
 	modes_of_payment?: ModeOfPaymentDTO[];
 	mode_of_payments?: ModeOfPaymentDTO[];
+	show_shipping_address?: boolean;
+	shipping_address_required?: Record<string, boolean>;
 	checkout_fields?: CheckoutFieldDefinition[];
 	workflow?: { enabled: boolean; workflows: Record<string, { name: string; state_field: string; transitions: Array<{ action: string; next_state: string }> }> };
 	print_format?: string | null;

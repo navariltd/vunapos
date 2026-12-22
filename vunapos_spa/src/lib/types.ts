@@ -191,6 +191,8 @@ export type CachedProfile = {
 	allow_payment_reconciliation?: boolean;
 	allow_payment_history?: boolean;
 	allow_returns?: boolean;
+	show_shipping_address?: boolean;
+	shipping_address_required?: Record<string, boolean>;
 	checkout_fields?: Array<{
 		doctype: "Sales Invoice" | "POS Invoice" | "Sales Order";
 		fieldname: string;
