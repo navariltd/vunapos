@@ -20,9 +20,11 @@ export function CustomerAddresses({
     null
   );
   const [error, setError] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const save = useFrappePostCall(vunaMethods.saveCustomerAddress);
   const open = (row: CustomerAddressDTO | "new") => {
+    setAttempted(false);
     setValues(
       (row === "new" ? details.new_address_form : row.form)?.values || {}
     );
@@ -82,9 +84,11 @@ export function CustomerAddresses({
         >
           <form
             className="grid gap-3"
+            onInvalidCapture={() => setAttempted(true)}
             onSubmit={async (event) => {
               event.preventDefault();
               if (save.loading) return;
+              setAttempted(true);
               const missingLink = form.fields.find(
                 (f) =>
                   f.type === "Link" &&
@@ -94,6 +98,12 @@ export function CustomerAddresses({
               );
               if (missingLink) {
                 setError(`Select ${missingLink.label} before saving.`);
+                const element = event.currentTarget;
+                requestAnimationFrame(() => {
+                  const first = element.querySelector<HTMLElement>('[aria-invalid="true"]');
+                  first?.scrollIntoView?.({ block: "center" });
+                  first?.focus();
+                });
                 return;
               }
               const changed = Object.fromEntries(
@@ -131,7 +141,7 @@ export function CustomerAddresses({
               }
             }}
           >
-            <AddressFields form={form} values={values} set={setValues} />
+            <AddressFields form={form} values={values} set={setValues} attempted={attempted} />
             {error && (
               <p role="alert" className="text-sm text-error">
                 {error}

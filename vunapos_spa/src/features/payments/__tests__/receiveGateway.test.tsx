@@ -40,6 +40,23 @@ const button = (label: string) =>
     (el) => el.textContent?.trim() === label,
   )!;
 const open = async () => act(async () => button("Verify payment").click());
+it("reveals missing inputs without requesting payment and clears feedback after correction", async () => {
+  const p = await mount({amount:0,phone:"",reference:""});
+  await open();
+  await act(async () => button("Send payment request").click());
+  expect(p.onInitiateStk).not.toHaveBeenCalled();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Gateway payment amount");
+  expect(host.textContent).toContain("Enter the customer phone number.");
+  await act(async () => root.render(<ReceivePaymentGateway {...p} amount={58}/>));
+  await act(async () => button("Send payment request").click());
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Gateway customer phone number");
+  await act(async () => root.render(<ReceivePaymentGateway {...p} amount={58} phone="0712345678"/>));
+  expect(host.querySelector('[aria-invalid="true"]')).toBeNull();
+  await act(async () => button("C2B Payment").click());
+  await act(async () => button("Attach C2B").click());
+  expect(p.onAttachC2b).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Enter the transaction reference.");
+});
 afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();

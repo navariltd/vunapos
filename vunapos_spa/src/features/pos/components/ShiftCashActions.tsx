@@ -1,5 +1,5 @@
 import { useUiFeedbackStore } from "../stores/uiFeedbackStore";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Landmark, Vault } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
@@ -95,6 +95,8 @@ function MovementDialog({
   const [pin, setPin] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
   const { call, loading } = useFrappePostCall<{ message: string }>(
     api + (banking ? "record_deposit" : "record_drop"),
   );
@@ -109,7 +111,32 @@ function MovementDialog({
     preview.payments.find((p) => p.mode_of_payment === controls.mode)
       ?.expected_amount ?? 0;
   const money = (n: number) => formatCurrency(n, currency);
+  const issues: Record<string, string> = banking ? {
+    selected: selected.length ? "" : "Select at least one handover.",
+    reference: reference.trim() ? "" : "Enter the bank slip reference.",
+  } : {
+    amount: Number(amount) > 0 && Number(amount) <= max ? "" : `Enter an amount greater than zero and no more than ${money(max)}.`,
+    receiver: receiver.trim() ? "" : "Enter the receiver’s name.",
+    pin: controls.requires_pin && !pin.trim() ? "Enter the manager PIN." : "",
+  };
+  const feedback = (field: string) => attempted && issues[field]
+    ? <p id={`cash-${field}-error`} role="alert" className="text-xs text-error">{issues[field]}</p> : null;
+  const fieldProps = (field: string) => ({
+    "aria-invalid": attempted && !!issues[field] || undefined,
+    "aria-describedby": attempted && issues[field] ? `cash-${field}-error` : undefined,
+    className: inputClass + (attempted && issues[field] ? " !border-error focus:!ring-error" : ""),
+  });
   async function submit() {
+    if (loading || disabled || (banking && (list.isLoading || list.error || !drops.length))) return;
+    setAttempted(true);
+    if (Object.values(issues).some(Boolean)) {
+      requestAnimationFrame(() => {
+        const first = content.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        first?.scrollIntoView?.({ block: "center" });
+        first?.focus();
+      });
+      return;
+    }
     setError("");
     try {
       const result = await call({
@@ -157,14 +184,7 @@ function MovementDialog({
             disabled={
               loading ||
               disabled ||
-              (banking
-                ? !reference.trim() || !selected.length || Boolean(list.error)
-                : !(
-                    Number(amount) > 0 &&
-                    Number(amount) <= max &&
-                    receiver.trim() &&
-                    (!controls.requires_pin || pin.trim())
-                  ))
+              (banking && (list.isLoading || !drops.length || Boolean(list.error)))
             }
             onClick={() => void submit()}
           >
@@ -177,10 +197,10 @@ function MovementDialog({
         </div>
       }
     >
-      <div className="space-y-4 text-sm">
+      <div ref={content} className="space-y-4 text-sm">
         {banking ? (
           <>
-            <div className="max-h-64 overflow-auto">
+            <div className="max-h-64 overflow-auto" tabIndex={-1} aria-invalid={attempted && !!issues.selected || undefined} aria-describedby={attempted && issues.selected ? "cash-selected-error" : undefined}>
               <h3 className="mb-2 font-medium">Select handovers</h3>
               {list.error ? (
                 <p role="alert">
@@ -220,6 +240,7 @@ function MovementDialog({
                 ))
               )}
             </div>
+            {feedback("selected")}
             <p className="flex justify-between gap-3 rounded-lg bg-surface-container p-3 tabular-nums">
               Selected deposit:{" "}
               <strong>
@@ -243,21 +264,25 @@ function MovementDialog({
             >
               <input
                 disabled={loading}
-                className={inputClass}
+                {...fieldProps("amount")}
+                aria-required
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
               />
             </MobileFieldLabel>
+            {feedback("amount")}
             <MobileFieldLabel className="block" label="Received by">
               <input
                 disabled={loading}
-                className={inputClass}
+                {...fieldProps("receiver")}
+                aria-required
                 maxLength={140}
                 value={receiver}
                 onChange={(e) => setReceiver(e.target.value)}
               />
             </MobileFieldLabel>
+            {feedback("receiver")}
           </>
         )}
         <MobileFieldLabel
@@ -268,17 +293,19 @@ function MovementDialog({
             required={banking}
             aria-required={banking}
             disabled={loading}
-            className={inputClass}
+            {...fieldProps("reference")}
             maxLength={140}
             value={reference}
             onChange={(e) => setReference(e.target.value)}
           />
         </MobileFieldLabel>
+        {feedback("reference")}
         {!banking && controls.requires_pin && (
           <MobileFieldLabel className="block" label="Manager PIN">
             <input
               disabled={loading}
-              className={inputClass}
+              {...fieldProps("pin")}
+              aria-required
               type="password"
               inputMode="numeric"
               autoComplete="off"
@@ -287,6 +314,7 @@ function MovementDialog({
             />
           </MobileFieldLabel>
         )}
+        {feedback("pin")}
         {error && (
           <p role="alert" className="text-error">
             {error}

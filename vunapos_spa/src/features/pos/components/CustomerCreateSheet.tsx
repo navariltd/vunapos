@@ -41,10 +41,18 @@ export function CustomerCreateFields({
   onSubmit,
 }: CustomerCreateFieldsProps) {
   const fieldId = useId();
+  const [attempted, setAttempted] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const typeRef = useRef<HTMLDivElement>(null);
+  const nameError = attempted && !form.customer_name.trim();
+  const typeError = attempted && !form.customer_type;
   const suggestions = customerSuggestions(form, matches);
   const mobileError = form.mobile_no.trim() ? matches?.mobile_error : null;
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setAttempted(true);
+    if (!form.customer_name.trim()) { nameRef.current?.focus(); return; }
+    if (!form.customer_type) { typeRef.current?.querySelector('button')?.focus(); return; }
     onSubmit();
   };
   return (
@@ -54,7 +62,10 @@ export function CustomerCreateFields({
         <input
           autoFocus
           required
-          className={inputClass}
+          ref={nameRef}
+          aria-invalid={nameError || undefined}
+          aria-describedby={nameError ? `${fieldId}-name-error` : undefined}
+          className={cn(inputClass, nameError && "!border-error focus:!border-error")}
           autoComplete="off"
           autoCapitalize="words"
           enterKeyHint="next"
@@ -62,11 +73,12 @@ export function CustomerCreateFields({
           value={form.customer_name}
           onChange={(event) => onChange({ customer_name: event.target.value })}
         />
+        {nameError && <span id={`${fieldId}-name-error`} role="alert" className="mt-1 block text-xs text-error">Enter customer name.</span>}
       </label>
 
       <fieldset>
         <legend className="mb-1 block text-xs font-medium text-on-surface-variant">Customer type</legend>
-        <div className="flex flex-wrap gap-2" role="radiogroup">
+        <div ref={typeRef} className="flex flex-wrap gap-2" role="radiogroup" aria-label="Customer type" aria-invalid={typeError || undefined} aria-describedby={typeError ? `${fieldId}-type-error` : undefined}>
           {(options?.customer_types || []).map((type) => (
             <button
               key={type}
@@ -75,6 +87,7 @@ export function CustomerCreateFields({
               aria-checked={form.customer_type === type}
               className={cn(
                 "min-h-10 rounded-full border px-4 text-sm",
+                typeError && "!border-error",
                 form.customer_type === type
                   ? "border-primary bg-primary text-on-primary"
                   : "border-outline-variant text-on-surface hover:bg-surface-container",
@@ -85,6 +98,7 @@ export function CustomerCreateFields({
             </button>
           ))}
         </div>
+        {typeError && <p id={`${fieldId}-type-error`} role="alert" className="mt-1 text-xs text-error">Select customer type.</p>}
       </fieldset>
 
       <div>
@@ -237,7 +251,7 @@ export function CustomerCreateSheet({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} disabled={!canSaveCustomer(form, busy) || !options}>
+          <Button type="submit" form={formId} disabled={busy || !options}>
             {saveCustomerLabel(form, matches, busy)}
           </Button>
         </div>

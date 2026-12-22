@@ -305,6 +305,12 @@ export function PaymentsPage({
     (gatewayLink && !["Failed", "Cancelled"].includes(gatewayLink.status)),
   );
   const mutationLock = useRef(false);
+  const receiveLock = useRef(false);
+  const [receiveAttempted, setReceiveAttempted] = useState(false);
+  const receiveForm = useRef<HTMLDivElement>(null);
+  const amountIssue = receiveAttempted && !(Number(displayedAmount) > 0);
+  const referenceIssue = receiveAttempted && !isGatewayMode && requiresReference && !referenceNo.trim();
+  const dateIssue = receiveAttempted && !isGatewayMode && requiresReference && !referenceDate;
 
   useGatewayPaymentRealtime((event) => {
     setGatewayLink((current) =>
@@ -337,6 +343,15 @@ export function PaymentsPage({
   };
 
   async function receive() {
+    if (receiveLock.current || receiveCall.loading || !isOnline || gatewayBusy) return;
+    setReceiveAttempted(true);
+    if (!(Number(displayedAmount) > 0) || (!isGatewayMode && requiresReference && (!referenceNo.trim() || !referenceDate))) {
+      requestAnimationFrame(() => {
+        const first = receiveForm.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        first?.scrollIntoView?.({ block: "center" });
+        first?.focus();
+      });
+    }
     setError(null);
     if (paymentFor === "invoice" && !invoice) {
       setError("Select an invoice before receiving payment.");
@@ -374,6 +389,7 @@ export function PaymentsPage({
       return;
     }
     try {
+      receiveLock.current = true;
       const response = await receiveCall.call({
         pos_profile: posProfile,
         customer: receiveCustomer,
@@ -393,6 +409,7 @@ export function PaymentsPage({
       setRefreshVersion(version => version + 1);
       idempotencyKey.current = crypto.randomUUID();
       setAmount("");
+      setReceiveAttempted(false);
       setInvoice("");
       setReferenceNo("");
       setRemarks("");
@@ -402,6 +419,8 @@ export function PaymentsPage({
       await detailsCall.mutate();
     } catch (err) {
       showToast({ type: "error", message: errorText(err) });
+    } finally {
+      receiveLock.current = false;
     }
   }
 
@@ -539,7 +558,7 @@ export function PaymentsPage({
               All customer payment operations are disabled for this POS Profile.
             </Notice>
           ) : activeTab === "receive" && allowReceive ? (
-            <div className="mx-auto grid w-full max-w-[640px] gap-4 py-2">
+            <div ref={receiveForm} className="mx-auto grid w-full max-w-[640px] gap-4 py-2">
               <fieldset
                 disabled={gatewayLocked || receiveCall.loading}
                 className="min-w-0"
@@ -625,7 +644,7 @@ export function PaymentsPage({
                   )}
                 </label>
               )}
-              <div className="relative mt-2 [&_input]:text-base">
+              <div className={`relative mt-2 [&_input]:text-base ${amountIssue ? "[&_label]:!border-error [&_label]:focus-within:!outline-error" : ""}`}>
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-2 left-3 z-10 bg-surface px-1 text-xs leading-4 text-on-surface-variant"
@@ -636,6 +655,8 @@ export function PaymentsPage({
                   fill
                   currency={currency}
                   aria-label={`Amount to receive${currency ? ` (${currency})` : ""}`}
+                  aria-invalid={amountIssue || undefined}
+                  aria-describedby={amountIssue ? "receive-amount-error" : undefined}
                   placeholder="0.00"
                   disabled={gatewayLocked || receiveCall.loading}
                   inputMode="decimal"
@@ -649,6 +670,7 @@ export function PaymentsPage({
                   }}
                 />
               </div>
+              {amountIssue && <p id="receive-amount-error" role="alert" className="text-xs text-error">Enter an amount greater than zero.</p>}
               <MobileFieldLabel className="text-sm font-medium" label={<> Mode of Payment </>}>
               <select
                   className={fieldClass}
@@ -742,6 +764,9 @@ export function PaymentsPage({
                   <input
                       className={fieldClass}
                       required={requiresReference}
+                      aria-invalid={referenceIssue || undefined}
+                      aria-describedby={referenceIssue ? "receive-reference-error" : undefined}
+                      style={referenceIssue ? { borderColor: "var(--color-error)" } : undefined}
                       value={referenceNo}
                       onChange={(event) => setReferenceNo(event.target.value)}
                       placeholder={
@@ -751,12 +776,16 @@ export function PaymentsPage({
                       }
                     />
                   </MobileFieldLabel>
+                  {referenceIssue && <p id="receive-reference-error" role="alert" className="text-xs text-error">Enter the payment reference number.</p>}
                   {requiresReference || referenceNo ? (
                     <MobileFieldLabel className="text-sm font-medium" label={<> Reference Date{requiresReference ? " *" : ""} </>}>
                     <input
                         className={fieldClass}
                         required={requiresReference}
                         type="date"
+                        aria-invalid={dateIssue || undefined}
+                        aria-describedby={dateIssue ? "receive-date-error" : undefined}
+                        style={dateIssue ? { borderColor: "var(--color-error)" } : undefined}
                         value={referenceDate}
                         onChange={(event) =>
                           setReferenceDate(event.target.value)
@@ -764,6 +793,7 @@ export function PaymentsPage({
                       />
                     </MobileFieldLabel>
                   ) : null}
+                  {dateIssue && <p id="receive-date-error" role="alert" className="text-xs text-error">Select the reference date.</p>}
                 </>
               )}
               <details>
@@ -964,10 +994,8 @@ export function PaymentsPage({
                 (paymentFor === "invoice" && !invoice) ||
                 receiveCall.loading ||
                 !receiveCustomer ||
-                (isGatewayMode
-                  ? gatewayLink?.status !== "Paid"
-                  : requiresReference &&
-                    (!referenceNo.trim() || !referenceDate))
+                !!gatewayBusy ||
+                (isGatewayMode && gatewayLink?.status !== "Paid")
               }
               onClick={receive}
             >
@@ -1018,6 +1046,13 @@ export function ReceivePaymentGateway({
 }) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"stk" | "c2b">("stk");
+  const [attempted, setAttempted] = useState(false);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const phoneInput = useRef<HTMLInputElement>(null);
+  const referenceInput = useRef<HTMLInputElement>(null);
+  const amountInvalid = attempted && !(Number.isFinite(amount) && amount > 0);
+  const phoneInvalid = attempted && method === "stk" && !phone.trim();
+  const referenceInvalid = attempted && method === "c2b" && !reference.trim();
   const paid = gatewayLink?.status === "Paid";
   const locked = Boolean(
     busy ||
@@ -1033,6 +1068,14 @@ export function ReceivePaymentGateway({
     : pending
       ? "Awaiting payment confirmation"
       : gatewayLink?.status || "Not verified";
+  function submitGateway() {
+    if (locked || disabled) return;
+    setAttempted(true);
+    if (!Number.isFinite(amount) || amount <= 0) { amountInput.current?.focus(); return; }
+    if (method === "stk" && !phone.trim()) { phoneInput.current?.focus(); return; }
+    if (method === "c2b" && !reference.trim()) { referenceInput.current?.focus(); return; }
+    if (method === "stk") onInitiateStk(); else onAttachC2b();
+  }
   return (
     <div className="space-y-3 border-y border-outline-variant py-4 text-sm">
       <div className="flex flex-wrap justify-between gap-2">
@@ -1053,7 +1096,7 @@ export function ReceivePaymentGateway({
       <Button
         variant="outline"
         disabled={disabled}
-        onClick={() => setOpen(true)}
+        onClick={() => { setAttempted(false); setOpen(true); }}
       >
         {paid
           ? "View verification"
@@ -1068,11 +1111,14 @@ export function ReceivePaymentGateway({
           onClose={() => setOpen(false)}
         >
           <div className="space-y-5 sm:space-y-6">
-            {!locked && <GatewayMethodTabs value={method} onChange={setMethod} />}
+            {!locked && <GatewayMethodTabs value={method} onChange={value => { setAttempted(false); setMethod(value); }} />}
             <MobileFieldLabel className="block text-sm font-medium" label={<> Amount {currency && `(${currency})`} </>}>
             <input
                 aria-label="Gateway payment amount"
-                className={gatewayInputClass}
+                ref={amountInput}
+                aria-invalid={amountInvalid || undefined}
+                aria-describedby={amountInvalid ? "gateway-amount-error" : undefined}
+                className={gatewayInputClass + (amountInvalid ? " !border-error" : "")}
                 type="number"
                 inputMode="decimal"
                 value={amount || ""}
@@ -1080,6 +1126,7 @@ export function ReceivePaymentGateway({
                 onChange={(event) => onAmountChange(event.target.value)}
               />
             </MobileFieldLabel>
+            {amountInvalid && <p id="gateway-amount-error" role="alert" className="text-xs text-error">Enter an amount greater than zero.</p>}
             {locked ? (
               <div className="space-y-3" role="status">
                 <h3 className="font-semibold">
@@ -1101,17 +1148,22 @@ export function ReceivePaymentGateway({
                   <GatewayInteractionPanel>
                     <MobileFieldLabel className="block text-sm font-medium" label={<> Customer phone number </>}>
                     <input
-                        className={gatewayInputClass}
+                        ref={phoneInput}
+                        aria-label="Gateway customer phone number"
+                        aria-invalid={phoneInvalid || undefined}
+                        aria-describedby={phoneInvalid ? "gateway-phone-error" : undefined}
+                        className={gatewayInputClass + (phoneInvalid ? " !border-error" : "")}
                         value={phone}
                         inputMode="tel"
                         onChange={(event) => onPhoneChange(event.target.value)}
                         placeholder="Phone number"
                       />
                     </MobileFieldLabel>
+                    {phoneInvalid && <p id="gateway-phone-error" role="alert" className="text-xs text-error">Enter the customer phone number.</p>}
                     <Button
                       className="w-full"
-                      disabled={!(amount > 0) || !!busy}
-                      onClick={onInitiateStk}
+                      disabled={locked || disabled}
+                      onClick={submitGateway}
                     >
                       Send payment request
                     </Button>
@@ -1120,7 +1172,10 @@ export function ReceivePaymentGateway({
                   <GatewayInteractionPanel>
                     <MobileFieldLabel className="block text-sm" label={<> Transaction reference </>}>
                     <input
-                        className={gatewayInputClass}
+                        ref={referenceInput}
+                        aria-invalid={referenceInvalid || undefined}
+                        aria-describedby={referenceInvalid ? "gateway-reference-error" : undefined}
+                        className={gatewayInputClass + (referenceInvalid ? " !border-error" : "")}
                         value={reference}
                         onChange={(event) =>
                           onReferenceChange(event.target.value)
@@ -1128,10 +1183,11 @@ export function ReceivePaymentGateway({
                         placeholder="C2B transaction reference"
                       />
                     </MobileFieldLabel>
+                    {referenceInvalid && <p id="gateway-reference-error" role="alert" className="text-xs text-error">Enter the transaction reference.</p>}
                     <Button
                       className="w-full"
-                      disabled={!(amount > 0) || !reference.trim() || !!busy}
-                      onClick={onAttachC2b}
+                      disabled={locked || disabled}
+                      onClick={submitGateway}
                     >
                       Attach C2B
                     </Button>

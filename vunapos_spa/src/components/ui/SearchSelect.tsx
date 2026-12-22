@@ -19,6 +19,7 @@ export function SearchSelect({
   clearable,
   popover = false,
   popoverWidth,
+  validationError,
 }: {
   id: string;
   options: Option[];
@@ -36,6 +37,7 @@ export function SearchSelect({
   clearable?: boolean;
   popover?: boolean;
   popoverWidth?: number;
+  validationError?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -94,7 +96,9 @@ export function SearchSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        className="flex h-11 w-full items-center justify-between gap-2 rounded-md border border-outline-variant bg-surface-container-low px-3 text-left text-on-surface focus-visible:outline-primary"
+        aria-invalid={validationError ? true : undefined}
+        aria-describedby={validationError ? `${listId}-error` : undefined}
+        className={`flex h-11 w-full items-center justify-between gap-2 rounded-md border bg-surface-container-low px-3 text-left text-on-surface ${validationError ? "border-error focus-visible:outline-error" : "border-outline-variant focus-visible:outline-primary"}`}
         onClick={() => {
           setQuery("");
           setActive(0);
@@ -114,6 +118,7 @@ export function SearchSelect({
         </span>
         <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
       </button>
+      {validationError && <p id={`${listId}-error`} role="alert" className="mt-1 text-xs text-error">{validationError}</p>}
       {open && !disabled ? (
         <div style={popover && popoverWidth ? { width: `min(${popoverWidth}px, calc(100vw - 32px))` } : undefined}
           className={`mt-2 rounded-md border border-outline-variant bg-surface p-3 ${popover ? `${popoverWidth ? "right-0" : "inset-x-0"} absolute top-full z-20 shadow-md` : ""}`}>
