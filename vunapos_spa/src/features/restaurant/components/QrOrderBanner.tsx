@@ -27,6 +27,8 @@ export function QrOrderBanner({
   const changed = useOrderDraftStore((state) => state.markOrdersChanged);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const pending = session.qr_status === "Pending";
@@ -35,6 +37,10 @@ export function QrOrderBanner({
 
   const run = async (action: "accept" | "reject") => {
     if (running.current || !posProfile) return;
+    if (action === "reject") {
+      setAttempted(true);
+      if (!reason.trim()) { reasonRef.current?.focus(); return; }
+    }
     running.current = true;
     setBusy(true);
     try {
@@ -97,7 +103,7 @@ export function QrOrderBanner({
             <Button size="sm" disabled={busy || !posProfile} onClick={() => void run("accept")}>
               Accept
             </Button>
-            <Button size="sm" variant="ghost" className="text-error" disabled={busy} onClick={() => setRejecting(true)}>
+            <Button size="sm" variant="ghost" className="text-error" disabled={busy} onClick={() => { setAttempted(false); setRejecting(true); }}>
               Reject
             </Button>
           </div>
@@ -110,7 +116,7 @@ export function QrOrderBanner({
         description="The order is deleted and the table becomes free. The guest's phone shows that the order could not be accepted."
         confirmLabel="Reject order"
         cancelLabel="Keep order"
-        confirmDisabled={!reason.trim() || busy}
+        confirmDisabled={busy || !posProfile}
         loading={busy}
         onCancel={() => {
           if (!busy) setRejecting(false);
@@ -120,12 +126,16 @@ export function QrOrderBanner({
         <label className="block text-sm">
           Reason
           <textarea
-            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2"
+            ref={reasonRef}
+            aria-invalid={attempted && !reason.trim()}
+            aria-describedby={attempted && !reason.trim() ? "QrOrderBanner-reason-error" : undefined}
+            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             maxLength={500}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             disabled={busy}
           />
+          {attempted && !reason.trim() ? <span id="QrOrderBanner-reason-error" role="alert" className="mt-1 block text-sm text-error">Enter a reason for rejecting the order.</span> : null}
         </label>
       </ConfirmDialog>
     </div>

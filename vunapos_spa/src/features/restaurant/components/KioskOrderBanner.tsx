@@ -31,6 +31,8 @@ export function KioskOrderBanner({
   const changed = useOrderDraftStore((state) => state.markOrdersChanged);
   const [dialog, setDialog] = useState<"cancel" | "pin" | null>(null);
   const [reason, setReason] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const awaiting = session.kiosk_status === "Awaiting Payment";
@@ -43,7 +45,7 @@ export function KioskOrderBanner({
   const label = `Kiosk order ${session.order_number ?? ""}`.trim();
 
   const cancel = async (token?: string) => {
-    if (running.current || !posProfile) return;
+    if (running.current || !posProfile || !reason.trim()) return;
     running.current = true;
     setBusy(true);
     try {
@@ -98,7 +100,7 @@ export function KioskOrderBanner({
                 <SessionBill session={session} posProfile={posProfile} unsent={false} onChanged={onChanged} primary />
               ) : null}
               {canCancel ? (
-                <Button size="sm" variant="ghost" className="text-error" disabled={busy} onClick={() => setDialog("cancel")}>
+                <Button size="sm" variant="ghost" className="text-error" disabled={busy} onClick={() => { setAttempted(false); setDialog("cancel"); }}>
                   Cancel order
                 </Button>
               ) : null}
@@ -125,12 +127,15 @@ export function KioskOrderBanner({
         description="Use this when the customer never paid. Nothing was sent to the kitchen, and the table becomes free."
         confirmLabel="Cancel order"
         cancelLabel="Keep order"
-        confirmDisabled={!reason.trim() || busy}
+        confirmDisabled={busy || !posProfile}
         loading={busy}
         onCancel={() => {
           if (!busy) setDialog(null);
         }}
         onConfirm={() => {
+          if (busy || running.current || !posProfile) return;
+          setAttempted(true);
+          if (!reason.trim()) { reasonRef.current?.focus(); return; }
           if (needsPin) setDialog("pin");
           else void cancel();
         }}
@@ -138,12 +143,16 @@ export function KioskOrderBanner({
         <label className="block text-sm">
           Reason
           <textarea
-            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2"
+            ref={reasonRef}
+            aria-invalid={attempted && !reason.trim()}
+            aria-describedby={attempted && !reason.trim() ? "KioskOrderBanner-reason-error" : undefined}
+            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             maxLength={500}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             disabled={busy}
           />
+          {attempted && !reason.trim() ? <span id="KioskOrderBanner-reason-error" role="alert" className="mt-1 block text-sm text-error">Enter a reason for cancelling the order.</span> : null}
         </label>
       </ConfirmDialog>
       <ManagerPinDialog

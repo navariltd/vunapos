@@ -15,6 +15,11 @@ it("shows only server transitions, dismisses with Escape and selects a transitio
     expect(host.querySelector('[role="menu"]')).toBeNull();
     await act(() => button.click());
     expect(host.querySelector('[role="menuitem"]')?.textContent).toContain("Custom review");
+    expect(host.querySelector('[role="menu"]')?.className).toContain("bg-surface-container-high");
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Close actions menu"]')!.click());
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(choose).not.toHaveBeenCalled();
+    await act(() => button.click());
     await act(() => document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})));
     expect(host.querySelector('[role="menu"]')).toBeNull();
     await act(() => button.click());

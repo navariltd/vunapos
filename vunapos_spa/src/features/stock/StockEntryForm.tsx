@@ -7,6 +7,7 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
 import { SearchSelect } from "../../components/ui/SearchSelect";
+import { ValidatedField } from "../../components/ui/ValidatedField";
 import { unwrapVunaResponse } from "../../services/vunaApi";
 import { stockFieldClass } from "./stockFormatting";
 import { navigateToEntries } from "./navigation";
@@ -140,7 +141,7 @@ function Control({
         {f.label}
         {f.required ? " *" : ""}
       </span>
-      {f.type === "Check" ? (
+      <ValidatedField>{f.type === "Check" ? (
         <input
           type="checkbox"
           checked={value === "1"}
@@ -170,7 +171,7 @@ function Control({
           }
           step={f.type === "Int" ? 1 : "any"}
         />
-      )}
+      )}</ValidatedField>
     </label>
   );
 }
@@ -332,6 +333,13 @@ export function StockEntryForm({
     [values, setValues] = useState<Values>(draft?.values ?? {});
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const revealError = () => requestAnimationFrame(() => {
+    const section = formRef.current?.querySelector<HTMLElement>('[data-stock-invalid="true"]');
+    section?.scrollIntoView?.({ block: "center" });
+    section?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  });
   const lock = useRef(false);
   let schema: EntrySchema | undefined,
     problem = error?.message;
@@ -344,6 +352,9 @@ export function StockEntryForm({
   const layout = choice?.layout,
     from = source ?? schema?.warehouse ?? "",
     to = target ?? (layout === "transfer" ? "" : schema?.warehouse ?? "");
+  const trackingIncomplete = (r: Line) => (r.has_batch_no || r.has_serial_no) &&
+    (!r.tracking?.length || r.tracking.some(p => !(p.qty>0) || (r.has_batch_no && (!r.has_serial_no || layout === "receipt" || outputs.includes(r)) && !p.batch_no?.trim()) || (r.has_serial_no && !p.serial_no?.trim())) ||
+     Math.abs(r.tracking.reduce((s,p)=>s+p.qty,0) - Number(r.qty)*factor(r)) > 1e-8);
   const remarks = schema?.header.find((f) => f.name === "remarks");
   const needsDesk = schema?.header.some(
     (f) =>
@@ -360,8 +371,8 @@ export function StockEntryForm({
     change: (v: string) => void
   ) => (
     <label className="grid gap-1 text-sm">
-      {label}
-      <select
+      {label} *
+      <ValidatedField><select
         className={stockFieldClass}
         required
         value={value}
@@ -371,23 +382,23 @@ export function StockEntryForm({
         {schema?.warehouses.map((w) => (
           <option key={w}>{w}</option>
         ))}
-      </select>
+      </select></ValidatedField>
     </label>
   );
   async function save() {
     if (!choice || lock.current) return;
+    setAttemptedSave(true);
     if (
       !inputs.length ||
       (layout === "conversion" && !outputs.length) ||
       [...inputs, ...outputs].some((r) => !(Number(r.qty) > 0))
     ) {
       setMessage("Add a stock item with a positive quantity to each table.");
+      revealError();
       return;
     }
-    const incomplete = [...inputs,...outputs].find(r => (r.has_batch_no || r.has_serial_no) &&
-      (!r.tracking?.length || r.tracking.some(p => !(p.qty>0) || (r.has_batch_no && (!r.has_serial_no || layout === "receipt" || outputs.includes(r)) && !p.batch_no?.trim()) || (r.has_serial_no && !p.serial_no?.trim())) ||
-       Math.abs(r.tracking.reduce((s,p)=>s+p.qty,0) - Number(r.qty)*factor(r)) > 1e-8));
-    if (incomplete) { setMessage(`Complete the batch or serial selection for ${incomplete.item_name}: ${Number(incomplete.qty)*factor(incomplete)} ${incomplete.stock_uom} required.`); return; }
+    const incomplete = [...inputs,...outputs].find(trackingIncomplete);
+    if (incomplete) { setMessage(`Complete the batch or serial selection for ${incomplete.item_name}: ${Number(incomplete.qty)*factor(incomplete)} ${incomplete.stock_uom} required.`); revealError(); return; }
     lock.current = true;
     setBusy(true);
     setMessage("");
@@ -463,6 +474,7 @@ export function StockEntryForm({
         </p>
       ) : (
         <form
+          ref={formRef}
           onSubmit={(e) => {
             e.preventDefault();
             void save();
@@ -523,10 +535,13 @@ export function StockEntryForm({
                 {(["inputs", ...(layout === "conversion" ? ["outputs"] : [])] as ("inputs" | "outputs")[]).map(section => {
                   const rows = section === "inputs" ? inputs : outputs;
                   const warehouse = section === "outputs" || layout === "receipt" ? to : from;
-                  return <section key={section} className="space-y-2">
+                  const incomplete = attemptedSave ? rows.find(trackingIncomplete) : undefined;
+                  const invalid = attemptedSave && (!rows.length || rows.some(row => !(Number(row.qty) > 0)) || !!incomplete);
+                  return <section key={section} data-stock-invalid={invalid} className="space-y-2">
                     <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">{section === "inputs" ? inputTitle : outputTitle}</h2>
                       <Button type="button" className="gap-2" disabled={!warehouse} onClick={() => setSelecting(section)}><Plus size={16}/>Add items</Button></div>
                     <StockSelectedItems rows={rows.map(row => ({ key: row.name, name: row.item_name, code: row.name, qty: row.qty, uom: row.uom }))}/>
+                    {invalid && <p role="alert" className="text-sm text-error">{!rows.length ? "Add at least one item." : incomplete ? `Complete batches / serials for ${incomplete.item_name}. Open Add items to correct it.` : "Enter a positive quantity for each item. Open Add items to correct it."}</p>}
                   </section>;
                 })}
                 {remarks && (
