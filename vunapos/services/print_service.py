@@ -18,7 +18,21 @@ NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP, *RESTAURANT_RECEIPTS.values())
 
 
 def resolve_print_format(invoice_doctype, print_format=None, restaurant=False):
-	if print_format:
+	if invoice_doctype == "Sales Order":
+		# History also sends the profile's invoice receipt when reprinting an order.
+		# Use the order's own layout so dates, totals and labels come from the right document.
+		def is_order_format(name):
+			return name == "Standard" or (
+				name
+				and frappe.db.exists("Print Format", {"name": name, "doc_type": "Sales Order", "disabled": 0})
+			)
+
+		if is_order_format(print_format):
+			return print_format
+		order_default = frappe.get_meta("Sales Order").default_print_format
+		if order_default not in NAMED_ONLY_PRINT_FORMATS and is_order_format(order_default):
+			return order_default
+	elif print_format:
 		return print_format
 
 	receipt = RESTAURANT_RECEIPTS.get(invoice_doctype) if restaurant else None
