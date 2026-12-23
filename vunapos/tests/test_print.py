@@ -48,6 +48,27 @@ class TestVunaPOSPrint(IntegrationTestCase):
 		self.assertEqual(response["data"]["invoice_name"], invoice["name"])
 		self.assertIn("<", response["data"]["html"])
 
+	def test_order_history_uses_order_format_for_invoice_profile_receipt(self):
+		from vunapos.services.invoice_service import create_draft_invoice
+		from vunapos.services.print_service import resolve_print_format
+
+		order = create_draft_invoice(pos_profile=ensure_test_pos_profile(), invoice_doctype="Sales Order")
+		template = frappe.get_doc(
+			{
+				"doctype": "Print Format",
+				"name": frappe.generate_hash(length=12),
+				"doc_type": "POS Invoice",
+				"custom_format": 1,
+				"html": "{{ frappe.utils.format_datetime(doc.posting_date ~ ' ' ~ doc.posting_time) }}",
+			}
+		).insert()
+		result = render_invoice("Sales Order", order["name"], template.name)
+		self.assertTrue(result["ok"], result)
+		self.assertNotEqual(result["data"]["print_format"], template.name)
+		self.assertIn(order["name"], result["data"]["html"])
+		self.assertEqual(resolve_print_format("POS Invoice", template.name), template.name)
+		self.assertEqual(resolve_print_format("Sales Order", "Standard"), "Standard")
+
 	def test_receipt_printer_is_loaded_from_the_assigned_profile(self):
 		for profile in (ensure_test_pos_profile(), ensure_test_restaurant_profile()):
 			with self.subTest(profile=profile):
