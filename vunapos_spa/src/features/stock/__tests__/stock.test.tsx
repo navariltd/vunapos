@@ -753,7 +753,8 @@ describe("stock navigation and result", () => {
     expect(html.indexOf('aria-label="Destination warehouse"')).toBeLessThan(html.indexOf("Requested items"));
     expect(html).toContain('type="date"');
     expect(html.indexOf('type="date"')).toBeLessThan(html.indexOf("Requested items"));
-    for(const label of ["Requested items","Add items","Hold","Submit request"]) expect(html).toContain(label);
+    for(const label of ["Requested items","Add items",">Save</button>"]) expect(html).toContain(label);
+    for(const label of [">Hold</button>","Clear items","Submit request"]) expect(html).not.toContain(label);
     expect(html).not.toContain("Checkout");
     expect(html).not.toContain('aria-label="Scan with camera"');
   });

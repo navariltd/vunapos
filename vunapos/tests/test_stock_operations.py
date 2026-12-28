@@ -847,6 +847,27 @@ class TestPOSStockOperations(IntegrationTestCase):
 				)["ok"]
 			)
 
+	def test_save_only_request_stays_draft_until_explicit_submission(self):
+		items = [{"item_code": self.item, "qty": 2, "uom": self.uom}]
+		saved = stock.create_request(self.profile.name, items, nowdate(), "save-only", save_only=True)
+		self.assertTrue(saved["ok"], saved)
+		self.assertEqual(saved["data"]["docstatus"], 0)
+		self.assertFalse(saved["data"]["is_held"])
+		name = saved["data"]["name"]
+		items[0]["qty"] = 4
+		args = dict(draft_name=name, draft_modified=saved["data"]["modified"], save_only=True)
+		updated = stock.create_request(self.profile.name, items, nowdate(), "save-edit", **args)
+		self.assertTrue(updated["ok"], updated)
+		self.assertEqual(updated["data"]["docstatus"], 0)
+		self.assertFalse(updated["data"]["is_held"])
+		self.assertEqual(frappe.get_doc("Material Request", name).items[0].qty, 4)
+		retry = stock.create_request(self.profile.name, items, nowdate(), "save-edit", **args)
+		self.assertTrue(retry["ok"], retry)
+		self.assertEqual(retry["data"]["name"], name)
+		submitted = stock.submit_request(self.profile.name, name, updated["data"]["modified"])
+		self.assertTrue(submitted["ok"], submitted)
+		self.assertEqual(submitted["data"]["docstatus"], 1)
+
 	def test_hold_resume_and_submit_same_request(self):
 		items = [{"item_code": self.item, "qty": 2, "uom": self.uom}]
 		held = stock.create_request(

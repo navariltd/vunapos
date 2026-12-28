@@ -549,7 +549,7 @@ export function StockEntryForm({
                 )}
                 <div className="flex justify-end border-t border-outline-variant pt-4">
                   <Button type="submit" disabled={busy}>
-                    {busy ? "Saving…" : draft ? "Save changes" : "Save draft"}
+                    {busy ? "Saving…" : "Save"}
                   </Button>
                 </div>
               </>
