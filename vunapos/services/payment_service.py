@@ -456,10 +456,22 @@ def get_reconciliation_candidates(pos_profile=None, customer=None, limit=100):
 	if not customer:
 		return {"payments": [], "invoices": []}
 	payments, invoices = _native_candidates(profile, customer, limit)[1:]
+	reference_numbers = {}
+	if payments:
+		reference_numbers = {
+			row.name: row.reference_no
+			for row in frappe.get_list(
+				"Payment Entry",
+				filters={"name": ["in", [payment.reference_name for payment in payments]]},
+				fields=["name", "reference_no"],
+				limit_page_length=len(payments),
+			)
+		}
 	return {
 		"payments": [
 			{
 				"name": row.reference_name,
+				"reference_no": reference_numbers.get(row.reference_name),
 				"posting_date": row.posting_date,
 				"amount": flt(row.amount),
 				"currency": row.currency,

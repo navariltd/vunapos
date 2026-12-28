@@ -131,10 +131,12 @@ def get_invoice_history(
 	current_shift: int | str = 1,
 	start: int | str = 0,
 	page_length: int | str = 50,
+	search: str | None = None,
 ):
 	try:
 		return success(
 			get_invoice_history_service(
+				search=search,
 				pos_profile=pos_profile,
 				invoice=invoice,
 				customer=customer,

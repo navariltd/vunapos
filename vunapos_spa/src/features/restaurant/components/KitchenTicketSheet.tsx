@@ -1,6 +1,7 @@
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { useRef, useState } from "react";
 import { unwrapVunaResponse, vunaMethods } from "../../../services/vunaApi";
+import { soldByText } from "../soldBy";
 import type { KitchenTicketDTO } from "../types";
 import { Sheet } from "../../../components/ui/Sheet";
 import { KitchenActions } from "./KitchenActions";
@@ -70,10 +71,10 @@ export function KitchenTicketSheet({
   return (
     <Sheet
       isOpen
-      title={ticket ? (ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name || activeName) : activeName}
+      title="Kitchen ticket"
       description={
         ticket
-          ? [ticket.service_type, ticket.station_label, activeName].filter(Boolean).join(" · ")
+          ? [ticket.station_label, ticket.table_labels ? `Table ${ticket.table_labels}` : ticket.customer_name, ticket.service_type].filter(Boolean).join(" · ")
           : "Kitchen order ticket"
       }
       onClose={onClose}
@@ -87,13 +88,13 @@ export function KitchenTicketSheet({
           Loading kitchen ticket…
         </p>
       ) : (
-        <div key={ticket.name} className="space-y-4">
+        <div key={ticket.name} className="space-y-3">
         <KitchenActions
           key={ticket.name}
           ticket={ticket}
           onChanged={() => void response.mutate()}
         >
-          <div className="space-y-4">
+          <div className="space-y-3">
             {ticket.production_completed_at_billing ? (
               <p
                 role="status"
@@ -154,12 +155,13 @@ export function KitchenTicketSheet({
               >
                 {ticket.status}
               </span>
-              {ticket.waiter ? (
+              {soldByText(ticket) ? (
                 <span className="ml-2 text-sm text-on-surface-variant">
-                  Waiter: {ticket.waiter_name || ticket.waiter}
+                  {soldByText(ticket)}
                 </span>
               ) : null}
             </div>
+            <p className="break-words text-xs text-on-surface-variant">{activeName}</p>
             {ticket.order_note ? (
               <p className="rounded-md border border-outline-variant p-3 text-sm">
                 {ticket.order_note}
@@ -183,8 +185,8 @@ export function KitchenTicketSheet({
         </details>
             <KitchenTimings ticket={ticket} now={now} />
             {ticket.actions?.length ? (
-              <details className="rounded-md border border-outline-variant p-3">
-                <summary className="cursor-pointer text-sm font-medium">
+              <details open={ticket.actions.some(action => action.outcome === "Failed")} className="border-t border-outline-variant pt-2">
+                <summary className="cursor-pointer py-2 text-sm font-medium">
                   Preparation activity
                 </summary>
                 <ul className="mt-2 space-y-2">

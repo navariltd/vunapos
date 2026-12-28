@@ -1,6 +1,6 @@
 import frappe
 from erpnext.stock.doctype.batch.batch import get_batch_qty
-from frappe.utils import flt, get_datetime, now_datetime
+from frappe.utils import add_days, flt, get_datetime, getdate, now_datetime
 
 
 def _first_value(doctype, filters, fieldname="name"):
@@ -591,11 +591,17 @@ def ensure_batch_stock(item_code, warehouse, batches):
 	for batch_id, qty, expiry_date in batches:
 		batch_name = frappe.db.get_value("Batch", {"batch_id": batch_id, "item": item_code}, "name")
 		if not batch_name:
+			# Expired stock must still have a valid manufacturing/expiry date pair.
+			# Do not depend on ERPNext defaulting manufacturing_date to today.
+			manufacturing_date = getdate()
+			if expiry_date:
+				manufacturing_date = min(manufacturing_date, getdate(add_days(expiry_date, -1)))
 			batch = frappe.get_doc(
 				{
 					"doctype": "Batch",
 					"batch_id": batch_id,
 					"item": item_code,
+					"manufacturing_date": manufacturing_date,
 					"expiry_date": expiry_date,
 				}
 			).insert(ignore_permissions=True)

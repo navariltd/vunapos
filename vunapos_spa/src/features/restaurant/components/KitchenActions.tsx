@@ -126,7 +126,7 @@ function LineAction({
           max={maximum}
           step="any"
           inputMode="decimal"
-          className="min-h-10 w-20 rounded-md border border-outline-variant bg-surface px-2 text-sm text-on-surface"
+          className="min-h-10 w-20 rounded-md border border-outline-variant bg-surface px-2 text-sm text-on-surface aria-invalid:border-error"
           value={value}
           aria-invalid={Boolean(edit && invalid)}
           disabled={context.disabled || stale}
@@ -242,6 +242,10 @@ export function KitchenActions({
   const [confirm, setConfirm] = useState(false);
   const [cancelRemakeOpen, setCancelRemakeOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [reasonAttempted, setReasonAttempted] = useState(false);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const [correctionAttempted, setCorrectionAttempted] = useState(false);
+  const correctionInput = useRef<HTMLTextAreaElement>(null);
   const [correctionReason, setCorrectionReason] = useState("");
   const [pinOpen, setPinOpen] = useState(false);
   const ticketActions = (ticket.available_actions || []).filter(
@@ -437,7 +441,7 @@ export function KitchenActions({
               variant="ghost"
               className="text-error"
               disabled={busy || Boolean(pending) || Boolean(saved.error)}
-              onClick={() => setConfirm(true)}
+              onClick={() => { setReasonAttempted(false); setConfirm(true); }}
             >
               Cancel placed order
             </Button>
@@ -450,6 +454,7 @@ export function KitchenActions({
               disabled={busy || Boolean(pending) || Boolean(saved.error)}
               onClick={() => {
                 setReason("");
+                setReasonAttempted(false);
                 setCancelRemakeOpen(true);
               }}
             >
@@ -499,23 +504,30 @@ export function KitchenActions({
         description="Release ingredients only if this replacement has no stock movements. The original charge and its recorded food disposition stay unchanged; the original is not returned to the service queue."
         confirmLabel="Cancel replacement"
         loading={busy}
-        confirmDisabled={busy || !reason.trim()}
+        confirmDisabled={busy}
         onCancel={() => {
           if (!busy) setCancelRemakeOpen(false);
         }}
-        onConfirm={() =>
-          void perform("Cancel Remake", undefined, undefined, ticket, reason)
-        }
+        onConfirm={() => {
+          if (busy) return;
+          setReasonAttempted(true);
+          if (!reason.trim()) { reasonInput.current?.focus(); return; }
+          void perform("Cancel Remake", undefined, undefined, ticket, reason);
+        }}
       >
         <label className="block text-sm">
           Cancellation reason
           <textarea
+            ref={reasonInput}
+            aria-invalid={reasonAttempted && !reason.trim()}
+            aria-describedby={reasonAttempted && !reason.trim() ? "replacement-reason-error" : undefined}
             maxLength={500}
             value={reason}
             disabled={busy}
             onChange={(event) => setReason(event.target.value)}
-            className="mt-1 block min-h-20 w-full rounded-md border border-outline-variant bg-surface p-2"
+            className="mt-1 block min-h-20 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
           />
+          {reasonAttempted && !reason.trim() && <span id="replacement-reason-error" role="alert" className="block text-xs text-error">Enter a cancellation reason.</span>}
         </label>
       </ConfirmDialog>
       <ConfirmDialog
@@ -532,17 +544,17 @@ export function KitchenActions({
         confirmDisabled={
           busy ||
           (!pending &&
-            partial?.action === "Undo Serve" &&
-            !correctionReason.trim()) ||
-          (!pending &&
             !Object.keys(positiveKitchenQuantities(partial?.values || {}))
               .length)
         }
         loading={busy}
         onCancel={() => {
-          if (!busy) setPartial(null);
+          if (!busy) { setCorrectionAttempted(false); setPartial(null); }
         }}
         onConfirm={() => {
+          if (busy) return;
+          setCorrectionAttempted(true);
+          if (!pending && partial?.action === "Undo Serve" && !correctionReason.trim()) { correctionInput.current?.focus(); return; }
           if (partial)
             void perform(
               partial.action,
@@ -600,12 +612,16 @@ export function KitchenActions({
               <label className="block text-sm">
                 Correction reason
                 <textarea
+                  ref={correctionInput}
+                  aria-invalid={!pending && correctionAttempted && !correctionReason.trim()}
+                  aria-describedby={!pending && correctionAttempted && !correctionReason.trim() ? "serve-correction-error" : undefined}
                   maxLength={500}
-                  className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+                  className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
                   value={correctionReason}
                   disabled={busy || Boolean(pending)}
                   onChange={(event) => setCorrectionReason(event.target.value)}
                 />
+                {!pending && correctionAttempted && !correctionReason.trim() && <span id="serve-correction-error" role="alert" className="block text-xs text-error">Enter a correction reason.</span>}
                 <span className="text-xs text-on-surface-variant">
                   Returns the selected quantity to ready to serve. No food is
                   manufactured and no stock, invoice or payment is reversed.
@@ -621,12 +637,15 @@ export function KitchenActions({
         title="Cancel the whole placed order?"
         description={`This cancels ${ticket.sales_order} across all kitchen stations, not just this ticket. Production or WIP movements must be explicitly reversed in Desk first. The session/table stays open.`}
         confirmLabel="Cancel placed order"
-        confirmDisabled={!reason.trim() || busy}
+        confirmDisabled={busy}
         loading={busy}
         onCancel={() => {
           if (!busy) setConfirm(false);
         }}
         onConfirm={() => {
+          if (busy) return;
+          setReasonAttempted(true);
+          if (!reason.trim()) { reasonInput.current?.focus(); return; }
           if (ticket.requires_cancel_pin) setPinOpen(true);
           else void perform("Cancel Order");
         }}
@@ -634,12 +653,16 @@ export function KitchenActions({
         <label className="block text-sm">
           Reason
           <textarea
-            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2"
+            ref={reasonInput}
+            aria-invalid={reasonAttempted && !reason.trim()}
+            aria-describedby={reasonAttempted && !reason.trim() ? "whole-order-reason-error" : undefined}
+            className="mt-2 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             maxLength={500}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             disabled={busy}
           />
+          {reasonAttempted && !reason.trim() && <span id="whole-order-reason-error" role="alert" className="block text-xs text-error">Enter a cancellation reason.</span>}
         </label>
       </ConfirmDialog>
       <ManagerPinDialog

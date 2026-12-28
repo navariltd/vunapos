@@ -1,4 +1,7 @@
+import base64
 import math
+import mimetypes
+from urllib.parse import urlsplit
 
 import frappe
 from frappe import _
@@ -8,12 +11,33 @@ from vunapos.utils.permissions import require_read
 
 # Print formats VunaPOS prints only when asked for by name, never as a doctype's default.
 KIOSK_ORDER_SLIP = "Kiosk Order Slip"
-NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP,)
+# The 80 mm receipt for restaurant bills, per invoice doctype. A retail sale never
+# falls back to it; a restaurant bill uses it unless its POS Profile names a format.
+RESTAURANT_RECEIPTS = {"Sales Invoice": "Restaurant Receipt", "POS Invoice": "Restaurant POS Receipt"}
+NAMED_ONLY_PRINT_FORMATS = (KIOSK_ORDER_SLIP, *RESTAURANT_RECEIPTS.values())
 
 
-def resolve_print_format(invoice_doctype, print_format=None):
-	if print_format:
+def resolve_print_format(invoice_doctype, print_format=None, restaurant=False):
+	if invoice_doctype == "Sales Order":
+		# History also sends the profile's invoice receipt when reprinting an order.
+		# Use the order's own layout so dates, totals and labels come from the right document.
+		def is_order_format(name):
+			return name == "Standard" or (
+				name
+				and frappe.db.exists("Print Format", {"name": name, "doc_type": "Sales Order", "disabled": 0})
+			)
+
+		if is_order_format(print_format):
+			return print_format
+		order_default = frappe.get_meta("Sales Order").default_print_format
+		if order_default not in NAMED_ONLY_PRINT_FORMATS and is_order_format(order_default):
+			return order_default
+	elif print_format:
 		return print_format
+
+	receipt = RESTAURANT_RECEIPTS.get(invoice_doctype) if restaurant else None
+	if receipt and frappe.db.get_value("Print Format", {"name": receipt, "disabled": 0}, "name"):
+		return receipt
 
 	default_format = frappe.db.get_value(
 		"Print Format",
@@ -33,7 +57,10 @@ def render_invoice(invoice_doctype, invoice_name, print_format=None):
 	if invoice_doctype not in (*SUPPORTED_INVOICE_DOCTYPES, *SUPPORTED_ORDER_DOCTYPES):
 		frappe.throw(_("Unsupported invoice doctype: {0}").format(invoice_doctype))
 	require_read(invoice_doctype, invoice_name)
-	resolved_print_format = resolve_print_format(invoice_doctype, print_format)
+	restaurant = invoice_doctype in RESTAURANT_RECEIPTS and bool(
+		frappe.db.get_value(invoice_doctype, invoice_name, "vunapos_restaurant_session")
+	)
+	resolved_print_format = resolve_print_format(invoice_doctype, print_format, restaurant=restaurant)
 	html = frappe.get_print(invoice_doctype, invoice_name, print_format=resolved_print_format)
 	return {
 		"invoice_doctype": invoice_doctype,
@@ -41,6 +68,54 @@ def render_invoice(invoice_doctype, invoice_name, print_format=None):
 		"print_format": resolved_print_format,
 		"html": html,
 	}
+
+
+def thermal_receipt_pdf(invoice_doctype, invoice_name, print_format=None):
+	from bs4 import BeautifulSoup
+	from frappe.utils.pdf import get_pdf
+	from frappe.utils.pdf_generator.page import read_local_resource
+
+	receipt = render_invoice(invoice_doctype, invoice_name, print_format)
+	soup = BeautifulSoup(receipt["html"], "html.parser")
+	# The thermal renderer runs on the site. Resolve its own files locally so
+	# neither the renderer nor the handheld has to call back through the tunnel.
+	site_hosts = {urlsplit(frappe.utils.get_url()).hostname, frappe.local.site}
+	for tag in soup.find_all(["script", "link", "img"]):
+		if tag.name == "script":
+			tag.decompose()
+			continue
+		src = tag.get("href" if tag.name == "link" else "src") or ""
+		url = urlsplit(src)
+		if url.hostname and url.hostname not in site_hosts:
+			continue
+		if not url.path.startswith(("/assets/", "/files/", "/private/files/")):
+			continue
+		if tag.name == "link" and "stylesheet" not in tag.get("rel", []):
+			continue
+		if resource := read_local_resource(src):
+			content, mime = resource
+			if tag.name == "img":
+				tag["src"] = (
+					f"data:{mime or mimetypes.guess_type(url.path)[0] or 'application/octet-stream'};base64,{content}"
+				)
+			else:
+				style = soup.new_tag("style")
+				style.string = base64.b64decode(content).decode("utf-8")
+				tag.replace_with(style)
+	pdf = get_pdf(
+		str(soup),
+		{
+			"proxy": "http://0.0.0.0:0",
+			"page-size": "Custom",
+			"page-width": "80mm",
+			"page-height": "205mm",
+			"margin-top": "1mm",
+			"margin-bottom": "1mm",
+			"margin-left": "1mm",
+			"margin-right": "1mm",
+		},
+	)
+	return {"pdf": base64.b64encode(pdf).decode("ascii")}
 
 
 def render_kitchen_ticket(ticket, action=None, delivery=False):

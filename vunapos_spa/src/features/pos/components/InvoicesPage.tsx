@@ -1,13 +1,17 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { ScrollableTabs } from "../../../components/ui/ScrollableTabs";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { LoaderCircle, Pencil, ShoppingCart } from "lucide-react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../../../components/ui/Button";
 import { navigateToInvoice } from "../../../lib/stores/navigationStore";
 import { unwrapVunaResponse, vunaMethods } from "../../../services/vunaApi";
 import type { HeldInvoiceDTO, ModeOfPaymentDTO } from "../types";
-import { statusBadgeClass } from "../utils";
-import { HeldInvoicesPanel } from "./HeldInvoicesPanel";
+
+
 import { CheckoutQueuePanel } from "./CheckoutQueuePanel";
+import { SubmittedInvoiceHistory } from "./SubmittedInvoiceHistory";
+import { useHistoryPages } from "../hooks/useHistoryPages";
 
 type Props = {
   posProfile?: string;
@@ -17,10 +21,11 @@ type Props = {
   heldLoading: boolean;
   currentShiftAvailable?: boolean;
   onBack: () => void;
-  onRestoreHeld?: (invoice: HeldInvoiceDTO) => void;
-  onCheckoutHeld?: (invoice: HeldInvoiceDTO) => void;
+  onRestoreHeld?: (invoice: HeldInvoiceDTO) => void | Promise<void>;
+  onCheckoutHeld?: (invoice: HeldInvoiceDTO) => void | Promise<void>;
 };
-type Filters = {
+export type Filters = {
+  search?: string;
   invoice: string;
   customer: string;
   from_date: string;
@@ -36,7 +41,7 @@ type InvoicePayment = {
   transaction_reference?: string;
   ke_payment_request?: string;
 };
-type HistoryInvoice = {
+export type HistoryInvoice = {
   name: string;
   doctype: string;
   posting_date: string;
@@ -61,7 +66,7 @@ type HistoryInvoice = {
   vunapos_closing_entry?: string;
   payments: InvoicePayment[];
 };
-type History = {
+export type History = {
   invoices: HistoryInvoice[];
   has_more: boolean;
   opening_entry?: string;
@@ -80,8 +85,8 @@ type InvoiceTab = "history" | "orders" | "draft-orders" | "queue" | "issues";
 const INVOICE_TAB_STORAGE_KEY = "vunapos.invoices-tab";
 const INVOICE_FILTERS_STORAGE_KEY = "vunapos.invoices-filters";
 const EMPTY_INVOICE_FILTERS: Filters = { invoice: "", customer: "", from_date: "", to_date: "", status: "", payment_mode: "", sale_type: "", current_shift: "1" };
-type DraftFilters = Pick<Filters, "invoice" | "customer" | "from_date" | "to_date">;
-const EMPTY_DRAFT_FILTERS: DraftFilters = { invoice: "", customer: "", from_date: "", to_date: "" };
+type DraftFilters = Filters;
+const EMPTY_DRAFT_FILTERS: DraftFilters = { ...EMPTY_INVOICE_FILTERS, current_shift: "0" };
 function readInvoiceFilters(): Filters {
   if (typeof window === "undefined") return EMPTY_INVOICE_FILTERS;
   try {
@@ -89,8 +94,6 @@ function readInvoiceFilters(): Filters {
     return saved && typeof saved === "object" ? { ...EMPTY_INVOICE_FILTERS, ...saved } : EMPTY_INVOICE_FILTERS;
   } catch { return EMPTY_INVOICE_FILTERS; }
 }
-const fieldClass =
-  "rounded-md border border-outline-variant bg-surface px-3 py-2 text-sm outline-none focus:border-primary";
 
 export function InvoicesPage({
   posProfile,
@@ -119,12 +122,34 @@ export function InvoicesPage({
     window.localStorage.setItem(INVOICE_FILTERS_STORAGE_KEY, JSON.stringify(filters));
   }, [filters]);
   const [start, setStart] = useState(0);
+  const [searchVisible, setSearchVisible] = useState(true);
+  const lastScroll = useRef(0);
+  const [openingDraft, setOpeningDraft] = useState<string | null>(null);
+  const openingRef = useRef(false);
+  const openDraft = async (invoice: HeldInvoiceDTO, checkout: boolean) => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpeningDraft(invoice.name);
+    try {
+      await (checkout ? onCheckoutHeld?.(invoice) : onRestoreHeld?.(invoice));
+    } finally {
+      openingRef.current = false;
+      setOpeningDraft(null);
+    }
+  };
+  const selectTab = (next: InvoiceTab) => {
+    setSearchVisible(true);
+    setTab(next);
+    setStart(0);
+    setFilters(current => ({ ...current, status: "", payment_mode: "", sale_type: "" }));
+  };
   const call = useFrappeGetCall<unknown>(
     vunaMethods.getInvoiceHistory,
     {
       pos_profile: posProfile,
       document_type: tab === "orders" ? "Order" : tab === "draft-orders" ? "Draft Order" : "Invoice",
       ...filters,
+      search: filters.search,
       current_shift: currentShiftAvailable ? filters.current_shift : "0",
       start,
       page_length: 50,
@@ -132,6 +157,11 @@ export function InvoicesPage({
     posProfile && (tab === "history" || tab === "orders" || tab === "draft-orders")
       ? ["vunapos_invoice_history", posProfile, tab, filters, start, currentShiftAvailable]
       : null,
+    {
+      // Reuse recent requests when switching tabs; keep focus/reconnect refreshes.
+      dedupingInterval: 30_000,
+      focusThrottleInterval: 30_000,
+    },
   );
   let history: History | null = null;
   let error = call.error?.message || "";
@@ -141,6 +171,7 @@ export function InvoicesPage({
     error =
       err instanceof Error ? err.message : "Unable to load invoice history";
   }
+  const accumulated = useHistoryPages(JSON.stringify([posProfile, tab, filters, currentShiftAvailable]), start, history);
   const update = (field: keyof Filters, value: string) => {
     setFilters((current) => ({ ...current, [field]: value }));
     setStart(0);
@@ -156,12 +187,12 @@ export function InvoicesPage({
     const matchesCustomer = [invoice.customer, invoice.customer_name].some((value) =>
       (value || "").toLowerCase().includes(customerQuery)
     );
-    const date = (invoice.posting_date || invoice.modified || "").slice(0, 10);
+    const date = (invoice.modified || invoice.posting_date || "").slice(0, 10);
     const matchesFrom = !draftFilters.from_date || date >= draftFilters.from_date;
     const matchesTo = !draftFilters.to_date || date <= draftFilters.to_date;
-    return matchesInvoice && matchesCustomer && matchesFrom && matchesTo;
+    return matchesInvoice && matchesCustomer && matchesFrom && matchesTo && [invoice.name, invoice.customer, invoice.customer_name].some(value => (value || "").toLowerCase().includes((draftFilters.search || "").trim().toLowerCase()));
   });
-  const isOrderTab = tab === "orders" || tab === "draft-orders";
+
   const openDetails = (event: MouseEvent<HTMLElement>) => {
     const link = (event.target as HTMLElement).closest<HTMLAnchorElement>(
       'a[href^="/app/"]',
@@ -177,13 +208,20 @@ export function InvoicesPage({
   return (
     <section
       onClick={openDetails}
-      className="min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4"
+      onScroll={event => {
+        const y = Math.max(0, event.currentTarget.scrollTop);
+        if (Math.abs(y - lastScroll.current) < 8 && y > 16) return;
+        const focused = document.activeElement?.closest("[data-history-search]");
+        setSearchVisible(window.innerWidth >= 768 || !!focused || y < 64 || y < lastScroll.current);
+        lastScroll.current = y;
+      }}
+      className={`min-h-0 flex-1 overflow-y-auto border-t border-outline-variant bg-surface p-4 pb-[84px] lg:pb-4 ${tab !== "queue" ? "retail-theme" : ""}`}
     >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="hidden flex-wrap items-center justify-between gap-3 md:flex">
           <div>
             <h2 className="text-lg font-semibold">Sales History</h2>
-            <p className="text-sm text-on-surface-variant">
+            <p className={`text-sm text-on-surface-variant ${tab !== "queue" ? "hidden" : ""}`}>
               {tab === "orders"
                 ? "Review submitted and cancelled Sales Orders."
                 : tab === "draft-orders"
@@ -191,404 +229,56 @@ export function InvoicesPage({
                 : onRestoreHeld ? "Review completed sales and restore draft invoices." : "Review completed sales and draft invoices."}
             </p>
           </div>
-          <Button onClick={onBack}>Back to POS</Button>
+          <div className={tab !== "queue" ? "hidden sm:block" : undefined}><Button variant={tab !== "queue" ? "ghost" : "primary"} onClick={onBack}>Back to POS</Button></div>
         </div>
-        <div className="flex border-b border-outline-variant">
-          <Tab active={tab === "history"} onClick={() => setTab("history")}>
-            Sales Invoices
-          </Tab>
-          <Tab active={tab === "issues"} onClick={() => setTab("issues")}>
-            Draft Invoices
-          </Tab>
-          <Tab active={tab === "orders"} onClick={() => setTab("orders")}>
-            Sales Orders
-          </Tab>
-          <Tab active={tab === "draft-orders"} onClick={() => setTab("draft-orders")}>
-            Draft Orders
-          </Tab>
-          <Tab active={tab === "queue"} onClick={() => setTab("queue")}>
-            Checkout Queue
-          </Tab>
+        <div className="sticky -top-4 z-30 bg-surface md:static">
+          <ScrollableTabs label="Sales documents" active={tab} tabs={[
+            { id: "history", label: "Sales Invoices" },
+            { id: "issues", label: "Draft Invoices" },
+            { id: "orders", label: "Sales Orders" },
+            { id: "draft-orders", label: "Draft Orders" },
+            { id: "queue", label: "Checkout Queue" },
+          ]} onSelect={key => selectTab(key as typeof tab)}/>
         </div>
         {tab === "queue" ? (
           <CheckoutQueuePanel posProfile={posProfile} currency={currency} />
+
         ) : tab === "issues" ? (
-          <>
-            <div className="grid gap-3 rounded-lg border border-outline-variant p-4 sm:grid-cols-2 lg:grid-cols-4">
-              <input className={fieldClass} placeholder="Invoice number" value={draftFilters.invoice} onChange={(event) => setDraftFilters((current) => ({ ...current, invoice: event.target.value }))} />
-              <input className={fieldClass} placeholder="Customer ID or name" value={draftFilters.customer} onChange={(event) => setDraftFilters((current) => ({ ...current, customer: event.target.value }))} />
-              <DateFilter label="From date" value={draftFilters.from_date} onChange={(value) => setDraftFilters((current) => ({ ...current, from_date: value }))} />
-              <DateFilter label="To date" value={draftFilters.to_date} onChange={(value) => setDraftFilters((current) => ({ ...current, to_date: value }))} />
-              <Button variant="ghost" onClick={() => setDraftFilters(EMPTY_DRAFT_FILTERS)}>Clear filters</Button>
-            </div>
-            <HeldInvoicesPanel
-              currency={currency}
-              heldInvoices={filteredHeldInvoices}
-              isLoading={heldLoading}
-              onEdit={onRestoreHeld}
-              onCheckout={onCheckoutHeld}
-            />
-          </>
+          <SubmittedInvoiceHistory key="draft-invoices"
+            searchVisible={searchVisible}
+            documentType="Draft Invoice" filters={draftFilters}
+            update={(key, value) => setDraftFilters(current => ({ ...current, [key]: value }))}
+            clearFilters={() => setDraftFilters(EMPTY_DRAFT_FILTERS)}
+            paymentModes={[]} currentShiftAvailable={false}
+            history={{ invoices: filteredHeldInvoices.map(invoice => ({
+              name: invoice.name, doctype: invoice.doctype || "Sales Invoice",
+              customer: invoice.customer || "", customer_name: invoice.customer_name,
+              posting_date: (invoice.modified || invoice.posting_date || "").slice(0, 10),
+              posting_time: invoice.modified, currency: invoice.currency,
+              grand_total: invoice.total ?? invoice.rounded_total ?? invoice.grand_total ?? 0,
+              paid_amount: 0, outstanding_amount: 0, total_qty: 0, docstatus: 0,
+              status: "Draft", is_return: false, payments: [],
+            })), has_more: false, summary: { invoice_count: filteredHeldInvoices.length,
+              gross_sales: 0, returns_count: 0, returns: 0, net_sales: 0,
+              outstanding: 0, credit_sales: 0, credit_outstanding: 0 } }}
+            error="" loading={heldLoading} currency={currency} start={0} setStart={() => {}}
+            renderActions={row => {
+              const invoice = filteredHeldInvoices.find(item => item.name === row.name)!;
+              return <div className="flex justify-end gap-2">
+                {onRestoreHeld ? <Button disabled={!!openingDraft} aria-busy={openingDraft === invoice.name} variant="ghost" className="gap-2 border border-outline-variant max-lg:w-11 max-lg:p-0" aria-label={openingDraft === invoice.name ? `Opening ${invoice.name}` : `Edit ${invoice.name}`} title={openingDraft === invoice.name ? "Opening…" : "Edit"} onClick={() => void openDraft(invoice, false)}>{openingDraft === invoice.name ? <LoaderCircle size={18} className="animate-spin"/> : <Pencil size={18}/>}<span className="hidden lg:inline">{openingDraft === invoice.name ? "Opening…" : "Edit"}</span></Button> : null}
+                {onCheckoutHeld ? <Button disabled={!!openingDraft} variant="tonal" className="gap-2 max-lg:w-11 max-lg:p-0" aria-label={`Checkout ${invoice.name}`} title="Checkout" onClick={() => void openDraft(invoice, true)}><ShoppingCart size={18}/><span className="hidden lg:inline">Checkout</span></Button> : null}
+              </div>;
+            }}
+          />
         ) : (
-          <>
-            <div className="grid gap-3 rounded-lg border border-outline-variant p-4 sm:grid-cols-2 lg:grid-cols-4">
-              <input
-                className={fieldClass}
-                placeholder="Invoice number"
-                value={filters.invoice}
-                onChange={(event) => update("invoice", event.target.value)}
-              />
-              <input
-                className={fieldClass}
-                placeholder="Customer ID"
-                value={filters.customer}
-                onChange={(event) => update("customer", event.target.value)}
-              />
-              <DateFilter
-                label="From date"
-                value={filters.from_date}
-                onChange={(value) => update("from_date", value)}
-              />
-              <DateFilter
-                label="To date"
-                value={filters.to_date}
-                onChange={(value) => update("to_date", value)}
-              />
-              <select
-                className={fieldClass}
-                value={filters.status}
-                onChange={(event) => update("status", event.target.value)}
-              >
-                <option value="">All statuses</option>
-                {(isOrderTab
-                  ? [
-                      "Draft",
-                      "To Deliver and Bill",
-                      "To Deliver",
-                      "To Bill",
-                      "Completed",
-                      "On Hold",
-                      "Closed",
-                      "Cancelled",
-                    ]
-                  : ["Paid", "Partly Paid", "Unpaid", "Overdue", "Credit Note", "Cancelled"]
-                ).map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-              <select
-                className={fieldClass}
-                value={filters.payment_mode}
-                onChange={(event) => update("payment_mode", event.target.value)}
-              >
-                <option value="">All payment modes</option>
-                {paymentModes.map((row) => (
-                  <option key={row.mode_of_payment}>
-                    {row.mode_of_payment}
-                  </option>
-                ))}
-              </select>
-              <select
-                className={fieldClass}
-                value={filters.sale_type}
-                onChange={(event) => update("sale_type", event.target.value)}
-              >
-                <option value="">All sale types</option>
-                <option>Cash Sale</option>
-                <option>Credit Sale</option>
-              </select>
-              {currentShiftAvailable ? <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={filters.current_shift === "1"}
-                  onChange={(event) =>
-                    update("current_shift", event.target.checked ? "1" : "0")
-                  }
-                />
-                Current shift only
-              </label> : null}
-              <Button variant="ghost" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            </div>
-            {error ? <Notice>{error}</Notice> : null}
-            {history ? (
-              <>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <Summary
-                    label={tab === "orders" || tab === "draft-orders" ? "Orders" : "Invoices"}
-                    value={String(history.summary.invoice_count)}
-                  />
-                  <Summary
-                    label="Gross sales"
-                    value={money(history.summary.gross_sales, currency)}
-                  />
-                  <Summary
-                    label="Returns"
-                    value={money(history.summary.returns, currency)}
-                  />
-                  {!isOrderTab ? (
-                    <Summary
-                      label="Outstanding"
-                      value={money(history.summary.outstanding, currency)}
-                    />
-                  ) : null}
-                  <Summary
-                    label="Credit sales"
-                    value={money(history.summary.credit_sales, currency)}
-                  />
-                  {!isOrderTab ? (
-                    <Summary
-                      label="Credit outstanding"
-                      value={money(history.summary.credit_outstanding, currency)}
-                    />
-                  ) : null}
-                </div>
-                <div className="h-[32rem] overflow-auto rounded-lg border border-outline-variant">
-                  <table className="w-full min-w-[1050px] text-left text-sm">
-                    <thead className="sticky top-0 z-10 bg-surface-container-low text-xs text-on-surface-variant">
-                      <tr>
-                        <th className="px-3 py-3">{tab === "orders" ? "Order" : "Invoice"}</th>
-                        <th>Date / time</th>
-                        <th>Customer</th>
-                        <th>Cashier / shift</th>
-                        <th>Items</th>
-                        <th>Payment</th>
-                        <th>Total</th>
-                        {!isOrderTab ? <th>Outstanding</th> : null}
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {history.invoices.length ? (
-                        history.invoices.map((row) => (
-                          <tr
-                            key={row.name}
-                            className="h-16 cursor-pointer border-t border-outline-variant transition-colors hover:bg-surface-container-low focus-visible:bg-surface-container-low focus-visible:outline-none"
-                            role="button"
-                            tabIndex={0}
-                            onClick={(event) => {
-                              if ((event.target as HTMLElement).closest("a, button")) return;
-                              navigateToInvoice(row.name, row.doctype);
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                navigateToInvoice(row.name, row.doctype);
-                              }
-                            }}
-                          >
-                            <td className="px-3 py-3">
-                              <a
-                                className="font-medium text-primary hover:underline"
-                                  href={`/app/${row.doctype.toLowerCase().replaceAll(" ", "-")}/${encodeURIComponent(row.name)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {row.name}
-                              </a>
-                              {row.vunapos_credit_sale ? (
-                                <span className="mt-1 block w-fit rounded-full bg-tertiary-container px-2 py-0.5 text-xs font-medium text-on-tertiary-container">
-                                  Credit Sale
-                                </span>
-                              ) : null}
-                            </td>
-                            <td>
-                              {formatDate(row.posting_date)}
-                              <span className="block text-xs text-on-surface-variant">
-                                {formatTime(
-                                  row.posting_time,
-                                )}
-                              </span>
-                              {row.vunapos_credit_sale && row.due_date ? (
-                                <span className="block text-xs text-on-surface-variant">
-                                  Due {formatDate(row.due_date)}
-                                </span>
-                              ) : null}
-                            </td>
-                            <td className="max-w-[16rem]">
-                              <span className="block truncate" title={row.customer_name || row.customer}>
-                                {row.customer_name || row.customer}
-                              </span>
-                              <span className="block truncate text-xs text-on-surface-variant" title={row.customer}>
-                                {row.customer}
-                              </span>
-                            </td>
-                            <td>
-                              {row.vunapos_session_cashier || "-"}
-                              <span className="block text-xs text-on-surface-variant">
-                                {row.vunapos_opening_entry || "No shift"}
-                              </span>
-                            </td>
-                            <td>{row.total_qty}</td>
-                            <td>
-                              {row.payments.length
-                                ? row.payments.map((payment) => (
-                                    <PaymentLine
-                                      key={`${payment.mode_of_payment}-${payment.transaction_reference || payment.ke_payment_request || payment.amount}`}
-                                      payment={payment}
-                                      currency={row.currency || currency}
-                                    />
-                                  ))
-                                : row.vunapos_credit_sale
-                                  ? "No deposit"
-                                  : "-"}
-                            </td>
-                            <td className="font-medium">
-                              {money(row.grand_total, row.currency || currency)}
-                            </td>
-                            {!isOrderTab ? (
-                              <td>
-                                {money(
-                                  row.outstanding_amount,
-                                  row.currency || currency,
-                                )}
-                              </td>
-                            ) : null}
-                            <td>
-                              <Status value={row.workflow_enabled && row.workflow_state ? row.workflow_state : row.status} workflow={Boolean(row.workflow_enabled && row.workflow_state)} />
-                            </td>
-                          </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td
-                            colSpan={isOrderTab ? 8 : 9}
-                            className="p-8 text-center text-on-surface-variant"
-                          >
-                            No {tab === "orders" ? "orders" : "invoices"} match these filters.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    disabled={!start}
-                    onClick={() => setStart(Math.max(0, start - 50))}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={!history.has_more}
-                    onClick={() => setStart(start + 50)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </>
-            ) : call.isLoading ? (
-              <p className="py-12 text-center text-sm text-on-surface-variant">
-                Loading invoice history...
-              </p>
-            ) : null}
-          </>
+          <SubmittedInvoiceHistory key={tab} filters={filters} update={update} clearFilters={clearFilters}
+            searchVisible={searchVisible}
+            documentType={tab === "orders" ? "Order" : tab === "draft-orders" ? "Draft Order" : "Invoice"}
+            paymentModes={paymentModes} currentShiftAvailable={currentShiftAvailable}
+            history={accumulated.data} error={error} loading={!error && (call.isLoading || accumulated.loadedStart !== start)} currency={currency}
+            start={start} setStart={next => setStart(current => current === start ? next : current)} onRetry={() => void call.mutate()} />
         )}
       </div>
     </section>
   );
-}
-
-function Tab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      className={`cursor-pointer px-5 py-3 text-sm font-medium transition-colors hover:text-primary ${active ? "border-b-2 border-primary text-primary" : "text-on-surface-variant"}`}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-function DateFilter({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <input
-      className={fieldClass}
-      type="date"
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  );
-}
-function Summary({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-      <p className="text-xs text-on-surface-variant">{label}</p>
-      <p className="mt-1 text-lg font-semibold">{value}</p>
-    </div>
-  );
-}
-function PaymentLine({
-  payment,
-  currency,
-}: {
-  payment: InvoicePayment;
-  currency?: string;
-}) {
-  const reference = payment.transaction_reference || payment.ke_payment_request;
-  return (
-    <span className="block">
-      {payment.mode_of_payment}: {money(payment.amount, currency)}
-      {reference ? (
-        <span className="block text-xs text-on-surface-variant">
-          Ref {reference}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-function Status({ value, workflow = false }: { value: string; workflow?: boolean }) {
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadgeClass(value, workflow)}`}
-    >
-      {value}
-    </span>
-  );
-}
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-md border border-error bg-error-container p-3 text-sm text-on-error-container">
-      {children}
-    </div>
-  );
-}
-function money(value: number, currency?: string) {
-  return new Intl.NumberFormat(undefined, {
-    style: currency ? "currency" : "decimal",
-    currency: currency || undefined,
-  }).format(value);
-}
-function formatDate(value?: string) {
-  if (!value) return "-";
-  const date = value.split(" ")[0];
-  const [year, month, day] = date.split("-");
-  return year && month && day ? `${day}/${month}/${year}` : date;
-}
-function formatTime(value?: string) {
-  if (!value) return "";
-  const time = value.split(" ")[1] || value;
-  const parts = time.split(".")[0].split(":");
-  return parts.length >= 2
-    ? `${parts[0]}:${parts[1]}:${parts[2] || "00"}`
-    : time.split(".")[0];
 }

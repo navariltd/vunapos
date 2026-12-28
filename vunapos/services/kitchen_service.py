@@ -589,6 +589,7 @@ def get_ticket(name, for_update=False):
 
 	notes = current_notes(doc.name)
 	user_names = ticket_user_names([doc])
+	from vunapos.dto.restaurant import sales_person_names
 
 	return {
 		"timing": derive_timing(doc.items, doc.sent_at, doc.status, events[doc.name], progress, details=True),
@@ -657,6 +658,9 @@ def get_ticket(name, for_update=False):
 		"sent_by_name": user_names.get(doc.sent_by) or doc.sent_by,
 		"waiter": doc.waiter,
 		"waiter_name": user_names.get(doc.waiter) or doc.waiter,
+		"sales_person_names": sales_person_names([doc.sales_order]).get(doc.sales_order, [])
+		if doc.sales_order
+		else [],
 		"order_note": doc.order_note,
 		"items": [
 			{

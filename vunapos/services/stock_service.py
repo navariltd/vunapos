@@ -215,7 +215,7 @@ def warehouse_valuation_rates(warehouse, codes):
 	)
 
 
-def catalogue(pos_profile, query=None, item_code=None):
+def catalogue(pos_profile, query=None, item_code=None, start=0, page_length=60):
 	profile = profile_context(pos_profile, "vunapos_allow_stock_requests")
 	_request_catalogue_permission()
 	query = str(query or "").strip()[:140]
@@ -229,8 +229,9 @@ def catalogue(pos_profile, query=None, item_code=None):
 		if query
 		else None,
 		fields=["name", "item_code", "item_name", "image", "stock_uom", "sales_uom"],
-		order_by="item_name asc",
-		limit_page_length=60,
+		order_by="item_name asc, name asc",
+		limit_start=0 if item_code else max(0, cint(start)),
+		limit_page_length=min(60, max(1, cint(page_length))),
 	)
 	rates = warehouse_valuation_rates(profile.warehouse, [row.name for row in rows])
 	currency = frappe.get_cached_value("Company", profile.company, "default_currency")
@@ -312,7 +313,18 @@ def _stock_result(doc, profile=None):
 			"name": workflow.name,
 			"state": doc.get(workflow.workflow_state_field),
 			"actions": [
-				{"action": row.action, "next_state": row.next_state}
+				{
+					"action": row.action,
+					"next_state": row.next_state,
+					"next_docstatus": next(
+						(
+							cint(s.doc_status)
+							for s in workflow.get("states") or []
+							if s.state == row.next_state
+						),
+						None,
+					),
+				}
 				for row in get_transitions(doc, workflow=workflow)
 				if has_approval_access(frappe.session.user, doc, row)
 			]
@@ -424,10 +436,19 @@ def submit_request(pos_profile, name, modified):
 
 
 def create_request(
-	pos_profile, items, required_by, request_key, notes=None, hold=False, draft_name=None, draft_modified=None
+	pos_profile,
+	items,
+	required_by,
+	request_key,
+	notes=None,
+	hold=False,
+	draft_name=None,
+	draft_modified=None,
+	save_only=False,
 ):
 	profile = profile_context(pos_profile, "vunapos_allow_stock_requests")
 	hold = bool(cint(hold))
+	save_only = bool(cint(save_only))
 	if not draft_name:
 		require_create("Material Request")
 	require_read("Material Request")
@@ -519,6 +540,7 @@ def create_request(
 		doc.save()
 		if (
 			not hold
+			and not save_only
 			and not get_workflow_name(doc.doctype)
 			and frappe.has_permission(doc.doctype, "submit", doc=doc)
 		):
@@ -562,7 +584,8 @@ def create_request(
 			"vunapos_stock_request_held": hold,
 		}
 	)
-	return _save(doc, hold=hold, profile=profile)
+	# Save-only is a normal draft, not a held request. Keep legacy callers unchanged.
+	return _save(doc, hold=hold or save_only, profile=profile)
 
 
 def held_requests(pos_profile):
@@ -1115,7 +1138,18 @@ def _receipt_state(profile, source, doc, pending):
 			"name": definition.name,
 			"state": doc.get(definition.workflow_state_field),
 			"actions": [
-				{"action": row.action, "next_state": row.next_state}
+				{
+					"action": row.action,
+					"next_state": row.next_state,
+					"next_docstatus": next(
+						(
+							cint(s.doc_status)
+							for s in definition.get("states") or []
+							if s.state == row.next_state
+						),
+						None,
+					),
+				}
 				for row in get_transitions(doc, workflow=definition)
 				if has_approval_access(frappe.session.user, doc, row)
 				and not (
@@ -1373,7 +1407,7 @@ def _accepted_quantities(value):
 	return quantities
 
 
-def end_transit(pos_profile, stock_entry, review, quantities=None, request_key=None):
+def end_transit(pos_profile, stock_entry, review, quantities=None, request_key=None, save_draft=False):
 	from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 
 	profile = profile_context(pos_profile, "vunapos_allow_end_transit")
@@ -1382,6 +1416,8 @@ def end_transit(pos_profile, stock_entry, review, quantities=None, request_key=N
 	source.check_permission("read")
 	accepted = _accepted_quantities(quantities)
 	stamp = fingerprint([review, accepted])
+	if cint(save_draft):
+		stamp = fingerprint([review, accepted, "draft"])
 	if request_key is not None and (
 		not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 140
 	):
@@ -1505,4 +1541,4 @@ def end_transit(pos_profile, stock_entry, review, quantities=None, request_key=N
 	doc.vunapos_created_in_pos = 1
 	doc.vunapos_stock_receipt_key = key
 	doc.vunapos_stock_receipt_fingerprint = stamp
-	return _save(doc)
+	return _save(doc, hold=bool(cint(save_draft)))

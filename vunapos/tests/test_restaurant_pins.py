@@ -88,6 +88,17 @@ class TestRestaurantPins(IntegrationTestCase):
 		self.assertEqual(order.vunapos_waiter, self.waiter)
 		self.assertEqual(order.sales_team[0].sales_person, self.people[0])
 
+	def test_open_visits_list_the_salespeople_who_sold_the_rounds(self):
+		self.assertTrue(self._place(**self._credentials(0))["ok"])
+		self.assertTrue(self._place(**self._credentials(1))["ok"])
+		self.assertTrue(self._place(**self._credentials(0))["ok"])
+		listed = restaurant.list_sessions(self.profile)
+		self.assertTrue(listed["ok"], listed)
+		row = next(row for row in listed["data"] if row["name"] == self.session)
+		# One entry per salesperson, in the order they first sold, and never the device user.
+		self.assertEqual(row["sales_person_names"], self.people[:2])
+		self.assertEqual(row["waiter"], self.waiter)
+
 	def test_expired_wrong_user_wrong_profile_and_wrong_identity_tokens_are_rejected(self):
 		credentials = self._credentials()
 		profile = resolve_pos_profile(self.profile)

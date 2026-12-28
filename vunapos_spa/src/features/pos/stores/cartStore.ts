@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { notifyRetailStockCommitted } from "../retailStockEvents";
 
 import type {
 	CustomerDTO,
@@ -225,11 +226,13 @@ function preservePricingOverrides(invoice: InvoiceDTO, sourceItems: InvoiceItemD
 			const exactIndex = sourceItems.findIndex((candidate, index) =>
 				unmatchedSourceIndexes.has(index)
 				&& candidate.item_code === item.item_code
+				&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item)
 				&& (candidate.uom || candidate.stock_uom) === (item.uom || item.stock_uom)
 				&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
 			);
 			const sourceIndex = exactIndex >= 0 ? exactIndex : sourceItems.findIndex((candidate, index) =>
-				unmatchedSourceIndexes.has(index) && candidate.item_code === item.item_code,
+				unmatchedSourceIndexes.has(index) && candidate.item_code === item.item_code
+				&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item),
 			);
 			const source = sourceIndex >= 0 ? sourceItems[sourceIndex] : undefined;
 			if (sourceIndex >= 0) unmatchedSourceIndexes.delete(sourceIndex);
@@ -260,11 +263,13 @@ function localizePreviewInvoice(
 		const matchingIndex = localItems.findIndex((candidate, index) =>
 			unmatchedLocalIndexes.has(index)
 			&& candidate.item_code === item.item_code
+			&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item)
 			&& (candidate.uom || candidate.stock_uom) === (item.uom || item.stock_uom)
 			&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
 		);
 		const fallbackIndex = matchingIndex >= 0 ? matchingIndex : localItems.findIndex((candidate, index) =>
-			unmatchedLocalIndexes.has(index) && candidate.item_code === item.item_code,
+			unmatchedLocalIndexes.has(index) && candidate.item_code === item.item_code
+			&& Boolean(candidate.is_free_item) === Boolean(item.is_free_item),
 		);
 		if (fallbackIndex < 0) return undefined;
 		unmatchedLocalIndexes.delete(fallbackIndex);
@@ -317,17 +322,14 @@ function assembledToInvoiceDTO(
 	sourceItems: InvoiceItemDTO[],
 	sourceInvoice?: Pick<InvoiceDTO, "doctype" | "name">,
 ): InvoiceDTO {
-	const metadataFor = (item: AssembledInvoice["items"][number]) => sourceItems.find((candidate) =>
-		candidate.item_code === item.item_code
-		&& (candidate.uom || candidate.stock_uom) === (item.uom || candidate.stock_uom)
-		&& Number(candidate.conversion_factor || 1) === Number(item.conversion_factor || 1),
-	) || sourceItems.find((candidate) => candidate.item_code === item.item_code);
+	// The local engine maps cart rows in order; item/UOM lookup would reuse
+	// the first duplicate's identity and pricing metadata for every copy.
 	return {
 		doctype: sourceInvoice?.doctype || "Sales Invoice",
 		name: sourceInvoice?.name || "Not invoiced yet",
 		docstatus: 0,
-		items: assembled.items.map((item) => {
-			const meta = metadataFor(item);
+		items: assembled.items.map((item, index) => {
+			const meta = sourceItems[index];
 			return {
 				row_name: meta?.row_name || item.item_code,
 				cart_line_id: meta?.cart_line_id || createCartLineId({
@@ -413,8 +415,10 @@ async function assembleLocalCart(items: InvoiceItemDTO[]): Promise<AssembledInvo
 	);
 	// Every override replaces the previous one. Never use the already-discounted
 	// selling rate as the base or sequential edits will compound discounts.
-	const rateByLine = new Map(items.map((row) => [
-		`${row.item_code}::${row.uom || row.stock_uom || ""}::${Number(row.conversion_factor || 1)}`,
+	const cart = items.map(row => ({ item_code: row.item_code, qty: row.qty, uom: row.uom,
+		conversion_factor: row.conversion_factor, pricing_override: row.pricing_override }));
+	const rateByLine = new Map<object, number>(items.map((row, index) => [
+		cart[index],
 		Number(
 			row.catalogue_pricing_rule?.preview_qty === row.qty
 				? row.catalogue_pricing_rule.rate
@@ -422,16 +426,8 @@ async function assembleLocalCart(items: InvoiceItemDTO[]): Promise<AssembledInvo
 		),
 	]));
 	return assembleInvoice({
-		cart: items.map((row) => ({
-			item_code: row.item_code,
-			qty: row.qty,
-			uom: row.uom,
-			conversion_factor: row.conversion_factor,
-			pricing_override: row.pricing_override,
-		})),
-		priceResolver: (code, line) => rateByLine.get(
-			`${code}::${line?.uom || ""}::${Number(line?.conversion_factor || 1)}`,
-		),
+		cart,
+		priceResolver: (_code, line) => line ? rateByLine.get(line) : undefined,
 		taxRows: taxTemplate?.taxes ?? [],
 		itemTaxResolver: (code) => {
 			const templateName = itemTaxTemplateByCode.get(code);
@@ -745,6 +741,7 @@ export function refreshSoldItemStock(codes: string[], profile: string | undefine
 			await Promise.all(Object.entries(quantities).map(([code, qty]) => itemRepository.updateActualQty(code, qty)));
 		}
 		useRuntimeCacheStore.getState().touch();
+		notifyRetailStockCommitted(profile, codes);
 	}).catch(error => console.error("Failed to refresh sold item stock", error));
 }
 
@@ -775,13 +772,15 @@ export function getActiveCustomer(
 export type SubmitCartResult = { invoice: InvoiceDTO; printPayload: PrintPayload | null; renderBrowserReceipt?: boolean };
 
 type CartActions = {
+	setCheckoutPreviewContext: (context: unknown) => void;
+	invalidateCheckoutPreview: () => void;
 	setPosProfile: (posProfile: string | undefined) => void;
 	setNewItemPosition: (position: "Top" | "Bottom" | undefined) => void;
 	setDefaultCustomer: (customer: CustomerDTO | null) => void;
 	setSelectedCustomer: (customer: CustomerDTO | null | undefined) => void;
 	setTransactionOrderType: (orderType: "Sales Invoice" | "Sales Order") => void;
 	addCartItem: (item: ItemDTO, api: CartApi) => Promise<string | undefined>;
-	addCartItemUom: (lineId: string, uom: string, conversionFactor: number, api: CartApi) => Promise<void>;
+	duplicateCartItem: (lineId: string, api: CartApi) => Promise<void>;
 	scanBarcode: (barcode: string, api: CartApi) => Promise<ItemDTO>;
 	updateCartItemQty: (rowName: string, qty: number, api: CartApi) => Promise<void>;
 	updateCartItemUom: (rowName: string, uom: string, conversionFactor: number, api: CartApi) => Promise<void>;
@@ -848,6 +847,16 @@ export const useCartStore = create<CartStore>((set, get) => {
 
 	type PreviewParams = Parameters<typeof previewInvoice>[1];
 	const activePreviews = new Map<string, Promise<InvoiceDTO>>();
+	let checkoutPreviewContext: unknown;
+	let previewGeneration = 0;
+	let previewRequestRevision = 0;
+	let confirmedPreview: { key: string; startedAt: number; invoice: InvoiceDTO } | undefined;
+	function invalidateCheckoutPreview() {
+		++previewGeneration;
+		++localCartRevision;
+		confirmedPreview = undefined;
+		pricingPreviewCache.clear();
+	}
 	function pricingPreviewKey(params: PreviewParams, api: CartApi) {
 		const apiFunction = api.previewInvoice as unknown as object;
 		let apiId = previewApiIds.get(apiFunction);
@@ -855,7 +864,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			apiId = nextPreviewApiId++;
 			previewApiIds.set(apiFunction, apiId);
 		}
-		return JSON.stringify([apiId, params]);
+		return JSON.stringify([previewGeneration, apiId, params]);
 	}
 
 	function previewParams(items: InvoiceItemDTO[], invoice?: InvoiceDTO | null, doctype?: string): PreviewParams {
@@ -874,7 +883,16 @@ export const useCartStore = create<CartStore>((set, get) => {
 		const key = pricingPreviewKey(params, api);
 		const running = activePreviews.get(key);
 		if (running) return running;
-		const request = previewInvoice(api.previewInvoice, params).finally(() => activePreviews.delete(key));
+		const generation = previewGeneration;
+		const requestRevision = ++previewRequestRevision;
+		const startedAt = Date.now();
+		confirmedPreview = undefined;
+		const request = previewInvoice(api.previewInvoice, params).then((invoice) => {
+			if (generation === previewGeneration && requestRevision === previewRequestRevision && checkoutPreviewContext) {
+				confirmedPreview = { key, startedAt, invoice };
+			}
+			return invoice;
+		}).finally(() => activePreviews.delete(key));
 		activePreviews.set(key, request);
 		return request;
 	}
@@ -1061,6 +1079,13 @@ export const useCartStore = create<CartStore>((set, get) => {
 	}
 
 	return {
+		invalidateCheckoutPreview,
+		setCheckoutPreviewContext: (context) => {
+			if (context !== checkoutPreviewContext) {
+				invalidateCheckoutPreview();
+				checkoutPreviewContext = context;
+			}
+		},
 		invoice: null,
 		heldInvoices: [],
 		isMutating: false,
@@ -1073,11 +1098,23 @@ export const useCartStore = create<CartStore>((set, get) => {
 		transactionOrderType: "Sales Invoice",
 		newItemPosition: "Top",
 
-		setPosProfile: (posProfile) => set({ posProfile }),
+		setPosProfile: (posProfile) => {
+			if (posProfile !== get().posProfile) invalidateCheckoutPreview();
+			set({ posProfile });
+		},
 		setNewItemPosition: (position) => set({ newItemPosition: position === "Bottom" ? "Bottom" : "Top" }),
-		setDefaultCustomer: (defaultCustomer) => set({ defaultCustomer }),
-		setSelectedCustomer: (selectedCustomerOverride) => set({ selectedCustomerOverride }),
-		setTransactionOrderType: (transactionOrderType) => set({ transactionOrderType }),
+		setDefaultCustomer: (defaultCustomer) => {
+			if (defaultCustomer !== get().defaultCustomer) invalidateCheckoutPreview();
+			set({ defaultCustomer });
+		},
+		setSelectedCustomer: (selectedCustomerOverride) => {
+			if (selectedCustomerOverride !== get().selectedCustomerOverride) invalidateCheckoutPreview();
+			set({ selectedCustomerOverride });
+		},
+		setTransactionOrderType: (transactionOrderType) => {
+			if (transactionOrderType !== get().transactionOrderType) invalidateCheckoutPreview();
+			set({ transactionOrderType });
+		},
 
 	addCartItem: async (item, api) => {
 			const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
@@ -1102,16 +1139,13 @@ export const useCartStore = create<CartStore>((set, get) => {
 					const itemConversionFactor = Number(itemForCart.conversion_factor || 1);
 					const existingItem = currentItems.find((row) =>
 						row.item_code === itemForCart.item_code
+						&& !row.is_free_item
 						&& (row.uom || row.stock_uom) === itemUom
 						&& Number(row.conversion_factor || 1) === itemConversionFactor,
 					);
 					const nextItems = existingItem
 						? currentItems.map((row) => {
-							if (
-								row.item_code === itemForCart.item_code
-								&& (row.uom || row.stock_uom) === itemUom
-								&& Number(row.conversion_factor || 1) === itemConversionFactor
-							) {
+							if (row === existingItem) {
 								return mergeScannedTracking(row, itemForCart);
 							}
 							return row;
@@ -1159,32 +1193,25 @@ export const useCartStore = create<CartStore>((set, get) => {
 			return initialUom.notice;
 		},
 
-		addCartItemUom: async (lineId, uom, conversionFactor, api) => {
+		duplicateCartItem: async (lineId, api) => {
 			const invoice = get().invoice;
-			if (!invoice || !(conversionFactor > 0)) return;
+			if (!invoice) return;
 			const sourceIndex = invoice.items.findIndex((item) => isCartLine(item, lineId));
 			if (sourceIndex < 0) return;
 			const source = invoice.items[sourceIndex];
-			if (invoice.items.some((item) =>
-				item.item_code === source.item_code
-				&& (item.uom || item.stock_uom) === uom,
-			)) {
-				throw new Error(`${source.item_name} is already in the cart using ${uom}.`);
-			}
+			if (source.is_free_item) throw new Error("Promotional free items cannot be duplicated.");
+			const uom = source.uom || source.stock_uom;
+			const conversionFactor = Number(source.conversion_factor || 1);
 
 			const oldFactor = Number(source.conversion_factor || 1);
 			const stockRate = Number(source.price_list_rate ?? source.rate) / oldFactor;
 			const configuredRate = source.uoms?.find((row) => row.uom === uom)?.rate;
 			const rate = configuredRate == null ? stockRate * conversionFactor : Number(configuredRate);
+			const duplicateId = createCartLineId(source);
 			const newItem: InvoiceItemDTO = {
 				...source,
-				row_name: `${source.item_code}::${uom}::${conversionFactor}`,
-				cart_line_id: createCartLineId({
-					item_code: source.item_code,
-					uom,
-					stock_uom: source.stock_uom,
-					conversion_factor: conversionFactor,
-				}),
+				row_name: duplicateId,
+				cart_line_id: duplicateId,
 				qty: 1,
 				uom,
 				conversion_factor: conversionFactor,
@@ -1194,6 +1221,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 				discount_percentage: 0,
 				discount_amount: 0,
 				pricing_rules: null,
+				catalogue_pricing_rule: undefined,
 				pricing_override: undefined,
 				pricing_override_audit: null,
 				pricing_override_by: null,
@@ -1490,6 +1518,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		clearCart: async (api, managerPinToken) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				set({ invoice: null, selectedPriceList: undefined });
@@ -1525,6 +1554,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		validateCart: async (api, invoiceDoctype, signal) => {
+			if (signal?.aborted) return null;
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) return null;
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
@@ -1533,13 +1563,21 @@ export const useCartStore = create<CartStore>((set, get) => {
 			if (localPreviewTimer) clearTimeout(localPreviewTimer);
 			++localCartRevision; // The foreground request now owns applying the result.
 			const params = previewParams(items, invoice, invoiceDoctype);
+			const generation = previewGeneration;
+			const age = confirmedPreview ? Date.now() - confirmedPreview.startedAt : Infinity;
+			// Reuse only to open checkout, never for explicit refreshes or final submission.
+			// Reuse is tied to exact cart/session inputs, not elapsed time. Payment
+			// initiation and submission remain server-validated; drafts revalidate.
+			const recent = signal && checkoutPreviewContext && !sourceInvoice && isLocalCart(invoice) && !get().error && !get().isMutating &&
+				age >= 0 && confirmedPreview?.key === pricingPreviewKey(params, api)
+				? confirmedPreview.invoice : undefined;
 			// The cancellable dialog owns its loading/error state. Once dismissed, its
 			// pending HTTP response must not lock or otherwise change the next cart.
-			const authoritative = signal
+			const authoritative = recent ?? (signal
 				? await livePreview(api, params)
-				: await runMutation(() => livePreview(api, params));
+				: await runMutation(() => livePreview(api, params)));
 			if (signal?.aborted) return null;
-			if (get().invoice !== invoice || get().posProfile !== params.pos_profile ||
+			if (generation !== previewGeneration || get().invoice !== invoice || get().posProfile !== params.pos_profile ||
 				get().selectedPriceList !== params.price_list || getActiveCustomer(get())?.customer !== selectedCustomer?.customer) {
 				throw new Error("The cart changed during validation. Review it and retry.");
 			}
@@ -1556,6 +1594,8 @@ export const useCartStore = create<CartStore>((set, get) => {
 		previewLoyaltyRedemption: async (loyaltyPoints, api) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) return null;
+			invalidateCheckoutPreview();
+			const generation = previewGeneration;
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
 			const selectedCustomer = getActiveCustomer(get());
 			const sourceInvoice = getLocalCartSource(invoice);
@@ -1567,12 +1607,16 @@ export const useCartStore = create<CartStore>((set, get) => {
 				items: cartItemsPayload(items),
 				loyalty_points: loyaltyPoints || undefined,
 			}));
+			if (generation !== previewGeneration || get().invoice !== invoice) {
+				throw new Error("The cart changed during validation. Review it and retry.");
+			}
 			const validated = localizePreviewInvoice(authoritative, items, selectedCustomer, sourceInvoice);
 			set({ invoice: validated });
 			return validated;
 		},
 
 		refreshCartConfiguration: async (api) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items.length) return null;
 			const selectedCustomer = getActiveCustomer(get());
@@ -1646,6 +1690,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		refreshCustomerPricing: async (customer, api) => {
+			invalidateCheckoutPreview();
 			const refreshRevision = ++pricingRefreshRevision;
 			// An explicit cart price-list choice is stronger than customer defaults.
 			// Keep it while the customer catalogue is refreshed; ERPNext will resolve
@@ -1684,6 +1729,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		refreshPriceListPricing: async (priceList, api) => {
+			invalidateCheckoutPreview();
 			const refreshRevision = ++pricingRefreshRevision;
 			const previousPriceList = get().selectedPriceList;
 			set({ selectedPriceList: priceList });
@@ -1743,6 +1789,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			if (!isOnline) {
 				throw new Error("VunaPOS is online-only. Reconnect before completing this sale.");
 			}
+			invalidateCheckoutPreview();
 			let invoice = get().invoice;
 			if (!invoice) {
 				return null;
@@ -1835,7 +1882,11 @@ export const useCartStore = create<CartStore>((set, get) => {
 			const stockProfile = get().posProfile;
 			const finishRetailInvoice = (submitted: InvoiceDTO): SubmitCartResult => {
 				const queued = submitted.queue_status === "Queued" || submitted.queue_status === "Processing";
-				set({ invoice: null, selectedPriceList: undefined });
+				const sourceName=invoice.source_invoice_name || invoice.name;
+				const sourceType=invoice.source_invoice_doctype || invoice.doctype;
+				set(state=>({ invoice: null, selectedPriceList: undefined,
+					heldInvoices: state.heldInvoices.filter(row=>!(row.name===sourceName && row.doctype===sourceType)),
+				}));
 				refreshSoldItemStock(soldItems.map(item => item.item_code), stockProfile, api);
 				return { invoice: submitted, printPayload: null, renderBrowserReceipt: !queued };
 			};
@@ -1901,6 +1952,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		holdCart: async (api, orderType = "Sales Invoice", taxId) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				return null;
@@ -1958,6 +2010,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		restoreHeldInvoice: async (heldInvoice, api) => {
+			invalidateCheckoutPreview();
 			const restoredInvoice = await runMutation(() =>
 				restoreInvoice(api.restoreInvoice, {
 					invoice_doctype: heldInvoice.doctype,
@@ -1975,6 +2028,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			return restoredInvoice;
 		},
 		editDraftInvoice: async (invoiceDoctype, invoiceName, api) => {
+			invalidateCheckoutPreview();
 			if (!api.getInvoice) throw new Error("Draft editing is unavailable.");
 			const draft = await runMutation(() => getInvoice(api.getInvoice!, {
 				invoice_doctype: invoiceDoctype,

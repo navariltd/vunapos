@@ -86,6 +86,8 @@ describe("contextual QSR catalogue", () => {
       <ItemCard item={{ ...item, actual_qty: qty, allow_negative_stock: true }} onAdd={() => {}} />
     );
     expect(card(276)).toContain("23 Cartons");
+    expect(card(296280)).toContain("24.7K Cartons");
+    expect(card(296280)).toContain("296,280 Each (24,690 Cartons)");
     expect(card(0)).toContain(">Out<");
     expect(card(0)).not.toContain('disabled=""');
     const qsr = renderToStaticMarkup(<ItemCard item={dish} onAdd={() => {}} />);
@@ -97,7 +99,7 @@ describe("contextual QSR catalogue", () => {
       <ItemCard item={{ ...dish, recipe_available: available, ordering_paused: paused }} onAdd={() => {}} />
     );
     expect(card(true)).toContain(">QSR<");
-    expect(card(true)).toContain("bg-green-600");
+    expect(card(true)).toContain("bg-success");
     expect(card(false)).toContain(">Out<");
     expect(card(true, true)).toContain(">Out<");
   });

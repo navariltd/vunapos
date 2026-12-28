@@ -457,7 +457,7 @@ def render_bill(session, pos_profile, fingerprint):
 	bill = _build(session, profile, orders)
 	if not fingerprint or fingerprint != _review_fingerprint(orders, bill):
 		fail("SESSION_BILL_CHANGED", _("The bill changed. Refresh the bill before printing it."))
-	print_format = resolve_print_format(bill.doctype, profile.get("print_format"))
+	print_format = resolve_print_format(bill.doctype, profile.get("print_format"), restaurant=True)
 	if print_format != "Standard":
 		from frappe.www import printview
 

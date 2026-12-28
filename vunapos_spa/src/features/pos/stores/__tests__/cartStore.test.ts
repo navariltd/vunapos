@@ -81,6 +81,7 @@ function makeItem(overrides: Partial<ItemDTO> = {}): ItemDTO {
 const CUSTOMER: CustomerDTO = { customer: "CUST-1", customer_name: "Test Customer" };
 
 beforeEach(async () => {
+	useCartStore.getState().setCheckoutPreviewContext(undefined);
 	previewCart.mockClear();
 	await Promise.all([
 		db.items.clear(),
@@ -558,8 +559,28 @@ describe("updateCartItemQty", () => {
 	});
 });
 
-describe("addCartItemUom", () => {
-	it("adds an unused UOM as a clean, independent row", async () => {
+describe("duplicateCartItem", () => {
+	it("keeps duplicate identities through live previews and changes only one line on catalogue add", async () => {
+		useCartStore.getState().setDefaultCustomer(CUSTOMER);
+		const product = makeItem({ uom: "Nos", stock_uom: "Nos" });
+		await useCartStore.getState().addCartItem(product, makeApi());
+		const source = useCartStore.getState().invoice!.items[0];
+		await useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi());
+		const copy = useCartStore.getState().invoice!.items[1];
+		await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 3, makeApi());
+		expect(useCartStore.getState().invoice!.items.map(row => row.cart_line_id)).toEqual([source.cart_line_id, copy.cart_line_id]);
+		await useCartStore.getState().addCartItem(product, makeApi());
+		expect(useCartStore.getState().invoice!.items.map(row => row.qty)).toEqual([2, 3]);
+	});
+
+	it("validates combined stock before creating a copy", async () => {
+		await useCartStore.getState().addCartItem(makeItem({ is_stock_item: 1, actual_qty: 1 }), makeApi());
+		const source = useCartStore.getState().invoice!.items[0];
+		await expect(useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi())).rejects.toThrow();
+		expect(useCartStore.getState().invoice!.items).toHaveLength(1);
+	});
+
+	it("duplicates a clean independent row and changes only its selected unit", async () => {
 		const item = makeItem({
 			item_code: "F61",
 			item_name: "Dairy Joy 200ml",
@@ -578,7 +599,10 @@ describe("addCartItemUom", () => {
 		await useCartStore.getState().addCartItem(item, makeApi());
 		const carton = useCartStore.getState().invoice!.items[0];
 
-		await useCartStore.getState().addCartItemUom(carton.cart_line_id!, "Pcs", 1, makeApi());
+		await useCartStore.getState().duplicateCartItem(carton.cart_line_id!, makeApi());
+		const copy = useCartStore.getState().invoice!.items[1];
+		expect(copy.uom).toBe("Carton");
+		await useCartStore.getState().updateCartItemUom(copy.cart_line_id!, "Pcs", 1, makeApi());
 
 		const rows = useCartStore.getState().invoice!.items;
 		expect(rows).toHaveLength(2);
@@ -594,16 +618,20 @@ describe("addCartItemUom", () => {
 		expect(rows[0].cart_line_id).not.toBe(rows[1].cart_line_id);
 	});
 
-	it("refuses to add a UOM that already has a cart row", async () => {
+	it("keeps same-unit duplicates separate through quantity changes and removal", async () => {
 		await useCartStore.getState().addCartItem(makeItem({ uom: "Nos", stock_uom: "Nos" }), makeApi());
 		const row = useCartStore.getState().invoice!.items[0];
 
-		await expect(
-			useCartStore.getState().addCartItemUom(row.cart_line_id!, "Nos", 1, makeApi()),
-		).rejects.toThrow("already in the cart using Nos");
+		await useCartStore.getState().duplicateCartItem(row.cart_line_id!, makeApi());
+        const copy = useCartStore.getState().invoice!.items[1];
+        expect(copy.cart_line_id).not.toBe(row.cart_line_id);
+        await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 3, makeApi());
+        expect(useCartStore.getState().invoice!.items.map(item => item.qty)).toEqual([1, 3]);
+        await useCartStore.getState().updateCartItemQty(copy.cart_line_id!, 0, makeApi());
+        expect(useCartStore.getState().invoice!.items).toHaveLength(1);
 	});
 
-	it("places the additional UOM at the top when configured by the POS Profile", async () => {
+	it("places the duplicate at the top when configured by the POS Profile", async () => {
 		useCartStore.getState().setNewItemPosition("Top");
 		const item = makeItem({
 			item_code: "F61",
@@ -618,9 +646,10 @@ describe("addCartItemUom", () => {
 		await useCartStore.getState().addCartItem(item, makeApi());
 		const source = useCartStore.getState().invoice!.items[0];
 
-		await useCartStore.getState().addCartItemUom(source.cart_line_id!, "Pcs", 1, makeApi());
+		await useCartStore.getState().duplicateCartItem(source.cart_line_id!, makeApi());
 
-		expect(useCartStore.getState().invoice!.items.map((row) => row.uom)).toEqual(["Pcs", "Carton"]);
+		expect(useCartStore.getState().invoice!.items.map((row) => row.uom)).toEqual(["Carton", "Carton"]);
+        expect(useCartStore.getState().invoice!.items[1].cart_line_id).toBe(source.cart_line_id);
 	});
 });
 
@@ -1504,12 +1533,17 @@ describe("submitCart", () => {
 			totals: { net_total: 100, total_taxes_and_charges: 0, grand_total: 100, rounded_total: 100 },
 		});
 		const renderInvoice = vi.fn().mockRejectedValue(new Error("print server down"));
+		useCartStore.setState({heldInvoices:[
+			{doctype:"Sales Invoice",name:"SINV-0005"},
+			{doctype:"Sales Invoice",name:"SINV-KEEP"},
+		]});
 
 		const result = await useCartStore
 			.getState()
 			.submitCart([{ mode_of_payment: "Cash", amount: 100 }], null, "idem-1", makeApi({ checkoutInvoice, renderInvoice }), true);
 
 		// Render failure on this path is non-fatal - the sale already succeeded server-side.
+		expect(useCartStore.getState().heldInvoices).toEqual([{doctype:"Sales Invoice",name:"SINV-KEEP"}]);
 		expect(result?.invoice.docstatus).toBe(1);
 		expect(result?.printPayload).toBeNull();
 		expect(useCartStore.getState().invoice).toBeNull();
@@ -1572,6 +1606,109 @@ describe("validateCart", () => {
 			source_invoice_doctype: "Sales Invoice",
 			source_invoice_name: "SINV-HELD-1",
 		});
+	});
+});
+
+describe("recent checkout preview reuse", () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+	const openCheckout = (api: CartApi) => useCartStore.getState().validateCart(api, "Sales Invoice", new AbortController().signal);
+	async function setup() {
+		useCartStore.setState({ defaultCustomer: CUSTOMER });
+		useCartStore.getState().setCheckoutPreviewContext({ opening: "OPEN-1", user: "Cashier" });
+		const api = makeApi();
+		await useCartStore.getState().addCartItem(makeItem(), api);
+		return api;
+	}
+
+	it("opens checkout without another request after matching background pricing", async () => {
+		const api = await setup();
+		await vi.advanceTimersByTimeAsync(120);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+		const result = await openCheckout(api);
+		expect(result?.totals.grand_total).toBe(100);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses a settled checkout preview but never for an explicit refresh", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+		await useCartStore.getState().validateCart(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([15_000, 300_000, 3_600_000])("reuses unchanged pricing after %s ms", async (elapsed) => {
+		const api = await setup();
+		await openCheckout(api);
+		vi.setSystemTime(Date.now() + elapsed);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+	});
+
+	it("revalidates after clock rollback", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		vi.setSystemTime(Date.now() - 1);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["customer", "quantity", "price list", "session", "configuration", "draft", "profile"])("does not reuse after a %s change", async (change) => {
+		const api = await setup();
+		await openCheckout(api);
+		const state = useCartStore.getState();
+		if (change === "customer") state.setSelectedCustomer({ customer: "OTHER", customer_name: "Other" });
+		if (change === "profile") state.setPosProfile("Profile-2");
+		if (change === "price list") useCartStore.setState({ selectedPriceList: "Wholesale" });
+		if (change === "session") state.setCheckoutPreviewContext({ opening: "OPEN-2", user: "Other" });
+		if (change === "configuration") state.invalidateCheckoutPreview();
+		if (change === "quantity") useCartStore.setState({ invoice: { ...state.invoice!, items: state.invoice!.items.map(item => ({ ...item, qty: 2 })) } });
+		if (change === "draft") useCartStore.setState({ invoice: { ...state.invoice!, source_invoice_name: "DRAFT-1", source_invoice_doctype: "Sales Invoice" } });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it("invalidates on disconnect and reconnect even with the same context", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		useCartStore.getState().setCheckoutPreviewContext(undefined);
+		useCartStore.getState().setCheckoutPreviewContext({ opening: "OPEN-1", user: "Cashier" });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not apply an in-flight response after context invalidation", async () => {
+		await setup();
+		let finish!: (value: InvoiceDTO) => void;
+		const api = makeApi({ previewInvoice: vi.fn(() => new Promise(resolve => { finish = resolve; })) });
+		const original = useCartStore.getState().invoice!;
+		const request = openCheckout(api);
+		useCartStore.getState().invalidateCheckoutPreview();
+		finish(original);
+		await expect(request).rejects.toThrow("cart changed");
+		expect(useCartStore.getState().invoice).toBe(original);
+	});
+
+	it("clears the reusable preview when a newer request fails", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		previewCart.mockRejectedValueOnce(new Error("network unavailable"));
+		await expect(useCartStore.getState().validateCart(api)).rejects.toThrow("network unavailable");
+		useCartStore.setState({ error: null });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not reuse an opening snapshot after a payment pricing refresh fails", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		previewCart.mockRejectedValueOnce(new Error("network unavailable"));
+		await expect(useCartStore.getState().previewLoyaltyRedemption(0, api)).rejects.toThrow("network unavailable");
+		useCartStore.setState({ error: null });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(3);
 	});
 });
 

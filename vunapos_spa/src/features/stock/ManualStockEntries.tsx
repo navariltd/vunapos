@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { requiresWorkflowConfirmation } from "./workflowConfirmation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../components/ui/Button";
@@ -10,6 +11,8 @@ import { stockDate } from "./stockFormatting";
 import { Sheet } from "../../components/ui/Sheet";
 import { StockItemCode } from "./StockItemCode";
 import { StockEntryForm, type EntryDraft } from "./StockEntryForm";
+import { StockActionMenu, StockAdditionalInfo, StockDocumentActions, StockMenu, StockWarehouseRoute } from "./StockDocumentUi";
+import { sharedWarehouse, stockItemHeading, stockDocumentDate } from "./stockDetailsPresentation";
 
 type Row = {
   name: string;
@@ -20,6 +23,8 @@ type Row = {
   owner: string;
 };
 type Details = Row & {
+  purpose?: string;
+  company?: string;
   editor?: EntryDraft | null;
   workflow?: {name: string; state: string; actions: {action: string; next_state: string}[]} | null;
   modified: string;
@@ -31,6 +36,11 @@ type Details = Row & {
     qty: number;
     uom: string;
     stock_uom?: string;
+    batch_no?: string;
+    serial_no?: string;
+    transfer_qty?: number;
+    is_finished_item?: number;
+    is_scrap_item?: number;
     tracking?: {batch_no?:string; serial_no?:string; qty:number}[];
     s_warehouse?: string;
     t_warehouse?: string;
@@ -59,6 +69,7 @@ export function ManualStockEntries({
   const [confirm, setConfirm] = useState(false);
   const [action, setAction] = useState<{action: string; next_state: string} | null>(null);
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const [failure, setFailure] = useState("");
   const { call: submit } = useFrappePostCall(prefix + "submit_stock_entry");
   const { call: transition } = useFrappePostCall(prefix + "stock_entry_workflow_action");
@@ -79,16 +90,21 @@ export function ManualStockEntries({
   } catch (e) {
     problem = (e as Error).message;
   }
-  const showFrom = entry?.items.some((row) => row.s_warehouse);
-  const showTo = entry?.items.some((row) => row.t_warehouse);
-  async function post() {
-    if (!entry || busy) return;
+  const source = sharedWarehouse(entry?.items || [], "s_warehouse");
+  const destination = sharedWarehouse(entry?.items || [], "t_warehouse");
+  const showFrom = !source && entry?.items.some((row) => row.s_warehouse);
+  const showTo = !destination && entry?.items.some((row) => row.t_warehouse);
+  const groups = new Map<string, EntryItem[]>();
+  entry?.items.forEach(row => { const heading = stockItemHeading(entry.purpose, row); groups.set(heading, [...(groups.get(heading) || []), row]); });
+  async function post(selected = action) {
+    if (!entry || running.current) return;
+    running.current = true;
     setBusy(true);
     setFailure("");
     setConfirm(false);
     try {
       unwrapVunaResponse(
-        action ? await transition({pos_profile: profile, name, modified: entry.modified, action: action.action}) : await submit({ pos_profile: profile, name, modified: entry.modified })
+        selected ? await transition({pos_profile: profile, name, modified: entry.modified, action: selected.action}) : await submit({ pos_profile: profile, name, modified: entry.modified })
       );
     } catch (e) {
       setFailure((e as Error).message || "Unable to submit stock entry.");
@@ -97,13 +113,14 @@ export function ManualStockEntries({
         await mutate();
       } finally {
         setBusy(false);
+        running.current = false;
       }
     }
   }
   if (editing) return <StockEntryForm profile={profile} draft={editing} close={() => setEditing(null)}
     onSaved={() => { setEditing(null); void mutate(); }} />;
   return (
-    <section className={name ? "h-full overflow-auto p-4" : ""}>
+    <section className={name ? "retail-theme stock-document h-full overflow-auto bg-surface p-4 text-on-surface" : ""}>
       <div className={name ? "mx-auto max-w-6xl space-y-4" : "space-y-4"}>
         {name && (
           <header className="flex flex-wrap items-start justify-between gap-3">
@@ -124,6 +141,7 @@ export function ManualStockEntries({
               </button>
               <div>
                 <h1 className="text-xl font-semibold">{name}</h1>
+                {entry?.posting_date && <p className="text-sm text-on-surface-variant">{stockDocumentDate(entry.posting_date)} {entry.posting_time?.split(".")[0]}</p>}
                 {entry && (
                   <div className="mt-2 flex items-center gap-2">
                     <StockStatus status={entry.workflow?.state || status(entry.docstatus)} workflow={Boolean(entry.workflow)} />
@@ -135,15 +153,18 @@ export function ManualStockEntries({
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-            {entry?.editor && <Button variant="secondary" disabled={busy} onClick={() => setEditing(entry.editor!)}>Edit</Button>}
-            {entry?.workflow ? <div className="flex flex-wrap gap-2">
-              {entry.workflow.actions.map(t => <Button key={t.action} disabled={busy} onClick={() => {setAction(t); setConfirm(true);}}>{t.action}</Button>)}
-              {entry.docstatus === 0 && !entry.workflow.actions.length && <p className="text-sm text-on-surface-variant">No workflow actions are available to you at this stage.</p>}
-            </div> : entry?.can_submit && (
+            <StockDocumentActions>
+            {entry?.editor && <Button variant="ghost" disabled={busy} onClick={() => setEditing(entry.editor!)}>Edit</Button>}
+            {entry?.workflow ? <StockActionMenu actions={entry.workflow.actions} disabled={busy} onChoose={t => { if(requiresWorkflowConfirmation(t)){setAction(t); setConfirm(true);}else void post(t); }} /> : entry?.can_submit && (
               <Button disabled={busy} onClick={() => {setAction(null); setConfirm(true);}}>
                 Submit stock entry
               </Button>
             )}
+            </StockDocumentActions>
+            <StockMenu disabled={busy}>
+              <Button variant="ghost" className="w-full justify-start" onClick={() => void mutate()}>Refresh</Button>
+              <a role="menuitem" className="flex min-h-11 items-center px-4 text-sm" href={`/desk/stock-entry/${encodeURIComponent(name)}`} target="_blank" rel="noreferrer">Open in Desk</a>
+            </StockMenu>
             </div>
           </header>
         )}
@@ -156,9 +177,10 @@ export function ManualStockEntries({
           <p>Loading stock entries…</p>
         ) : entry ? (
           <>
-            <div className="overflow-x-auto rounded-lg border border-outline-variant p-4">
-              <h2 className="mb-3 font-semibold">Items</h2>
-              <table className="w-full text-left text-sm">
+            <StockWarehouseRoute source={source} destination={destination} />
+            {[...groups].map(([heading, items]) => <section key={heading}>
+              <h2 className="mb-3 font-semibold">{heading}</h2>
+              <table className="stock-items">
                 <thead>
                   <tr>
                     {[
@@ -174,7 +196,7 @@ export function ManualStockEntries({
                   </tr>
                 </thead>
                 <tbody>
-                  {entry.items.map((r, i) => (
+                  {items.map((r, i) => (
                     <tr className="border-t" key={i}>
                       <td className="p-2">
                         <span className="block font-medium leading-5 [overflow-wrap:anywhere]">{r.item_name || r.item_code}</span>
@@ -185,17 +207,24 @@ export function ManualStockEntries({
                             {trackingLabel(r.tracking)} <ChevronDown size={13} aria-hidden="true" />
                           </button>}
                         </div>
+                        {(r.batch_no || r.serial_no) && <p className="whitespace-pre-wrap text-xs text-on-surface-variant">{[r.batch_no && `Batch: ${r.batch_no}`, r.serial_no && `Serial: ${r.serial_no}`].filter(Boolean).join(" · ")}</p>}
                       </td>
-                      <td>
+                      <td data-label="Quantity">
                         {r.qty} {r.uom}
+                        {r.transfer_qty != null && <small className="block text-on-surface-variant">{r.transfer_qty} {r.stock_uom}</small>}
                       </td>
-                      {showFrom && <td>{r.s_warehouse || "—"}</td>}
-                      {showTo && <td>{r.t_warehouse || "—"}</td>}
+                      {showFrom && <td data-label="From">{r.s_warehouse || "—"}</td>}
+                      {showTo && <td data-label="To">{r.t_warehouse || "—"}</td>}
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </section>)}
+            <StockAdditionalInfo>
+              <div><dt>Company</dt><dd>{entry.company || "—"}</dd></div>
+              <div><dt>Created by</dt><dd>{entry.owner || "—"}</dd></div>
+              {entry.workflow && <div><dt>Workflow</dt><dd>{entry.workflow.name}</dd></div>}
+            </StockAdditionalInfo>
             {entry.remarks && (
               <p className="whitespace-pre-wrap">Remarks: {entry.remarks}</p>
             )}

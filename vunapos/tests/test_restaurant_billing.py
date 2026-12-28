@@ -103,7 +103,7 @@ class TestRestaurantBilling(IntegrationTestCase):
 		self.addCleanup(restore_format)
 		return name
 
-	def test_unpaid_bill_uses_standard_when_profile_has_no_format(self):
+	def test_unpaid_bill_asks_for_the_restaurant_receipt_when_profile_has_no_format(self):
 		frappe.db.set_value("POS Profile", self.profile.name, "print_format", None)
 		frappe.clear_document_cache("POS Profile", self.profile.name)
 		self.assertTrue(self._send()["ok"])
@@ -111,8 +111,42 @@ class TestRestaurantBilling(IntegrationTestCase):
 		with patch("vunapos.services.print_service.resolve_print_format", return_value="Standard") as resolve:
 			response = restaurant.render_session_bill(self.session, self.profile.name, preview["fingerprint"])
 		self.assertTrue(response["ok"], response)
-		resolve.assert_called_once_with("Sales Invoice", None)
+		resolve.assert_called_once_with("Sales Invoice", None, restaurant=True)
 		self.assertEqual(response["data"]["print_format"], "Standard")
+
+	def test_unpaid_bill_prints_on_the_restaurant_receipt_by_default(self):
+		frappe.db.set_value("POS Profile", self.profile.name, "print_format", None)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		self.assertTrue(self._send()["ok"])
+		preview = self._preview()
+		response = restaurant.render_session_bill(self.session, self.profile.name, preview["fingerprint"])
+		self.assertTrue(response["ok"], response)
+		html = response["data"]["html"]
+		self.assertEqual(response["data"]["print_format"], "Restaurant Receipt")
+		self.assertIn("Unpaid · not a receipt", html)
+		self.assertIn(self.session, html)
+		self.assertIn(self.item, html)
+		self.assertNotIn("PAID</div>", html)
+
+	def test_paid_restaurant_receipt_uses_the_restaurant_receipt_by_default(self):
+		from vunapos.services.print_service import render_invoice
+
+		frappe.db.set_value("POS Profile", self.profile.name, "print_format", None)
+		frappe.clear_document_cache("POS Profile", self.profile.name)
+		self._ready()
+		result = self._checkout()
+		self.assertTrue(result["ok"], result)
+		invoice = result["data"]["invoice"]
+		printed = render_invoice(invoice["doctype"], invoice["name"])
+		self.assertEqual(printed["print_format"], "Restaurant Receipt")
+		self.assertIn(invoice["name"], printed["html"])
+		self.assertIn(self.session, printed["html"])
+		self.assertIn(self.item, printed["html"])
+		self.assertIn("rcpt-paid", printed["html"])
+		# A format the till asks for (the POS Profile's) still wins.
+		self.assertEqual(
+			render_invoice(invoice["doctype"], invoice["name"], "Standard")["print_format"], "Standard"
+		)
 
 	def test_unpaid_bill_uses_profile_print_format_and_user_defined_watermarks(self):
 		name = self._print_format()

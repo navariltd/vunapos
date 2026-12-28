@@ -947,7 +947,14 @@ def _item_structure(items, profile, reuse):
 
 
 def _catalogue_payloads(
-	items, profile, customer, price_list, barcode_overrides=None, metadata_only=False, reuse_structure=False
+	items,
+	profile,
+	customer,
+	price_list,
+	barcode_overrides=None,
+	metadata_only=False,
+	reuse_structure=False,
+	include_variant_ranges=True,
 ):
 	item_codes = [item.name for item in items]
 	if not item_codes:
@@ -1002,7 +1009,50 @@ def _catalogue_payloads(
 		| {"barcodes": barcodes.get(item.name, [])}
 		for item in items
 	]
+	# Restaurant menus constrain eligible variants after catalogue lookup.
+	if include_variant_ranges and profile.get("vunapos_pos_mode") != "Restaurant":
+		annotate_variant_price_ranges(rows, profile, customer, price_list)
 	return rows if metadata_only else _with_live_stock(rows, profile.warehouse)
+
+
+def annotate_variant_price_ranges(items, profile, customer=None, price_list=None, eligible=None):
+	"""Display ranges from the same variant pricing pipeline as the chooser.
+
+	Fetch all variants in one batch, independent of the catalogue search/page.
+	Menu eligibility is applied before pricing; no template placeholder prices.
+	"""
+	templates = {row["item_code"]: row for row in items if row.get("has_variants")}
+	if not templates:
+		return
+	groups = retail_item_groups(profile)
+	variants = frappe.get_all(
+		"Item",
+		filters={
+			"variant_of": ["in", list(templates)],
+			"disabled": 0,
+			"is_sales_item": 1,
+			"is_fixed_asset": 0,
+			**({"item_group": ["in", groups or [""]]} if groups is not None else {}),
+		},
+		fields=CATALOGUE_ITEM_FIELDS,
+	)
+	variants = [row for row in variants if eligible is None or eligible(row)]
+	for row in variants:
+		require_read("Item", row.name)
+	customer = customer or profile.customer
+	price_list = resolve_price_list(profile, customer=customer, requested_price_list=price_list)
+	priced = _catalogue_payloads(
+		variants, profile, customer, price_list, metadata_only=True, include_variant_ranges=False
+	)
+	ranges = {}
+	for row in priced:
+		tax = row.get("item_tax") or {}
+		rate = tax.get("gross_rate") if tax.get("tax_rate") else row.get("rate")
+		if rate is not None:
+			ranges.setdefault(row["variant_of"], []).append(flt(rate))
+	for code, template in templates.items():
+		values = ranges.get(code, [])
+		template["variant_price_range"] = {"min": min(values), "max": max(values)} if values else None
 
 
 def _with_live_stock(rows, warehouse):

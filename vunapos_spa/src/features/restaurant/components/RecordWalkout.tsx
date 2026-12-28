@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
@@ -30,6 +30,12 @@ export function WalkoutConfirmation({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const [attempted, setAttempted] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const errorId = useId();
+  const reasonError = !reason.trim()
+    ? "Enter a reason for the walkout."
+    : reason.length > 500 ? "Use 500 characters or fewer." : "";
   return (
     <ConfirmDialog
       isOpen={open}
@@ -39,10 +45,15 @@ export function WalkoutConfirmation({
       description="Keep the charges as an unpaid invoice. This does not record cash, refund payments, or write off the debt. Tables are released only when the invoice is submitted; workflow approval still applies."
       loading={busy}
       confirmDisabled={
-        busy || !reason.trim() || reason.length > 500 || balance <= 0
+        busy || balance <= 0
       }
-      onCancel={onCancel}
-      onConfirm={onConfirm}
+      onCancel={() => { if (!busy) { setAttempted(false); onCancel(); } }}
+      onConfirm={() => {
+        if (busy || balance <= 0) return;
+        setAttempted(true);
+        if (reasonError) { reasonRef.current?.focus(); return; }
+        onConfirm();
+      }}
     >
       <p className="text-sm">
         Customer: <strong>{customer}</strong>
@@ -57,12 +68,16 @@ export function WalkoutConfirmation({
       <label className="mt-4 block text-sm">
         Walkout reason
         <textarea
-          className="mt-1 block min-h-24 w-full rounded-md border border-outline-variant bg-surface p-2"
+          ref={reasonRef}
+          aria-invalid={attempted && !!reasonError}
+          aria-describedby={attempted && reasonError ? errorId : undefined}
+          className="mt-1 block min-h-24 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
           value={reason}
           onChange={(event) => onReason(event.target.value)}
           maxLength={500}
           disabled={busy}
         />
+        {attempted && reasonError ? <span id={errorId} role="alert" className="mt-1 block text-sm text-error">{reasonError}</span> : null}
       </label>
       {error ? (
         <p role="alert" className="mt-3 text-sm text-error">

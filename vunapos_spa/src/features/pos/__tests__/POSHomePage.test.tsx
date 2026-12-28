@@ -12,9 +12,12 @@ import {
 } from "vitest";
 import { POSHomePage } from "../POSHomePage";
 import { useCartStore } from "../stores/cartStore";
+import { VerifiedPosSessionContext } from "../VerifiedPosSessionContext";
 import type {
   BootstrapData,
   CustomerAddressDTO,
+  InvoiceDTO,
+  POSSessionDTO,
 } from "../types";
 
 const { apiCall, fetchAddresses, commits } = vi.hoisted(() => ({
@@ -252,17 +255,17 @@ describe("POSHomePage customer address isolation", () => {
     vi.unstubAllGlobals();
   });
 
-  function renderPage(profile = "Profile-A") {
+  function renderPage(profile = "Profile-A", session?: POSSessionDTO) {
     act(() => {
       root.render(
-        <POSHomePage
+        <VerifiedPosSessionContext.Provider value={session}><POSHomePage
           bootstrap={{
             data: { pos_profile: profile } as BootstrapData,
             error: null,
             isLoading: false,
             reload: vi.fn(),
           }}
-        />,
+        /></VerifiedPosSessionContext.Provider>,
       );
     });
   }
@@ -275,6 +278,19 @@ describe("POSHomePage customer address isolation", () => {
       });
     });
   }
+
+  it("enables checkout reuse from the verified gate and disables it when that context disappears", () => {
+    const setter = vi.fn(useCartStore.getState().setCheckoutPreviewContext);
+    useCartStore.setState({ setCheckoutPreviewContext: setter });
+    const session: POSSessionDTO = {
+      ready: true, has_opening_entry: true, opening_entry: "OPEN-1",
+      pos_profile: "Profile-A", cashier: "cashier@example.test",
+    };
+    renderPage("Profile-A", session);
+    expect(setter).toHaveBeenLastCalledWith(session);
+    renderPage();
+    expect(setter).toHaveBeenLastCalledWith(undefined);
+  });
 
   function latestCommit() {
     return commits.mock.lastCall?.[0];
@@ -289,6 +305,32 @@ describe("POSHomePage customer address isolation", () => {
       await request.promise;
     });
   }
+
+  it("preserves a restored draft address for the same customer", async () => {
+    const first = deferredAddresses();
+    const second = deferredAddresses();
+    fetchAddresses.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderPage();
+    selectCustomer("Customer-A");
+    await finishRequest(first, [address("Customer-A", "Primary")]);
+    act(() => useCartStore.setState({ invoice: {
+      name: "DRAFT-001", doctype: "Sales Invoice", docstatus: 0,
+      customer: "Customer-A", shipping_address_name: "Draft address",
+      items: [], totals: {},
+    } as InvoiceDTO }));
+    expect(latestCommit().shippingAddress).toBe("Draft address");
+    await finishRequest(second, [address("Customer-A", "Primary")]);
+    expect(latestCommit().shippingAddress).toBe("Draft address");
+  });
+
+  it("does not choose an arbitrary address when no primary address exists", async () => {
+    const request = deferredAddresses();
+    fetchAddresses.mockReturnValueOnce(request.promise);
+    renderPage();
+    selectCustomer("Customer-A");
+    await finishRequest(request, [{ customer: "Customer-A", name: "Other", is_default: false }]);
+    expect(latestCommit().shippingAddress).toBe("");
+  });
 
   it("clears the previous shipping selection before children commit for another customer", async () => {
     const first = deferredAddresses();

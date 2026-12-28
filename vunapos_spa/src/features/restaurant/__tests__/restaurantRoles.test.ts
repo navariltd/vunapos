@@ -43,10 +43,14 @@ describe("isRestaurantPageAllowed", () => {
 	it("allows the floor, order pages and Profile to everyone", () => {
 		// The QR Codes page itself shows managers only; the server checks every action.
 		for (const page of ["Home", "Floor", "Floor Editor", "QR Codes", "Orders", "Order", "Profile"] as const) {
-			expect(isRestaurantPageAllowed(page, false)).toBe(true);
+			expect(isRestaurantPageAllowed(page, false, {canManageRestaurant:true})).toBe(true);
 		}
 	});
 
+	it("guards manager deep links independently of Floor visibility",()=>{
+    expect(isRestaurantPageAllowed("QR Codes",true)).toBe(false);
+    expect(isRestaurantPageAllowed("Floor Editor",true)).toBe(false);
+  });
 	it("allows Close Shift only to users who can take payment", () => {
 		expect(isRestaurantPageAllowed("Close Shift", true)).toBe(true);
 		expect(isRestaurantPageAllowed("Close Shift", false)).toBe(false);
