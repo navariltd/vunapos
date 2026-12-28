@@ -3,7 +3,7 @@ from unittest.mock import patch
 import frappe
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from vunapos.api.batch import allocate_batches
 from vunapos.api.item import search_items
@@ -929,20 +929,28 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		self.assertEqual(response["errors"][0]["code"], "DUPLICATE_BATCH_ALLOCATION")
 
 	def test_batch_allocation_skips_expired_batch(self):
-		profile, warehouse, item_code = self._batch_profile_and_item("_Test Vuna Batch Expiry Item")
+		# Always exercise Batch.insert validation, even on a reused local test site.
+		suffix = frappe.generate_hash(length=8)
+		profile, warehouse, item_code = self._batch_profile_and_item(f"_Test Vuna Batch Expiry Item {suffix}")
+		expired_batch = f"VUNA-BATCH-EXP-OLD-{suffix}"
+		valid_batch = f"VUNA-BATCH-EXP-NEW-{suffix}"
 		ensure_batch_stock(
 			item_code,
 			warehouse,
 			[
-				("VUNA-BATCH-EXP-OLD", 5, add_days(nowdate(), -1)),
-				("VUNA-BATCH-EXP-NEW", 5, add_days(nowdate(), 30)),
+				(expired_batch, 5, add_days(nowdate(), -1)),
+				(valid_batch, 5, add_days(nowdate(), 30)),
 			],
 		)
+		for batch_name in (expired_batch, valid_batch):
+			batch = frappe.get_doc("Batch", batch_name)
+			self.assertLess(getdate(batch.manufacturing_date), getdate(batch.expiry_date))
+			batch.run_method("validate")
 
 		response = allocate_batches(item_code=item_code, qty=4, pos_profile=profile)
 
 		self.assertTrue(response["ok"], response)
-		self.assertEqual([row["batch_no"] for row in response["data"]["allocations"]], ["VUNA-BATCH-EXP-NEW"])
+		self.assertEqual([row["batch_no"] for row in response["data"]["allocations"]], [valid_batch])
 
 	def test_batch_allocation_insufficient_stock_returns_clear_error(self):
 		profile, warehouse, item_code = self._batch_profile_and_item("_Test Vuna Batch Low Item")
