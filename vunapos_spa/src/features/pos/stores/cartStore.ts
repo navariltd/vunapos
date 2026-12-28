@@ -1566,9 +1566,10 @@ export const useCartStore = create<CartStore>((set, get) => {
 			const generation = previewGeneration;
 			const age = confirmedPreview ? Date.now() - confirmedPreview.startedAt : Infinity;
 			// Reuse only to open checkout, never for explicit refreshes or final submission.
-			// A session-verified workspace must opt in; drafts always revalidate.
+			// Reuse is tied to exact cart/session inputs, not elapsed time. Payment
+			// initiation and submission remain server-validated; drafts revalidate.
 			const recent = signal && checkoutPreviewContext && !sourceInvoice && isLocalCart(invoice) && !get().error && !get().isMutating &&
-				age >= 0 && age < 15_000 && confirmedPreview?.key === pricingPreviewKey(params, api)
+				age >= 0 && confirmedPreview?.key === pricingPreviewKey(params, api)
 				? confirmedPreview.invoice : undefined;
 			// The cancellable dialog owns its loading/error state. Once dismissed, its
 			// pending HTTP response must not lock or otherwise change the next cart.
@@ -1593,6 +1594,8 @@ export const useCartStore = create<CartStore>((set, get) => {
 		previewLoyaltyRedemption: async (loyaltyPoints, api) => {
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) return null;
+			invalidateCheckoutPreview();
+			const generation = previewGeneration;
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
 			const selectedCustomer = getActiveCustomer(get());
 			const sourceInvoice = getLocalCartSource(invoice);
@@ -1604,6 +1607,9 @@ export const useCartStore = create<CartStore>((set, get) => {
 				items: cartItemsPayload(items),
 				loyalty_points: loyaltyPoints || undefined,
 			}));
+			if (generation !== previewGeneration || get().invoice !== invoice) {
+				throw new Error("The cart changed during validation. Review it and retry.");
+			}
 			const validated = localizePreviewInvoice(authoritative, items, selectedCustomer, sourceInvoice);
 			set({ invoice: validated });
 			return validated;

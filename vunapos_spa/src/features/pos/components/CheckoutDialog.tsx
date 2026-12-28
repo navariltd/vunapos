@@ -128,6 +128,7 @@ type CheckoutDialogProps = {
 		account_reference?: string;
   }) => Promise<GatewayPaymentLinkDTO>;
   onPreviewLoyalty: (loyaltyPoints: number) => Promise<InvoiceDTO | null>;
+  onRefreshPricing?: (loyaltyPoints: number) => Promise<InvoiceDTO | null>;
   orderType?: "Sales Invoice" | "Sales Order";
   posProfile?: string;
 };
@@ -206,6 +207,7 @@ function PaymentDialog({
   onCancelGatewayPayment,
   onInitiateGatewayPayment,
   onPreviewLoyalty,
+  onRefreshPricing,
   orderType = "Sales Invoice",
   posProfile,
 }: CheckoutDialogProps) {
@@ -257,6 +259,7 @@ function PaymentDialog({
       onResolveCustomerPhone={onResolveCustomerPhone}
       onCancelGatewayPayment={onCancelGatewayPayment}
       onInitiateGatewayPayment={onInitiateGatewayPayment}
+      onRefreshPricing={onRefreshPricing}
       onPreviewLoyalty={onPreviewLoyalty}
       orderType={orderType}
       posProfile={posProfile}
@@ -304,6 +307,7 @@ function CheckoutDialogContent({
   onCancelGatewayPayment,
   onInitiateGatewayPayment,
   onPreviewLoyalty,
+  onRefreshPricing,
   orderType = "Sales Invoice",
 	posProfile,
 	checkoutFields,
@@ -765,15 +769,28 @@ function CheckoutDialogContent({
     setC2bResults([]);
     setActiveGatewayMode(mode);
   };
+  const gatewayActionInFlight = useRef(false);
   const runGatewayAction = async (
     modeOfPayment: string,
     action: "stk" | "status" | "c2b" | "cancel",
     fn: () => Promise<GatewayPaymentLinkDTO>,
   ) => {
-    if (validating) return;
+    if (validating || gatewayActionInFlight.current) return;
+    gatewayActionInFlight.current = true;
     setGatewayBusy((current) => ({ ...current, [modeOfPayment]: action }));
     setGatewayErrors((current) => ({ ...current, [modeOfPayment]: undefined }));
     try {
+      if ((action === "stk" || action === "c2b") && onRefreshPricing) {
+        const refreshed = await onRefreshPricing(appliedLoyaltyPoints);
+        if (!refreshed) throw new Error("Could not confirm the payment total. Please retry.");
+        const refreshedPayable = Math.max(totalToMinorUnits(
+          Number(refreshed.totals.rounded_total ?? refreshed.totals.grand_total) - Number(refreshed.loyalty_amount || 0), precision,
+        ), 0);
+        setAppliedLoyaltyAmount(Number(refreshed.loyalty_amount || 0));
+        if (refreshedPayable !== payableMinor) {
+          throw new Error("The total has changed. Review the updated amount before requesting payment.");
+        }
+      }
       const link = await fn();
       if ((action === "stk" || action === "c2b") && payableMinor > 0 &&
         gatewayAmountMinor(modeOfPayment) === payableMinor &&
@@ -791,6 +808,7 @@ function CheckoutDialogContent({
             : "Gateway payment failed",
       }));
     } finally {
+      gatewayActionInFlight.current = false;
       setGatewayBusy((current) => ({ ...current, [modeOfPayment]: undefined }));
     }
   };

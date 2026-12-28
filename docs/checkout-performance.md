@@ -2,8 +2,9 @@
 
 ## Current safeguards and instrumentation
 
-Web checkout may reuse an identical, successful preview for less than 15 seconds
-while the opening gate has verified the current session. Reuse applies only to
+Web and native checkout reuse an identical, successful in-memory cart preview
+while the opening gate has verified the current session, without a 15-second
+expiry. Reuse applies only to
 opening checkout, not final submission or explicit refreshes. Context changes,
 errors, disconnects and draft restoration invalidate reuse or force validation.
 
@@ -141,3 +142,28 @@ gateway initiation and final submission remain blocked until validation succeeds
 Back remains available subject to existing active-payment safeguards. The web
 form stays mounted when validation completes. Android retains the form on an
 initial preview failure, shows the error and keeps payment actions blocked.
+
+## Unchanged-cart reuse (2026-12-28)
+
+Opening checkout no longer repeats `preview_invoice` merely because the last
+successful cart pricing request is older than 15 seconds. Exact cart inputs and
+session context must still match. Customer, quantity, UOM, price list, profile,
+configuration and session changes still require new pricing. Restored drafts,
+failed pricing and unverified contexts do not opt into reuse. The snapshot is
+memory-only; it is not a persistent or cross-user pricing cache.
+
+Before starting STK or attaching C2B payments, retail checkout performs a fresh
+preview, including applied loyalty points. A changed payable total (in currency
+minor units), missing total or failed request prevents payment initiation. The
+cashier reviews the updated total before trying again. Status polling and
+cancellation do not reprice the cart. Repeated taps are guarded during refresh.
+Existing final server pricing, stock validation, payment matching and submission
+remain unchanged; no browser-supplied price is made authoritative.
+
+Regression tests check that opening an unchanged cart after 15 seconds, five
+minutes or one hour requires no additional web preview request. Native tests
+cover an hour-old matching snapshot and an explicit payment refresh. Both clients
+test context invalidation and gateway blocking on changed or unavailable totals.
+This verifies one eliminated request when opening an aged, unchanged cart; it is
+not an end-to-end latency benchmark. Live site/device timing and a new installed
+APK have not been verified for this change.

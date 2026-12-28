@@ -1639,10 +1639,18 @@ describe("recent checkout preview reuse", () => {
 		expect(previewCart).toHaveBeenCalledTimes(2);
 	});
 
-	it.each([15_000, -1])("revalidates on expiry or clock rollback (%s ms)", async (elapsed) => {
+	it.each([15_000, 300_000, 3_600_000])("reuses unchanged pricing after %s ms", async (elapsed) => {
 		const api = await setup();
 		await openCheckout(api);
 		vi.setSystemTime(Date.now() + elapsed);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+	});
+
+	it("revalidates after clock rollback", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		vi.setSystemTime(Date.now() - 1);
 		await openCheckout(api);
 		expect(previewCart).toHaveBeenCalledTimes(2);
 	});
@@ -1688,6 +1696,16 @@ describe("recent checkout preview reuse", () => {
 		await openCheckout(api);
 		previewCart.mockRejectedValueOnce(new Error("network unavailable"));
 		await expect(useCartStore.getState().validateCart(api)).rejects.toThrow("network unavailable");
+		useCartStore.setState({ error: null });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not reuse an opening snapshot after a payment pricing refresh fails", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		previewCart.mockRejectedValueOnce(new Error("network unavailable"));
+		await expect(useCartStore.getState().previewLoyaltyRedemption(0, api)).rejects.toThrow("network unavailable");
 		useCartStore.setState({ error: null });
 		await openCheckout(api);
 		expect(previewCart).toHaveBeenCalledTimes(3);

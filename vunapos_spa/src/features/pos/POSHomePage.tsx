@@ -1458,6 +1458,7 @@ export function POSHomePage({
         onPreviewLoyalty={(points) =>
           cartActions.previewLoyaltyRedemption(points)
         }
+        onRefreshPricing={(points) => cartActions.previewLoyaltyRedemption(points)}
             orderType={effectiveOrderType}
         posProfile={bootstrap.data?.pos_profile}
       />
