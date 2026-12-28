@@ -21,6 +21,7 @@ export function InspectionParameterCell({
   method = stockMethods.inspectionParameters,
   label = "Parameter",
   selectOnly = false,
+  validationError,
 }: {
   context: InspectionContext;
   value: string;
@@ -32,6 +33,7 @@ export function InspectionParameterCell({
   method?: string;
   label?: string;
   selectOnly?: boolean;
+  validationError?: string;
 }) {
   const { call } = useFrappePostCall(method);
   const [search, setSearch] = useState(value);
@@ -140,6 +142,8 @@ export function InspectionParameterCell({
       <input
         ref={input}
         role="combobox"
+        aria-invalid={!!validationError}
+        aria-describedby={validationError ? `${id}-validation` : undefined}
         aria-label={label}
         aria-autocomplete="list"
         aria-expanded={open}
@@ -149,7 +153,7 @@ export function InspectionParameterCell({
             ? `${id}-${active}`
             : undefined
         }
-        className="h-9 w-full rounded border border-outline-variant bg-surface px-2 text-sm font-normal"
+        className="h-9 w-full rounded border border-outline-variant bg-surface px-2 text-sm font-normal aria-invalid:border-error"
         placeholder={label}
         maxLength={140}
         value={query}
@@ -193,6 +197,7 @@ export function InspectionParameterCell({
           }
         }}
       />
+      {validationError && <span id={`${id}-validation`} role="alert" className="block text-xs text-error">{validationError}</span>}
       {open ? (
         <div
           className="fixed z-[90] max-h-52 overflow-y-auto rounded-md border border-outline-variant bg-surface p-1 font-normal shadow-lg"

@@ -36,14 +36,14 @@ describe("restaurant navigation layout", () => {
     expect(html).not.toContain("Close Shift");
   });
 
-  it("keeps a maximum of five mobile destinations with More for secondary pages", () => {
+  it("renders only the permitted restaurant primary destinations", () => {
     const html = renderToStaticMarkup(
       <BottomNav mode="Restaurant" features={{ canTakePayment: true }} />
     );
-    expect(html).toContain(">More<");
+    expect(html).not.toContain(">More<");
     expect(html).toContain(">Open Orders<");
-    expect(html).toContain("repeat(5, minmax(0, 1fr))");
-    expect(html).toContain("/vunapos/invoices");
+    expect(html).toContain(">Shift<");
+    expect(html).not.toContain("/vunapos/invoices");
     expect(html).not.toContain("/vunapos/floor");
   });
 });

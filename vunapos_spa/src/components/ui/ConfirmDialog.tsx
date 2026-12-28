@@ -64,8 +64,9 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-description"
-        className={`flex w-full flex-col rounded-xl border border-outline-variant bg-surface shadow-xl ${size === "lg" ? "min-h-[28rem] max-w-2xl p-6" : "max-w-lg p-5"}`}
+        className={`flex max-h-[calc(100dvh-2rem)] w-full flex-col rounded-xl border border-outline-variant bg-surface shadow-xl ${size === "lg" ? "max-w-2xl p-6" : "max-w-lg p-5"}`}
       >
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
         <div className="flex items-start gap-3">
           <span
             className={`mt-0.5 rounded-full p-2 ${danger ? "bg-error-container text-error" : "bg-tertiary-container text-on-tertiary-container"}`}
@@ -98,7 +99,8 @@ export function ConfirmDialog({
             {children}
           </div>
         ) : null}
-        <div className="mt-auto flex justify-end gap-2 pt-5">
+        </div>
+        <div className="mt-auto flex shrink-0 flex-wrap justify-end gap-2 pt-5">
           {hideCancel ? null : (
             <Button variant="ghost" autoFocus={focusCancel} disabled={loading} onClick={onCancel}>
               {cancelLabel}

@@ -3,6 +3,7 @@ import { useFrappeGetCall } from "frappe-react-sdk";
 
 import { Button } from "../components/ui/Button";
 import { PosOpeningEntryDialog } from "../features/pos/components/PosOpeningEntryDialog";
+import { VerifiedPosSessionContext } from "../features/pos/VerifiedPosSessionContext";
 import { useBootstrapData } from "../features/pos/hooks/useBootstrapData";
 import { usePosSessionStatus } from "../features/pos/hooks/usePosSessionStatus";
 import type { POSProfileOptionDTO } from "../features/pos/types";
@@ -98,6 +99,8 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
     }
     return (
       <PosOpeningEntryDialog
+        cashier={session.cashier_full_name || undefined}
+        currency={bootstrap.data?.currency}
         posProfile={selectedProfile || posProfile}
         profileReady={selectedProfile === posProfile}
         profiles={profiles}
@@ -131,7 +134,7 @@ export function PosOpeningGate({ children }: PosOpeningGateProps) {
 
   // SWR retains verified data for this exact user/profile during transient
   // refresh failures. Never reuse readiness from a different profile or user.
-  return <>{children}</>;
+  return <VerifiedPosSessionContext.Provider value={session}>{children}</VerifiedPosSessionContext.Provider>;
 }
 
 function SessionMessage({

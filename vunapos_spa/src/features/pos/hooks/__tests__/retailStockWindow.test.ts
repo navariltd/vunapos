@@ -1,5 +1,25 @@
+// @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import {watchRetailWindow,type RetailReply} from "../useRetailStockRows";
+import {notifyRetailStockCommitted} from "../../retailStockEvents";
+it("refreshes only affected visible rows after a local commit without a socket event",async()=>{
+  vi.useFakeTimers();
+  const socket={on:vi.fn(),off:vi.fn()}, apply=vi.fn();
+  const read=vi.fn().mockResolvedValueOnce({mapping_revision:"watch",balances:{A:10,B:5}})
+    .mockResolvedValue({mapping_revision:null,balances:{A:8}});
+  const stop=watchRetailWindow(socket,["A","B"],read,apply,"Profile");
+  try {
+    await vi.advanceTimersByTimeAsync(101);
+    notifyRetailStockCommitted("Other",["A"]);
+    notifyRetailStockCommitted("Profile",["A","NOT-VISIBLE"]);
+    await vi.advanceTimersByTimeAsync(101);
+    expect(read.mock.calls).toEqual([[["A","B"],true],[["A"],false]]);
+    expect(apply).toHaveBeenLastCalledWith({A:8});
+    stop();notifyRetailStockCommitted("Profile",["A"]);
+    await vi.advanceTimersByTimeAsync(101);
+    expect(read).toHaveBeenCalledTimes(2);
+  }finally{stop();vi.useRealTimers();}
+});
 it("reads both changed rows, ignores other windows, and does not apply a reply after unmount", async () => {
   vi.useFakeTimers();
   const listeners = new Map<string,(value?:unknown)=>void>();

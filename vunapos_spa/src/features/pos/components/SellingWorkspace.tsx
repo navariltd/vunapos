@@ -6,16 +6,21 @@ import { ShoppingCart, X } from "lucide-react";
 import type { ItemDTO } from "../types";
 import { ItemGrid } from "./ItemGrid";
 import { ItemSearch, type CatalogueView } from "./ItemSearch";
+import type { ItemGroupFilter } from "./ItemGroupSelector";
 
 type Props = {
+  itemGroupFilter?: ItemGroupFilter;
+  className?: string;
   shortcutsEnabled?: boolean;
   checkoutShortcut?: boolean;
+  shortcutActions?: [string, string][];
   revealCart?: () => void;
   items?: ItemDTO[];
   isLoading?: boolean;
   scannerEnabled?: boolean;
   currency?: string;
   hideImages?: boolean;
+  hidePricing?: boolean;
   ignoreStock?: boolean;
   pendingItemCode?: string | null;
   query: string;
@@ -26,9 +31,11 @@ type Props = {
   onOpenCamera?: () => void;
   onAddItem?: (item: ItemDTO) => void;
   categories?: ReactNode;
+  catalogueFooter?: ReactNode;
   children?: ReactNode;
   mobileCart?: ReactNode;
   cartQuantity?: number;
+  cartButtonClassName?: string;
   mobileCartOpen?: boolean;
   onMobileCartOpenChange?: (open: boolean) => void;
 };
@@ -39,21 +46,24 @@ export function SellingWorkspace(props: Props) {
   const cartOpen = props.mobileCartOpen ?? localCartOpen;
   const setCartOpen = props.onMobileCartOpenChange || setLocalCartOpen;
   const root = useRef<HTMLDivElement>(null);
+  const { shortcutsEnabled, revealCart } = props;
   useEffect(() => {
-    if (!root.current || props.shortcutsEnabled === false || cartOpen) return;
+    if (!root.current || shortcutsEnabled === false || cartOpen) return;
     return bindSellingShortcuts(root.current, () =>
-      flushSync(() => props.revealCart ? props.revealCart() : setCartOpen(true)));
-  }, [props.shortcutsEnabled, props.revealCart, cartOpen, setCartOpen]);
+      flushSync(() => revealCart ? revealCart() : setCartOpen(true)));
+  }, [shortcutsEnabled, revealCart, cartOpen, setCartOpen]);
   return (
     <UnitShortcutContext.Provider value={props.shortcutsEnabled === false ? "Disabled" : "F6"}>
       <div
         ref={root}
-        className={`grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-surface ${props.children ? "pb-[68px] lg:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
+        className={`${props.className ?? ""} grid min-h-0 flex-1 overflow-hidden border-t border-outline-variant bg-background ${props.children ? "pb-[68px] md:pb-0 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}
       >
-        <section className="flex min-w-0 min-h-0 flex-col p-4">
+        <section className="flex min-w-0 min-h-0 flex-col px-4 pt-0 min-[600px]:pt-4">
           <ItemSearch
+            itemGroupFilter={props.itemGroupFilter}
             shortcuts={props.shortcutsEnabled !== false}
             checkoutShortcut={props.checkoutShortcut}
+            shortcutActions={props.shortcutActions}
             scannerEnabled={props.scannerEnabled}
             value={props.query}
             onChange={props.onQueryChange}
@@ -66,7 +76,7 @@ export function SellingWorkspace(props: Props) {
           {props.categories}
           <div
             data-pos-scroll
-            className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1"
+            className="mt-3 min-h-0 flex-1 overflow-y-auto pb-20 xl:pb-4"
           >
             <ItemGrid
               besideCart={Boolean(props.children)}
@@ -74,11 +84,13 @@ export function SellingWorkspace(props: Props) {
               isLoading={props.isLoading}
               currency={props.currency}
               hideImages={props.hideImages}
+              hidePricing={props.hidePricing}
               ignoreStock={props.ignoreStock}
               pendingItemCode={props.pendingItemCode}
               onAddItem={props.onAddItem}
               view={props.view}
             />
+            {props.catalogueFooter}
           </div>
         </section>
         {props.children}
@@ -88,7 +100,7 @@ export function SellingWorkspace(props: Props) {
           <button
             type="button"
             aria-label="Open cart"
-            className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
+            className={`fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden ${props.cartButtonClassName ?? ""}`}
             onClick={() => setCartOpen(true)}
           >
             <ShoppingCart className="size-6" />

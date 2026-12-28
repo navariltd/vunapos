@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Printer, RefreshCw } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
@@ -13,6 +14,7 @@ import { formatCurrency, getPaymentModes } from "../../pos/utils";
 import { printHtml } from "../../../lib/printHtml";
 import { autoPrintCheckoutReceipt } from "../../../services/checkoutPrinting";
 import { pendingBillMessage } from "../billQueue";
+import { soldByText } from "../soldBy";
 import {
   checkoutSession,
   confirmKioskPayment,
@@ -66,6 +68,9 @@ export function SessionBill({
   const handoverCall = useFrappePostCall(vunaMethods.handoverSessionPayment);
   const [handover, setHandover] = useState<string | null>(null);
   const [handoverReason, setHandoverReason] = useState("");
+  const [handoverAttempted, setHandoverAttempted] = useState(false);
+  const handoverReasonRef = useRef<HTMLTextAreaElement>(null);
+  const handoverRunning = useRef(false);
   const toast = useUiFeedbackStore((s) => s.showToast);
   const markChanged = useOrderDraftStore((s) => s.markOrdersChanged);
   const [bill, setBill] = useState<SessionBillDTO | null>(null);
@@ -289,27 +294,20 @@ export function SessionBill({
       <Sheet
         isOpen={Boolean(bill) && !paying}
         title={
-          kioskConfirm ? `Confirm payment · ${kioskLabel}` : "Session bill"
+          kioskConfirm ? `Confirm payment · ${kioskLabel}` : "Unpaid bill"
         }
         description={session.name}
         onClose={() => {
           if (!busy) setBill(null);
         }}
         footer={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setBill(null)}
-            >
-              Close
-            </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => void open()}>
-              Refresh bill
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="icon" aria-label="Refresh bill" title="Refresh bill" disabled={busy} onClick={() => void open()}>
+              <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
             </Button>
             {bill?.session.status === "Open" ? (
               <Button
-                variant="ghost"
+                variant="outline"
                 disabled={busy}
                 onClick={async () => {
                   if (running.current) return;
@@ -334,7 +332,7 @@ export function SessionBill({
                   }
                 }}
               >
-                Print bill
+                <Printer className="mr-2 size-4" />Print bill
               </Button>
             ) : null}
             {canPay && bill?.session.status === "Open" ? (
@@ -377,6 +375,7 @@ export function SessionBill({
             ) : null}
             {canPay && bill?.session.status === "Open" ? (
               <Button
+                className="w-full"
                 disabled={
                   bill.can_checkout === false ||
                   busy ||
@@ -461,6 +460,7 @@ export function SessionBill({
                     variant="ghost"
                     onClick={() => {
                       setHandoverReason("");
+                      setHandoverAttempted(false);
                       setHandover(link.name);
                     }}
                   >
@@ -497,18 +497,19 @@ export function SessionBill({
                 .filter((row) => !row.released_at)
                 .map((row) => row.table_label)
                 .join(", ") || session.service_type}
+              {soldByText(session) ? ` · ${soldByText(session)}` : ""}
             </p>
             <ul className="divide-y divide-outline-variant">
               {bill.invoice.items.map((row, index) => (
                 <li
                   key={`${row.row_name}-${index}`}
-                  className="flex justify-between gap-3 py-2"
+                  className="flex flex-wrap justify-between gap-3 py-2"
                 >
                   <span>
                     {row.qty} {row.uom} × {row.item_name}
                     {Number(row.distributed_discount_amount) > 0 ? (
                       <span className="block text-xs text-on-surface-variant">
-                        Additional discount (excl. tax):{" "}
+                        Additional discount (excl.):{" "}
                         {formatCurrency(
                           row.distributed_discount_amount,
                           currency
@@ -516,25 +517,25 @@ export function SessionBill({
                       </span>
                     ) : null}
                   </span>
-                  <span className="tabular-nums">
+                  <span className="ml-auto text-right tabular-nums">
                     {formatCurrency(row.amount, currency)}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="flex justify-between">
+            <p className="flex justify-between gap-3 text-xs text-on-surface-variant tabular-nums">
               <span>Subtotal</span>
               <span>
                 {formatCurrency(bill.invoice.totals.net_total, currency)}
               </span>
             </p>
             {bill.invoice.taxes?.map((tax, index) => (
-              <p key={index} className="flex justify-between">
+              <p key={index} className="flex justify-between gap-3 text-xs text-on-surface-variant tabular-nums">
                 <span>{tax.description}</span>
                 <span>{formatCurrency(tax.tax_amount, currency)}</span>
               </p>
             ))}
-            <p className="flex justify-between border-t border-outline-variant pt-3 text-base font-semibold">
+            <p className="flex flex-wrap justify-between gap-3 border-t border-outline-variant pt-3 text-lg font-semibold tabular-nums">
               <span>Total</span>
               <span>
                 {formatCurrency(
@@ -553,12 +554,15 @@ export function SessionBill({
         description="Assign this receipt to your current till and open shift. The original cashier and shift remain recorded. This does not charge the customer or refund money."
         confirmLabel="Approve handover"
         loading={busy}
-        confirmDisabled={busy || !handoverReason.trim()}
+        confirmDisabled={busy}
         onCancel={() => {
           if (!busy) setHandover(null);
         }}
         onConfirm={() => {
-          if (!handover || busy) return;
+          if (!handover || busy || handoverRunning.current) return;
+          setHandoverAttempted(true);
+          if (!handoverReason.trim()) { handoverReasonRef.current?.focus(); return; }
+          handoverRunning.current = true;
           setBusy(true);
           void handoverCall
             .call({
@@ -573,17 +577,22 @@ export function SessionBill({
               return open();
             })
             .catch(failed)
-            .finally(() => setBusy(false));
+            .finally(() => { handoverRunning.current = false; setBusy(false); });
         }}
       >
         <label className="block text-sm">
           Reason
           <textarea
-            className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+            ref={handoverReasonRef}
+            disabled={busy}
+            aria-invalid={handoverAttempted && !handoverReason.trim()}
+            aria-describedby={handoverAttempted && !handoverReason.trim() ? "handover-reason-error" : undefined}
+            className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
             maxLength={500}
             value={handoverReason}
             onChange={(event) => setHandoverReason(event.target.value)}
           />
+          {handoverAttempted && !handoverReason.trim() ? <span id="handover-reason-error" role="alert" className="mt-1 block text-sm text-error">Enter a reason for the handover.</span> : null}
         </label>
       </ConfirmDialog>
       <CheckoutDialog
@@ -604,6 +613,8 @@ export function SessionBill({
           customer_name: session.customer_name,
         }}
         customerAddresses={addresses}
+        showShippingAddress={bootstrap?.show_shipping_address}
+        shippingAddressRequired={bootstrap?.shipping_address_required}
         shippingAddressName={shippingAddress}
         onShippingAddressChange={setShippingAddress}
         customerLoyalty={loyalty}

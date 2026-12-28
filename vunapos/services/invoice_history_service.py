@@ -41,6 +41,76 @@ def _sales_order_status(row):
 	return "Unpaid"
 
 
+def _payment_history_rows(rows, start, page_length, payment_mode):
+	"""Only enrich the visible page unless payment mode determines membership.
+
+	Summary totals use document amounts, not these display-only payment rows.
+	A payment-mode filter must still inspect every candidate before pagination.
+	"""
+	return rows if payment_mode else rows[start : start + page_length]
+
+
+def _history_summary(doctype, filters, or_filters):
+	"""Aggregate through the same permission-aware query as the document list."""
+	from frappe.query_builder.functions import Abs, Count, Sum
+	from pypika.terms import Case
+
+	table = frappe.qb.DocType(doctype)
+	active = table.docstatus == 1
+	order = doctype == "Sales Order"
+	total = (
+		Case().when(table.rounded_total != 0, table.rounded_total).else_(table.grand_total)
+		if order
+		else table.grand_total
+	)
+
+	def amount(condition, value, alias):
+		return Sum(Case().when(condition, value).else_(0)).as_(alias)
+
+	if order:
+		balance = total - table.advance_paid
+		fields = [
+			Count(table.name).as_("invoice_count"),
+			amount(active, total, "gross_sales"),
+			amount(active & (balance > 0), balance, "outstanding"),
+		]
+	else:
+		sale = active & (table.is_return == 0)
+		credit = sale & (table.vunapos_credit_sale == 1)
+		fields = [
+			amount(sale, 1, "invoice_count"),
+			amount(active & (table.is_return == 1), 1, "returns_count"),
+			amount(sale, total, "gross_sales"),
+			amount(active & (table.is_return == 1), Abs(total), "returns"),
+			amount(active, Case().when(table.is_return == 1, -Abs(total)).else_(Abs(total)), "net_sales"),
+			amount(active & (table.outstanding_amount > 0), table.outstanding_amount, "outstanding"),
+			amount(credit, total, "credit_sales"),
+			amount(credit & (table.outstanding_amount > 0), table.outstanding_amount, "credit_outstanding"),
+		]
+	rows = frappe.get_list(
+		doctype, filters=filters, or_filters=or_filters, fields=fields, order_by="", limit=1
+	)
+	values = rows[0] if rows else {}
+	result = {
+		key: flt(values.get(key))
+		for key in (
+			"invoice_count",
+			"returns_count",
+			"gross_sales",
+			"returns",
+			"net_sales",
+			"outstanding",
+			"credit_sales",
+			"credit_outstanding",
+		)
+	}
+	if order:
+		result["net_sales"] = result["gross_sales"]
+	result["invoice_count"] = cint(result["invoice_count"])
+	result["returns_count"] = cint(result["returns_count"])
+	return result
+
+
 def _get_sales_order_history(
 	profile,
 	invoice=None,
@@ -53,6 +123,7 @@ def _get_sales_order_history(
 	start=0,
 	page_length=50,
 	draft_only=False,
+	search=None,
 ):
 	page_length = min(max(int(page_length or 50), 1), 200)
 	start = max(int(start or 0), 0)
@@ -99,7 +170,9 @@ def _get_sales_order_history(
 	# ``name`` is Frappe's implicit document identifier and is not always
 	# reported by ``Meta.has_field``. Keep it explicitly so draft-order rows
 	# retain the identifier needed by the POS list and details view.
-	fields = [field for field in fields if field in {"name", "creation"} or meta.has_field(field)]
+	fields = [
+		field for field in fields if field in {"name", "creation", "docstatus"} or meta.has_field(field)
+	]
 	for fieldname in (
 		"vunapos_opening_entry",
 		"vunapos_session_cashier",
@@ -107,24 +180,43 @@ def _get_sales_order_history(
 	):
 		if meta.has_field(fieldname):
 			fields.append(fieldname)
+	or_filters = (
+		{field: ["like", f"%{search.strip()}%"] for field in ("name", "customer", "customer_name")}
+		if search and search.strip()
+		else None
+	)
+	# Derived legacy statuses and payment membership retain their existing path.
+	database_paged = not status and not payment_mode
 	rows = frappe.get_list(
 		"Sales Order",
 		filters=filters,
+		or_filters=or_filters,
 		fields=fields,
-		order_by="transaction_date desc, creation desc",
-		limit=5000,
+		order_by="transaction_date desc, creation desc, name desc",
+		offset=start if database_paged else 0,
+		limit=page_length + 1 if database_paged else 5000,
 	)
+	summary = (
+		_history_summary("Sales Order", filters, or_filters)
+		if database_paged and (start or len(rows) > page_length)
+		else None
+	)
+	if database_paged:
+		start = 0
+	if status:
+		rows = [row for row in rows if _sales_order_status(row) == status]
+	payment_candidates = _payment_history_rows(rows, start, page_length, payment_mode)
 	refs = (
 		frappe.get_all(
 			"Payment Entry Reference",
 			filters={
 				"reference_doctype": "Sales Order",
-				"reference_name": ["in", [row.name for row in rows]],
+				"reference_name": ["in", [row.name for row in payment_candidates]],
 				"allocated_amount": [">", 0],
 			},
 			fields=["parent", "reference_name", "allocated_amount"],
 		)
-		if rows
+		if payment_candidates
 		else []
 	)
 	payment_names = list({row.parent for row in refs})
@@ -190,7 +282,9 @@ def _get_sales_order_history(
 		"invoices": paged_result,
 		"has_more": len(result) > start + page_length,
 		"opening_entry": (opening_entry.name if frappe.utils.cint(current_shift) and opening_entry else None),
-		"summary": {
+		"summary": summary
+		if summary is not None
+		else {
 			"invoice_count": len(result),
 			"returns_count": 0,
 			"gross_sales": sum(flt(row["grand_total"]) for row in active_rows),
@@ -216,11 +310,13 @@ def get_invoice_history(
 	current_shift=1,
 	start=0,
 	page_length=50,
+	search=None,
 ):
 	profile = resolve_pos_profile(pos_profile)
 	if document_type == "Order":
 		return _get_sales_order_history(
 			profile,
+			search=search,
 			invoice=invoice,
 			customer=customer,
 			from_date=from_date,
@@ -234,6 +330,7 @@ def get_invoice_history(
 	if document_type == "Draft Order":
 		return _get_sales_order_history(
 			profile,
+			search=search,
 			invoice=invoice,
 			customer=customer,
 			from_date=from_date,
@@ -270,6 +367,7 @@ def get_invoice_history(
 		filters["vunapos_session_cashier"] = frappe.session.user
 
 	page_length = min(max(int(page_length or 50), 1), 200)
+	start = max(int(start or 0), 0)
 	fields = [
 		"name",
 		"posting_date",
@@ -291,16 +389,43 @@ def get_invoice_history(
 		"vunapos_closing_entry",
 		"vunapos_credit_sale",
 	]
+	or_filters = (
+		{field: ["like", f"%{search.strip()}%"] for field in ("name", "customer", "customer_name")}
+		if search and search.strip()
+		else None
+	)
+	database_paged = not status and not payment_mode
+	if sale_type in ("Credit Sale", "Cash Sale"):
+		filters["vunapos_credit_sale"] = int(sale_type == "Credit Sale")
 	rows = frappe.get_list(
 		doctype,
 		filters=filters,
+		or_filters=or_filters,
 		fields=fields,
-		order_by="posting_date desc, posting_time desc, creation desc",
-		limit=5000,
+		order_by="posting_date desc, posting_time desc, creation desc, name desc",
+		offset=start if database_paged else 0,
+		limit=page_length + 1 if database_paged else 5000,
 	)
+	summary = (
+		_history_summary(doctype, filters, or_filters)
+		if database_paged and (start or len(rows) > page_length)
+		else None
+	)
+	if database_paged:
+		start = 0
+	# Filter document-derived conditions before selecting payment detail rows.
+	# Otherwise a later page could be enriched using the wrong candidate slice.
+	rows = [
+		row
+		for row in rows
+		if (not status or _status(row) == status)
+		and (sale_type != "Credit Sale" or row.vunapos_credit_sale)
+		and (sale_type != "Cash Sale" or not row.vunapos_credit_sale)
+	]
+	payment_candidates = _payment_history_rows(rows, start, page_length, payment_mode)
 
 	payment_modes = {}
-	if rows and frappe.get_meta(doctype).has_field("payments"):
+	if payment_candidates and frappe.get_meta(doctype).has_field("payments"):
 		payment_child = frappe.get_meta(doctype).get_field("payments").options
 		payment_child_meta = frappe.get_meta(payment_child)
 		payment_fields = ["parent", "mode_of_payment", "amount"]
@@ -309,7 +434,7 @@ def get_invoice_history(
 				payment_fields.append(fieldname)
 		for payment in frappe.get_all(
 			payment_child,
-			filters={"parent": ["in", [row.name for row in rows]], "amount": ["!=", 0]},
+			filters={"parent": ["in", [row.name for row in payment_candidates]], "amount": ["!=", 0]},
 			fields=payment_fields,
 			order_by="idx",
 		):
@@ -325,7 +450,9 @@ def get_invoice_history(
 
 	from vunapos.services.checkout_receipt_service import checkout_receipts
 
-	receipts = checkout_receipts([row.name for row in rows]) if doctype == "Sales Invoice" else {}
+	receipts = (
+		checkout_receipts([row.name for row in payment_candidates]) if doctype == "Sales Invoice" else {}
+	)
 	result = []
 	workflow_active = workflow_enabled_for(profile, doctype)
 	for row in rows:
@@ -360,7 +487,9 @@ def get_invoice_history(
 		"invoices": paged_result,
 		"has_more": len(result) > start + page_length,
 		"opening_entry": opening_entry.name if opening_entry else None,
-		"summary": {
+		"summary": summary
+		if summary is not None
+		else {
 			"invoice_count": sum(1 for row in active_rows if not row["is_return"]),
 			"returns_count": sum(1 for row in active_rows if row["is_return"]),
 			"gross_sales": sum(flt(row["grand_total"]) for row in active_rows if not row["is_return"]),

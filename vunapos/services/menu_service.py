@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from vunapos.services.floor_plan_service import TABLE_DOCTYPE, require_restaurant_profile
-from vunapos.services.item_service import search_items
+from vunapos.services.item_service import annotate_variant_price_ranges, search_items
 from vunapos.services.profile_service import is_kiosk_user, is_qr_request, resolve_pos_profile
 from vunapos.services.restaurant_service import get_profile_restaurant, kiosk_floors
 from vunapos.services.service_type_service import (
@@ -314,6 +314,14 @@ def get_menu(pos_profile, service_type=None, table=None, query=None, customer=No
 			)
 		)
 	from vunapos.services.modifier_service import menu_modifier_groups
+
+	annotate_variant_price_ranges(
+		items,
+		profile,
+		customer,
+		price_list or service_price_list,
+		eligible=lambda row: is_on_menu(menu, row.name, row.get("item_group")),
+	)
 
 	modifier_groups = menu_modifier_groups(profile, menu, items, customer, price_list or service_price_list)
 	from vunapos.services.kitchen_service import classify_items

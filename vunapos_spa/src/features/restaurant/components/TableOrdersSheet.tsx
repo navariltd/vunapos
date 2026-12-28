@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
+import { soldByLabel } from "../soldBy";
 import { elapsedLabel } from "../tableStatus";
 import type { TableOrderRefDTO } from "../types";
 import { Sheet } from "../../../components/ui/Sheet";
@@ -40,7 +41,7 @@ export function TableOrdersSheet({ tableLabel, orders, now, onOpenOrder, onNewOr
               <span className="min-w-0">
                 <span className="block truncate font-medium text-on-surface">{order.name}</span>
                 <span className="block truncate text-xs text-on-surface-variant">
-                  {[order.pax ? `${order.pax} guests` : null, order.waiter_name || order.waiter].filter(Boolean).join(" · ")}
+                  {[order.pax ? `${order.pax} guests` : null, soldByLabel(order)].filter(Boolean).join(" · ")}
                 </span>
               </span>
               <span className="shrink-0 text-xs text-on-surface-variant">{elapsedLabel(order.opened_at, now)}</span>

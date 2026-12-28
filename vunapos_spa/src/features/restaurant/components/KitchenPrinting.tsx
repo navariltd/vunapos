@@ -157,6 +157,9 @@ export function KitchenPrintWorker({
     null
   );
   const [reason, setReason] = useState("");
+  const [reasonAttempted, setReasonAttempted] = useState(false);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const reviewRunning = useRef(false);
   const chime = sound.onCreated;
   const [detail, setDetail] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -663,6 +666,7 @@ export function KitchenPrintWorker({
                     size="sm"
                     onClick={() => {
                       setReview({ job, confirm: false });
+                      setReasonAttempted(false);
                       setDetail(false);
                       setReason("");
                     }}
@@ -675,6 +679,7 @@ export function KitchenPrintWorker({
                       variant="ghost"
                       onClick={() => {
                         setReview({ job, confirm: true });
+                        setReasonAttempted(false);
                         setDetail(false);
                         setReason("");
                       }}
@@ -723,22 +728,32 @@ export function KitchenPrintWorker({
             ))}
           </div>
           <textarea
+            ref={reasonInput}
+            disabled={retry.loading || confirm.loading}
+            aria-invalid={reasonAttempted && !reason.trim()}
+            aria-describedby={reasonAttempted && !reason.trim() ? "print-review-reason-error" : undefined}
             aria-label="Review reason"
             maxLength={500}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="w-full border p-2"
+            className="w-full border p-2 aria-invalid:border-error"
           />
+          {reasonAttempted && !reason.trim() ? <p id="print-review-reason-error" role="alert" className="text-sm text-error">Enter a reason for this print review.</p> : null}
           <Button
-            disabled={!reason.trim() || retry.loading || confirm.loading}
+            disabled={retry.loading || confirm.loading}
             onClick={() => {
+              if (reviewRunning.current || retry.loading || confirm.loading) return;
+              setReasonAttempted(true);
+              if (!reason.trim()) { reasonInput.current?.focus(); return; }
+              reviewRunning.current = true;
               void (review.confirm ? confirm : retry)
                 .call({ name: review.job.name, reason })
                 .then(() => {
                   setReview(null);
                   void result.mutate();
                 })
-                .catch((caught: Error) => setError(caught.message));
+                .catch((caught: Error) => setError(caught.message))
+                .finally(() => { reviewRunning.current = false; });
             }}
           >
             {review.confirm ? "Confirm existing print" : "Retry after review"}

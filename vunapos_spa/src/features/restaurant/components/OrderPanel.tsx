@@ -77,7 +77,6 @@ export function OrderPanel({ draft, rates, currency, readOnly, onChange, onChang
           </div>
         </div>
         <div className={readOnly ? "min-w-0 pointer-events-none opacity-60" : "min-w-0"}>
-          <span className="mb-1 block text-xs font-medium text-on-surface-variant">Customer</span>
           <CustomerSelector
             allowCreate={false}
             posProfile={draft.pos_profile}

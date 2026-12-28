@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { useFrappeGetCall } from "frappe-react-sdk";
 import { SearchSelect } from "../../components/ui/SearchSelect";
+import { ValidatedField } from "../../components/ui/ValidatedField";
 import type { AddressFormDTO } from "../pos/types";
 
 type Field = AddressFormDTO["fields"][number];
@@ -35,10 +36,12 @@ function LinkInput({
   f,
   values,
   change,
+  attempted,
 }: {
   f: Field;
   values: Record<string, string>;
   change: (v: string) => void;
+  attempted?: boolean;
 }) {
   const id = useId();
   const [txt, search] = useState<string | null>(null);
@@ -70,6 +73,7 @@ function LinkInput({
         options={data?.message || []}
         value={values[f.name] || ""}
         disabled={f.readonly}
+        validationError={attempted && f.required && !f.readonly && !values[f.name] ? `Select ${f.label}.` : undefined}
         clearable={!f.required}
         onQuery={search}
         onSelect={change}
@@ -111,10 +115,12 @@ export function AddressFields({
   form,
   values,
   set,
+  attempted,
 }: {
   form: AddressFormDTO;
   values: Record<string, string>;
   set: (v: Record<string, string>) => void;
+  attempted?: boolean;
 }) {
   const [geoMessage, setGeoMessage] = useState("");
   const latestValues = useRef(values);
@@ -189,6 +195,7 @@ export function AddressFields({
                         key={f.name}
                         f={f}
                         values={values}
+                        attempted={attempted}
                         change={(v) => update(f, v)}
                       />
                     );
@@ -220,7 +227,7 @@ export function AddressFields({
                           {f.label}
                           {f.required && " *"}
                           {f.type === "Duration" && " (seconds)"}
-                          {f.type === "Select" ? (
+                          <ValidatedField>{f.type === "Select" ? (
                             <select {...common}>
                               <option value="" />
                               {(f.options || "")
@@ -250,7 +257,7 @@ export function AddressFields({
                               }
                               step={f.type === "Int" ? 1 : "any"}
                             />
-                          )}
+                          )}</ValidatedField>
                         </>
                       )}
                     </label>

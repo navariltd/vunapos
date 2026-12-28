@@ -1,0 +1,25 @@
+.stock-document h1 { overflow-wrap: anywhere; }
+.stock-document-actions:not(:has(button)) { display: none; }
+.stock-document .stock-items { width: 100%; border-collapse: collapse; font-size: .875rem; text-align: left; }
+.stock-items th { color: var(--color-on-surface-variant); font-size: .75rem; font-weight: 500; }
+.stock-items th, .stock-items td { padding: .75rem; vertical-align: top; overflow-wrap: anywhere; }
+.stock-items tr { border-bottom: 1px solid var(--color-outline-variant); }
+.stock-items td:not(:first-child) { font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .stock-items, .stock-items tbody { display: block; }
+  .stock-items thead { display: none; }
+  .stock-items tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .75rem 0; gap: .5rem 1rem; }
+  .stock-items td { display: block; padding: 0; min-width: 0; }
+  .stock-items td:first-child { grid-column: 1 / -1; }
+  .stock-items td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--color-on-surface-variant); margin-bottom: .25rem; }
+}
+@media (max-width: 1023px) {
+  .stock-document { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .stock-document-actions:not(:empty) { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; border-top-width: 1px; padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 767px) {
+  .primary-nav ~ main .stock-document-actions { bottom: calc(3.5rem + env(safe-area-inset-bottom)); padding-bottom: .75rem; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .primary-nav ~ main .stock-document-actions { left: 5rem; }
+}

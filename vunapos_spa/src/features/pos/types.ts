@@ -166,6 +166,7 @@ export type CustomerDetailsDTO = {
 };
 
 export type POSSessionDTO = {
+	cashier_full_name?: string | null;
 	has_opening_entry: boolean;
 	opening_entry: string | null;
 	opened_at?: string | null;
@@ -186,6 +187,11 @@ export type POSClosingPaymentDTO = {
 };
 
 export type POSClosingPreviewDTO = {
+	can_close?: boolean;
+	checkout_blockers?: { name: string; doctype: string; status: string; error?: string; checkout?: string | null }[];
+	checkout_blockers_more?: boolean;
+	checkout_blockers_restricted?: boolean;
+	cashier_full_name?: string | null;
 	cash_drop_controls?: { mode: string; safe: string; bank: string; requires_pin: boolean; can_bank: boolean } | null;
 	cash_drops?: {name: string; amount: number; mode_of_payment: string; status: string}[];
 	name?: string;
@@ -259,6 +265,7 @@ export type BootstrapData = {
 	allow_delivery_charge_change?: boolean;
 	delivery_charge_item?: string | null;
 	allow_order_type_change?: boolean;
+	navigation_access?: { kitchen?: boolean; sales: boolean; customers: boolean; receive: boolean; history: boolean; reconcile: boolean };
 	allow_customer_management?: boolean;
 	allow_customer_creation?: boolean;
 	allow_customer_payments?: boolean;
@@ -269,6 +276,8 @@ export type BootstrapData = {
 	default_customer?: CustomerDTO | string | null;
 	modes_of_payment?: ModeOfPaymentDTO[];
 	mode_of_payments?: ModeOfPaymentDTO[];
+	show_shipping_address?: boolean;
+	shipping_address_required?: Record<string, boolean>;
 	checkout_fields?: CheckoutFieldDefinition[];
 	workflow?: { enabled: boolean; workflows: Record<string, { name: string; state_field: string; transitions: Array<{ action: string; next_state: string }> }> };
 	print_format?: string | null;
@@ -298,6 +307,10 @@ export type BootstrapData = {
 };
 
 export type ItemDTO = {
+	/** Presentation identity when a document contains multiple rows of one item. */
+	catalogue_key?: string;
+	/** Document quantities are not a warehouse balance lookup. */
+	stock_info_disabled?: boolean;
 	recipe_available?: boolean;
 	is_qsr?: boolean;
 	ordering_paused?: boolean;
@@ -340,6 +353,7 @@ export type ItemDTO = {
 		has_serial_no?: boolean;
 	}>;
 	has_variants?: boolean | number;
+	variant_price_range?: { min: number; max: number } | null;
 	variant_count?: number;
 	variant_based_on?: string | null;
 	variant_of?: string | null;
@@ -524,6 +538,9 @@ export type HeldInvoiceDTO = {
 };
 
 export type PaymentInput = {
+	transaction_reference?: string;
+	transaction_date?: string;
+	ke_payment_request?: string;
 	mode_of_payment: string;
 	amount: number;
 	gateway_payment_link?: string;

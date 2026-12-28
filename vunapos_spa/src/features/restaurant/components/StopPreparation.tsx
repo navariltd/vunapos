@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { Button } from "../../../components/ui/Button";
 import { ConfirmDialog } from "../../../components/ui/ConfirmDialog";
+import { useActionValidation } from "../../../components/ui/useActionValidation";
 import {
   unwrapVunaResponse,
   VunaApiError,
@@ -58,19 +59,21 @@ export function StopPreparation({
       .filter((line) => selected.includes(line.line_id))
       .flatMap((line) => line.materials) || [];
   const decision = pending?.command.charge || charge;
-  const incomplete = materials.some(
-    (part) =>
-      !used[part.id]?.trim() ||
-      !Number.isFinite(Number(used[part.id])) ||
-      Number(used[part.id]) < 0 ||
-      Number(used[part.id]) > part.max_qty
-  );
+  const { container: validationContainer, field, message, validate, reset: resetValidation } = useActionValidation(pending ? {} : {
+    selection: chosen.length ? "" : "Select the dishes to stop.",
+    ...Object.fromEntries(materials.map(part => [part.id,
+      !used[part.id]?.trim() || !Number.isFinite(Number(used[part.id])) || Number(used[part.id]) < 0 || Number(used[part.id]) > part.max_qty
+        ? `Enter 0 to ${part.max_qty} ${part.uom} used for ${part.item_name}.` : ""])),
+    decision: decision ? "" : "Choose what happens to the charge.",
+    reason: reason.trim() ? "" : "Enter a reason.",
+  });
   const missingAccount =
     !quote?.waste_account &&
     materials.some((part) => Number(used[part.id]) > 0);
   const load = async () => {
     setOpen(true);
     if (pending || saved.error) return;
+    resetValidation();
     setBusy(true);
     setError("");
     setQuote(null);
@@ -87,8 +90,9 @@ export function StopPreparation({
     }
   };
   const submit = async () => {
-    if (running.current || !quote || saved.error || (!pending && !charge))
+    if (running.current || busy || !quote || saved.error)
       return;
+    if (!pending && (!validate() || missingAccount || (decision === "Keep charge" && !quote.charge_item))) return;
     running.current = true;
     setBusy(true);
     setError("");
@@ -167,11 +171,7 @@ export function StopPreparation({
           Boolean(saved.error) ||
           !quote ||
           (!pending &&
-            (!chosen.length ||
-              incomplete ||
-              !reason.trim() ||
-              !decision ||
-              (decision === "Keep charge" && !quote.charge_item) ||
+            ((decision === "Keep charge" && !quote.charge_item) ||
               missingAccount))
         }
         onCancel={() => {
@@ -179,7 +179,8 @@ export function StopPreparation({
         }}
         onConfirm={() => void submit()}
       >
-        <div className="max-h-[50dvh] space-y-4 overflow-y-auto overscroll-contain pr-1 text-sm">
+        <div ref={validationContainer} className="max-h-[50dvh] space-y-4 overflow-y-auto overscroll-contain pr-1 text-sm">
+          <div tabIndex={-1} {...field("selection")}>{message("selection")}</div>
           {error ? (
             <p role="alert" className="text-error">
               {error}
@@ -276,6 +277,7 @@ export function StopPreparation({
                     </span>
                   </span>
                   <input
+                    {...field(part.id)}
                     type="number"
                     inputMode="decimal"
                     min={0}
@@ -283,7 +285,7 @@ export function StopPreparation({
                     step="any"
                     aria-label={`${part.item_name} additional used quantity ${part.id}`}
                     placeholder="Used"
-                    className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2"
+                    className="min-h-10 w-24 shrink-0 rounded-md border border-outline-variant bg-surface px-2 aria-invalid:border-error"
                     value={
                       pending
                         ? pending.command.used[part.id]
@@ -294,6 +296,7 @@ export function StopPreparation({
                       setUsed({ ...used, [part.id]: event.target.value })
                     }
                   />
+                  {message(part.id)}
                 </label>
               ))}
             </section>
@@ -307,8 +310,9 @@ export function StopPreparation({
           <label className="block">
             Charge decision
             <select
+              {...field("decision")}
               aria-label="Stop charge decision"
-              className="mt-1 min-h-10 w-full rounded-md border border-outline-variant bg-surface px-2"
+              className="mt-1 min-h-10 w-full rounded-md border border-outline-variant bg-surface px-2 aria-invalid:border-error"
               value={decision}
               disabled={busy || Boolean(pending)}
               onChange={(event) =>
@@ -321,6 +325,7 @@ export function StopPreparation({
               </option>
               <option value="Keep charge">Keep as a cancellation charge</option>
             </select>
+            {message("decision")}
           </label>
           {decision === "Keep charge" ? (
             <p
@@ -338,13 +343,15 @@ export function StopPreparation({
           <label className="block">
             Reason
             <textarea
+              {...field("reason")}
               aria-label="Stop preparation reason"
               maxLength={500}
-              className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+              className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2 aria-invalid:border-error"
               value={pending?.command.reason || reason}
               disabled={busy || Boolean(pending)}
               onChange={(event) => setReason(event.target.value)}
             />
+            {message("reason")}
           </label>
         </div>
       </ConfirmDialog>

@@ -20,9 +20,9 @@ def get_pos_session_status(pos_profile: str):
 	"""Verify the cashier's shift without rebuilding unrelated profile settings."""
 	try:
 		profile = resolve_pos_profile(pos_profile)
-		return success(
-			{"session": get_pos_session(frappe.session.user, profile.name, frappe.utils.now_datetime())}
-		)
+		session = get_pos_session(frappe.session.user, profile.name, frappe.utils.now_datetime())
+		session["cashier_full_name"] = frappe.get_cached_value("User", frappe.session.user, "full_name")
+		return success({"session": session})
 	except Exception as exc:
 		return failure(str(exc), code=exc.__class__.__name__)
 

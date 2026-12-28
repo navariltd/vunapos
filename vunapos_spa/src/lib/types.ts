@@ -178,6 +178,7 @@ export type CachedProfile = {
 	allow_delivery_charge_change?: boolean;
 	delivery_charge_item?: string | null;
 	allow_order_type_change?: boolean;
+	navigation_access?: { kitchen?: boolean; sales: boolean; customers: boolean; receive: boolean; history: boolean; reconcile: boolean };
 	allow_customer_management?: boolean;
 	allow_customer_creation?: boolean;
 	// The POS Profile's Customer Groups and their descendants; null shows every customer.
@@ -190,6 +191,8 @@ export type CachedProfile = {
 	allow_payment_reconciliation?: boolean;
 	allow_payment_history?: boolean;
 	allow_returns?: boolean;
+	show_shipping_address?: boolean;
+	shipping_address_required?: Record<string, boolean>;
 	checkout_fields?: Array<{
 		doctype: "Sales Invoice" | "POS Invoice" | "Sales Order";
 		fieldname: string;

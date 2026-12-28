@@ -1,3 +1,6 @@
+import { resolveNavigation } from "../components/layout/navItems";
+import { useHeldInvoicesView } from "../features/pos/hooks/useHeldInvoicesView";
+import { profileNavigation } from "../components/layout/profileNavigation";
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 
@@ -5,7 +8,7 @@ import { AppShell } from "../components/layout/AppShell";
 import type { OrderType } from "../components/layout/Header";
 import {
   useNavigationStore,
-  navigateToPosPage,
+  navigateToPosPage, replacePosPage,
 } from "../lib/stores/navigationStore";
 import { StockOperationsPage } from "../features/stock/StockOperationsPage";
 import { useStockAccess } from "../features/stock/useStockAccess";
@@ -58,6 +61,7 @@ export function App() {
 }
 
 function AuthenticatedApp() {
+  const heldInvoices = useHeldInvoicesView();
   const bootstrap = useBootstrapData();
   const defaultOrderType =
     bootstrap.data?.default_order_type || "Sales Invoice";
@@ -66,7 +70,15 @@ function AuthenticatedApp() {
     value: OrderType;
   } | null>(null);
   const activePage = useNavigationStore((state) => state.activePage);
-  const { stock, stockScope } = useStockAccess(bootstrap.data);
+  const { stock, stockScope, loading: stockPending } = useStockAccess(bootstrap.data);
+  const features = {...profileNavigation(bootstrap.data), allowStockReceiving: Boolean(
+    stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry)};
+  const navigation = resolveNavigation(features, "Retail");
+  const denied = !!bootstrap.data && !navigation.allows(activePage);
+  const fallback = navigation.fallback;
+  useEffect(() => {
+    if (denied && !(activePage === "End Transit" && stockPending)) replacePosPage(fallback);
+  }, [denied, activePage, stockPending, fallback]);
   const [salesperson, setSalesperson] = useState<{
     name: string;
     displayName: string;
@@ -193,16 +205,16 @@ function AuthenticatedApp() {
       <>
         <ConnectivityMonitor />
         <AppShell
+          heldCount={heldInvoices.length}
+          onOpenHeld={activePage === "Home" && navigation.allows("Invoices") &&
+            (bootstrap.data?.allow_order_type_change !== false || defaultOrderType !== "Sales Order") ? () => {
+              window.localStorage.setItem("vunapos.invoices-tab", "issues");
+              navigateToPosPage("Invoices");
+            } : undefined}
           allowOrderTypeChange={bootstrap.data?.allow_order_type_change}
           cashier={bootstrap.data?.current_user}
-          features={{
-            allowCustomerManagement: bootstrap.data?.allow_customer_management,
-            allowCustomerPayments: bootstrap.data?.allow_customer_payments,
-            allowStockReceiving: Boolean(
-              stock?.can_request || stock?.can_receive || stock?.can_view_requests || stock?.can_view_entries || stock?.can_create_entry
-            ),
-          }}
-          orderType={orderType}
+          features={features}
+          orderType={activePage === "Home" ? orderType : undefined}
           onOrderTypeChange={(value) => {
             setSelectedOrderType({ defaultOrderType, value });
             navigateToPosPage("Home");
@@ -214,7 +226,7 @@ function AuthenticatedApp() {
           salespersonLocked={salespersonLocked}
           onLockSalesperson={() => setSalespersonUnlocked(false)}
         >
-          {activePage === "End Transit" ? (
+          {denied ? <PosStartupLoading/> : activePage === "End Transit" ? (
             stock &&
             (stock.can_request || stock.can_receive || stock.can_view_requests || stock.can_view_entries || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (

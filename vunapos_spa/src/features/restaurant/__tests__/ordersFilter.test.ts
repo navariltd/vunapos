@@ -143,3 +143,11 @@ describe("order sources", () => {
 		expect(isPendingQrOrder({ ...qr, qr_status: "Accepted" })).toBe(false);
 	});
 });
+
+describe("salesperson search", () => {
+	it("finds an order by its salesperson", () => {
+		const rows = [order("RS-1", "2026-10-27 12:00:00", { sales_person_names: ["Tracy Amani"] }), ...orders];
+		const found = filterOrders(rows, { ...DEFAULT_ORDERS_FILTER, query: "tracy" }, { floorOfTable: new Map() });
+		expect(found.map((row) => row.name)).toEqual(["RS-1"]);
+	});
+});

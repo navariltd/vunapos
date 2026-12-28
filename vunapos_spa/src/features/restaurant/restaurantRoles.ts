@@ -1,3 +1,4 @@
+import { resolveNavigation, type NavFeatureFlags } from "../../components/layout/navItems";
 import type { POSPage } from "../../lib/stores/navigationStore";
 
 // Short names for the VunaPOS roles, in the order the server sends them.
@@ -49,28 +50,7 @@ export function needsRestaurantShift(roles: string[] = [], canTakePayment = fals
 export function isRestaurantPageAllowed(
   page: POSPage,
   canTakePayment: boolean,
-  features?: {
-    allowCustomerPayments?: boolean;
-    allowCustomerManagement?: boolean;
-    allowStockReceiving?: boolean;
-    kitchenOnly?: boolean;
-    canManageShift?: boolean;
-  }
+  features?: NavFeatureFlags
 ) {
-  if (features?.kitchenOnly) return page === "Kitchen" || page === "Profile";
-  if (page === "End Transit") return features?.allowStockReceiving === true;
-  if (page === "Close Shift") return features?.canManageShift ?? canTakePayment;
-  if (page === "Payments") return features?.allowCustomerPayments !== false;
-  if (page === "Customers") return features?.allowCustomerManagement !== false;
-  return [
-    "Home",
-    "Floor",
-    "Floor Editor",
-    "QR Codes",
-    "Orders",
-    "Order",
-    "Profile",
-    "Invoices",
-    "Kitchen",
-  ].includes(page);
+  return resolveNavigation({...features,canTakePayment}, "Restaurant").allows(page);
 }

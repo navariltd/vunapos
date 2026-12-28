@@ -47,6 +47,8 @@ describe("existing restaurant order entry", () => {
     for (const text of ["Current order", "Table 2", "Masala Tea", "No sugar", "Cup", "Add items", "View bill", "Placed total", "Jane Wanjiku"]) expect(html).toContain(text);
     expect(html).not.toContain("Item catalogue workspace");
     expect(html).not.toContain("Unplaced cart");
+    expect(html).toContain('aria-label="Guests"');
+    expect(html.indexOf('aria-label="Guests"')).toBeLessThan(html.indexOf("Order options"));
     expect(mocks.menu.mock.calls[0][5]).toBe(false);
   });
 

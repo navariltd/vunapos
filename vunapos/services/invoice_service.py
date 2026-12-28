@@ -28,6 +28,7 @@ from vunapos.services.batch_service import (
 from vunapos.services.checkout_field_service import (
 	apply_checkout_field_values,
 	get_global_checkout_fields,
+	shipping_address_requirements,
 )
 from vunapos.services.checkout_queue_service import (
 	QUEUE_STATUS_PROCESSING,
@@ -37,7 +38,7 @@ from vunapos.services.checkout_queue_service import (
 	get_queue_limits,
 )
 from vunapos.services.customer_group_service import validate_retail_customer_group
-from vunapos.services.customer_service import validate_customer_address
+from vunapos.services.customer_service import get_customer_addresses, validate_customer_address
 from vunapos.services.gateway_payment_service import (
 	consume_gateway_payment_links,
 	gateway_payment_metadata,
@@ -59,6 +60,7 @@ from vunapos.services.stock_reservation_service import (
 	validate_invoice_stock_reservations,
 )
 from vunapos.services.workflow_service import assert_pos_workflow_editable, workflow_enabled_for
+from vunapos.utils.checkout_timing import checkout_preview_timing
 from vunapos.utils.permissions import require_create, require_read, require_write
 from vunapos.utils.transactions import rollback_savepoint
 
@@ -485,10 +487,24 @@ def _apply_checkout_tax_id(doc, tax_id=None, *, persist=False):
 
 def _apply_shipping_address(doc, shipping_address_name=None, *, persist=False):
 	"""Validate and apply a customer-linked shipping address to a transaction."""
-	address_name = cstr(shipping_address_name or "").strip()
+	address_name = cstr(shipping_address_name or doc.get("shipping_address_name") or "").strip()
+	profile_name = doc.get("pos_profile") or doc.get("vunapos_pos_profile")
+	if not address_name and doc.get("customer"):
+		try:
+			addresses = get_customer_addresses(profile_name, doc.get("customer"))
+		except frappe.PermissionError:
+			# Do not disclose restricted addresses or break optional-address sales.
+			addresses = []
+		address_name = next((row["name"] for row in addresses if row.get("is_default")), "")
 	if not address_name:
+		profile = resolve_pos_profile(profile_name)
+		if shipping_address_requirements(profile).get(doc.doctype):
+			frappe.throw(
+				_(
+					"This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one."
+				)
+			)
 		return doc
-	profile_name = doc.get("pos_profile")
 	validate_customer_address(
 		pos_profile=profile_name,
 		customer=doc.get("customer"),
@@ -997,10 +1013,12 @@ def _reserved_batch_qtys(doc):
 	return reserved
 
 
-def _allocate_batches_for_doc(item_code, qty, warehouse, reserved):
+def _allocate_batches_for_doc(item_code, qty, warehouse, reserved, batches=None):
 	remaining_qty = flt(qty)
 	allocations = []
-	for batch in get_item_batches(item_code, warehouse=warehouse).get("batches", []):
+	if batches is None:
+		batches = get_item_batches(item_code, warehouse=warehouse).get("batches", [])
+	for batch in batches:
 		if remaining_qty <= 0:
 			break
 		key = (item_code, warehouse, batch.get("batch_no"))
@@ -1273,6 +1291,9 @@ def _apply_sales_order_delivery_date(doc, delivery_date):
 
 def _append_cart_items(doc, profile, items):
 	reserved = _reserved_batch_qtys(doc)
+	# Repeated lines share a stock snapshot only during this calculation. The
+	# allocator still deducts every line from `reserved`; never cache across calls.
+	batch_stock = {}
 	for item in _cart_item_rows(items):
 		flags = get_item_tracking_flags(item.get("item_code"))
 		_unused_uom, conversion_factor = _resolve_item_uom(item.get("item_code"), item.get("uom"))
@@ -1322,11 +1343,15 @@ def _append_cart_items(doc, profile, items):
 					item.get("item_code"), stock_qty, profile.warehouse, item.get("batch_allocations")
 				)
 			else:
+				key = (item.get("item_code"), profile.warehouse)
+				if key not in batch_stock:
+					batch_stock[key] = get_item_batches(key[0], warehouse=key[1]).get("batches", [])
 				allocations = _allocate_batches_for_doc(
 					item.get("item_code"),
 					stock_qty,
 					profile.warehouse,
 					reserved,
+					batches=batch_stock[key],
 				)
 			row = doc.append(
 				"items",
@@ -1427,31 +1452,39 @@ def preview_invoice(
 	price_list=None,
 	loyalty_points=None,
 ):
-	invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
-	if invoice_doctype == "Sales Order":
-		require_create(invoice_doctype)
-		doc, profile = _build_sales_order_doc(
-			pos_profile=pos_profile,
-			customer=customer,
-			price_list=price_list,
-		)
-	else:
-		invoice_doctype = _resolve_invoice_doctype(invoice_doctype)
-		require_create(invoice_doctype)
-		doc, profile = _build_invoice_doc(
-			pos_profile=pos_profile,
-			customer=customer,
-			invoice_doctype=invoice_doctype,
-			price_list=price_list,
-		)
-	validate_retail_customer_group(doc)
-	require_open_pos_session(profile.name)
-	cart_items = _cart_item_rows(items)
-	validate_cart_items(cart_items, profile, validate_stock=invoice_doctype != "Sales Order")
-	_append_cart_items(doc, profile, cart_items)
-	_recalculate(doc, profile, price_list)
-	_apply_loyalty_redemption(doc, loyalty_points)
-	return invoice_to_dict(doc)
+	with checkout_preview_timing() as phase:
+		with phase("context"):
+			invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
+			if invoice_doctype == "Sales Order":
+				require_create(invoice_doctype)
+				doc, profile = _build_sales_order_doc(
+					pos_profile=pos_profile,
+					customer=customer,
+					price_list=price_list,
+				)
+			else:
+				invoice_doctype = _resolve_invoice_doctype(invoice_doctype)
+				require_create(invoice_doctype)
+				doc, profile = _build_invoice_doc(
+					pos_profile=pos_profile,
+					customer=customer,
+					invoice_doctype=invoice_doctype,
+					price_list=price_list,
+				)
+		with phase("session_customer"):
+			validate_retail_customer_group(doc)
+			require_open_pos_session(profile.name)
+		with phase("stock_eligibility"):
+			cart_items = _cart_item_rows(items)
+			validate_cart_items(cart_items, profile, validate_stock=invoice_doctype != "Sales Order")
+		with phase("items_pricing_tracking"):
+			_append_cart_items(doc, profile, cart_items)
+		with phase("totals"):
+			_recalculate(doc, profile, price_list)
+		with phase("loyalty"):
+			_apply_loyalty_redemption(doc, loyalty_points)
+		with phase("serialize"):
+			return invoice_to_dict(doc)
 
 
 def get_invoice(invoice_doctype, invoice_name):
@@ -1476,12 +1509,61 @@ def hold_invoice(invoice_doctype, invoice_name, tax_id=None):
 	return invoice_to_dict(doc)
 
 
+def _refresh_restored_batches(result, profile):
+	"""Repair stale outward batch selections in the returned cart, never the saved draft."""
+	reserved = {}
+	balances = {}
+	for row in result.get("items", []):
+		if not row.get("has_batch_no") or row.get("has_serial_no") or flt(row.get("qty")) <= 0:
+			continue
+		item = row["item_code"]
+		warehouse = row.get("warehouse") or profile.warehouse
+		key = (item, warehouse)
+		if key not in balances:
+			balances[key] = get_item_batches(item, warehouse=warehouse).get("batches", [])
+		batches = balances[key]
+		row["actual_qty"] = sum(flt(batch["available_qty"]) for batch in batches)
+		available = {batch["batch_no"]: batch for batch in batches}
+		qty = flt(row["qty"]) * flt(row.get("conversion_factor") or 1)
+		allocations = row.get("batch_allocations") or []
+		valid = (
+			bool(allocations)
+			and abs(sum(flt(a.get("qty")) for a in allocations) - qty) < 0.000001
+			and len({a.get("batch_no") for a in allocations}) == len(allocations)
+			and all(
+				a.get("batch_no") in available
+				and flt(a.get("qty")) > 0
+				and flt(a["qty"])
+				<= flt(available[a["batch_no"]]["available_qty"])
+				- flt(reserved.get((item, warehouse, a["batch_no"])))
+				for a in allocations
+			)
+		)
+		if valid:
+			for allocation in allocations:
+				batch_key = (item, warehouse, allocation["batch_no"])
+				reserved[batch_key] = flt(reserved.get(batch_key)) + flt(allocation["qty"])
+				allocation["available_qty"] = available[allocation["batch_no"]]["available_qty"]
+		else:
+			row["batch_allocations"] = _allocate_batches_for_doc(item, qty, warehouse, reserved, batches)
+			row["batch_no"] = (
+				row["batch_allocations"][0]["batch_no"] if len(row["batch_allocations"]) == 1 else None
+			)
+			row["serial_and_batch_bundle"] = None
+
+
 def restore_invoice(invoice_doctype, invoice_name):
 	doc = _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=True)
 	require_open_pos_session(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
 	# Loading is read-only: a cashier can reopen a stale draft to replace its customer.
 	result = invoice_to_dict(doc)
 	profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
+	if (
+		doc.doctype in SUPPORTED_INVOICE_DOCTYPES
+		and not doc.get("is_return")
+		and not doc.get("vunapos_restaurant")
+	):
+		_refresh_restored_batches(result, profile)
 	result["checkout_field_values"] = {
 		field["fieldname"]: doc.get(field["fieldname"])
 		for field in get_global_checkout_fields(profile)

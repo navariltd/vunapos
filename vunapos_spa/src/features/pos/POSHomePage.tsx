@@ -1,3 +1,4 @@
+import { profileNavigation } from "../../components/layout/profileNavigation";
 import { requiresManualSelection } from "../../lib/catalogueSearch";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrappeContext, useFrappePostCall } from "frappe-react-sdk";
@@ -35,6 +36,7 @@ import {
   VunaApiError,
 } from "../../services/vunaApi";
 import { CartPanel } from "./components/CartPanel";
+import { CartHeader } from "./components/CartHeader";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { CustomersPage } from "../customers/CustomersPage";
@@ -62,6 +64,7 @@ import { SalespersonPinLock } from "./components/SalespersonPinLock";
 import { useBootstrapData } from "./hooks/useBootstrapData";
 import { useCartActions } from "./hooks/useCartActions";
 import { useConnectivity } from "./hooks/useConnectivity";
+import { VerifiedPosSessionContext } from "./VerifiedPosSessionContext";
 import { useHeldInvoicesView } from "./hooks/useHeldInvoicesView";
 import { useItemSearch } from "./hooks/useItemSearch";
 import { useGatewayPayments } from "./hooks/useGatewayPayments";
@@ -188,16 +191,17 @@ export function POSHomePage({
     () => normalizeDefaultCustomer(bootstrap.data),
     [bootstrap.data],
   );
+  const navAccess = profileNavigation(bootstrap.data, true);
   const paymentModes = useMemo(
     () => getPaymentModes(bootstrap.data),
     [bootstrap.data],
   );
   const allowCustomerManagement =
-    bootstrap.data?.allow_customer_management !== false;
+    navAccess.allowCustomerManagement;
   const allowCustomerCreation =
     bootstrap.data?.allow_customer_creation !== false;
   const allowCustomerPayments =
-    bootstrap.data?.allow_customer_payments !== false;
+    navAccess.allowCustomerPayments;
 
   const selectedPriceList = useCartStore((s) => s.selectedPriceList);
   const cartInvoice = useCartStore((s) => s.invoice);
@@ -252,6 +256,7 @@ export function POSHomePage({
   }, [bootstrap.data?.new_item_position, setCartNewItemPosition]);
   const cartActions = useCartActions();
 
+
   const handleTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     if (event.touches.length !== 1 || isPullRefreshing) return;
     const target = event.target as HTMLElement;
@@ -299,18 +304,21 @@ export function POSHomePage({
   const [addressContext, setAddressContext] = useState<{
     customer: string | undefined;
     posProfile: string | undefined;
+    draft?: string;
   }>({ customer: undefined, posProfile: undefined });
+  const addressDraft = cartInvoice && !cartInvoice.is_local ? cartInvoice.name : undefined;
 
   // Reset before children render so a new customer/profile never sees stale
   // addresses or a shipping selection from the previous request.
   if (
     addressContext.customer !== activeCustomerName ||
-    addressContext.posProfile !== bootstrap.data?.pos_profile
+    addressContext.posProfile !== bootstrap.data?.pos_profile ||
+    addressContext.draft !== addressDraft
   ) {
-    setAddressContext({ customer: activeCustomerName, posProfile: bootstrap.data?.pos_profile });
+    setAddressContext({ customer: activeCustomerName, posProfile: bootstrap.data?.pos_profile, draft: addressDraft });
     setCustomerAddresses([]);
     setCustomerAddressesCustomer(null);
-    setShippingAddressName("");
+    setShippingAddressName(cartInvoice?.customer === activeCustomerName ? cartInvoice?.shipping_address_name || "" : "");
     setCustomerAddressesLoading(Boolean(activeCustomerName));
   }
 
@@ -326,10 +334,12 @@ export function POSHomePage({
         if (!cancelled) {
           setCustomerAddresses(addresses);
           setCustomerAddressesCustomer(activeCustomerName);
+          const draft = useCartStore.getState().invoice;
+          const draftAddress = draft?.customer === activeCustomerName ? draft.shipping_address_name : undefined;
           setShippingAddressName((current) =>
             addresses.some((address) => address.name === current)
               ? current
-              : addresses.find((address) => address.is_default)?.name || addresses[0]?.name || "",
+              : draftAddress || addresses.find((address) => address.is_default)?.name || "",
           );
         }
       })
@@ -345,7 +355,7 @@ export function POSHomePage({
     return () => {
       cancelled = true;
     };
-  }, [activeCustomerName, bootstrap.data?.pos_profile, customerAddressesCall.call]);
+  }, [activeCustomerName, addressDraft, bootstrap.data?.pos_profile, customerAddressesCall.call]);
 
   const handleRemoveItem = useCallback(
     (rowName: string) => {
@@ -364,6 +374,12 @@ export function POSHomePage({
   );
   const gatewayPayments = useGatewayPayments();
   const { isReachable } = useConnectivity();
+  const verifiedSession = useContext(VerifiedPosSessionContext);
+  useEffect(() => {
+    const store = useCartStore.getState();
+    store.setCheckoutPreviewContext(isReachable && verifiedSession?.ready ? verifiedSession : undefined);
+    return () => store.setCheckoutPreviewContext(undefined);
+  }, [bootstrap.data, isReachable, verifiedSession]);
   const customerLoyalty = useCustomerLoyalty(
     activeCustomer?.customer,
     bootstrap.data?.pos_profile,
@@ -415,6 +431,7 @@ export function POSHomePage({
   const error = pageError || bootstrap.error || items.error;
 
   useConfigurationRealtime(async (events) => {
+		useCartStore.getState().invalidateCheckoutPreview();
     if (!isReachable || navigator.onLine === false) return;
     try {
       const scope = retailConfigurationRefresh(events);
@@ -791,6 +808,13 @@ export function POSHomePage({
     }
     const request = new AbortController();
     openingCheckout.current = request;
+    if (customerAddressesLoading || (bootstrap.data?.shipping_address_required?.[effectiveOrderType] && !shippingAddressName)) {
+      openingCheckout.current = null;
+      showToast({ type: "error", message: customerAddressesLoading
+        ? "Loading customer addresses. Please try again shortly."
+        : "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
+      return;
+    }
     setValidatingCheckout(true);
     setIsCheckoutOpen(true);
     try {
@@ -827,6 +851,7 @@ export function POSHomePage({
     try {
       const draft = await cartActions.editDraftInvoice(invoiceDoctype, invoiceName);
       setPinChoice(kraPin(draft.tax_id));
+      setShippingAddressName(draft.shipping_address_name || "");
       if (draft.customer) {
         setSelectedCustomer({
           customer: draft.customer,
@@ -951,6 +976,7 @@ export function POSHomePage({
         false,
       );
       setPinChoice(kraPin(restoredInvoice.tax_id));
+      setShippingAddressName(restoredInvoice.shipping_address_name || "");
       setActivePage("Home");
       if (checkout) {
         setCustomerAddresses([]);
@@ -1138,17 +1164,15 @@ export function POSHomePage({
             heldLoading={cartIsHeldLoading}
             onBack={() => setActivePage("Home")}
             onRestoreHeld={handleRestoreHeld}
-            onCheckoutHeld={(invoice) => void handleRestoreHeld(invoice, true)}
+            onCheckoutHeld={(invoice) => handleRestoreHeld(invoice, true)}
           />
         )
       ) : activePage === "Payments" ? (
         allowCustomerPayments ? (
           <PaymentsPage
-            allowHistory={bootstrap.data?.allow_payment_history !== false}
-            allowReceive={allowCustomerPayments}
-            allowReconciliation={
-              bootstrap.data?.allow_payment_reconciliation !== false
-            }
+            allowHistory={navAccess.history}
+            allowReceive={navAccess.receive}
+            allowReconciliation={navAccess.reconcile}
             posProfile={bootstrap.data?.pos_profile}
             currency={bootstrap.data?.currency}
             paymentModes={paymentModes}
@@ -1164,6 +1188,7 @@ export function POSHomePage({
         allowCustomerManagement ? (
           getCustomerFromPath(currentPath) ? (
             <CustomerDetailsPage
+              allowReceivePayment={navAccess.receive}
               customer={getCustomerFromPath(currentPath) || ""}
               posProfile={bootstrap.data?.pos_profile}
               onStartSale={(customer) => {
@@ -1187,6 +1212,7 @@ export function POSHomePage({
       ) : activePage === "Close Shift" ? (
         bootstrap.data?.pos_profile ? (
           <CloseShiftPage
+            status={bootstrap.data.session?.status}
             currency={bootstrap.data.currency}
             posProfile={bootstrap.data.pos_profile}
             onBack={() => navigateToPosPage("Home")}
@@ -1201,7 +1227,7 @@ export function POSHomePage({
       ) : activePage === "Profile" ? (
         <UserProfilePage bootstrap={bootstrap.data} />
       ) : (
-        <SellingWorkspace scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
+        <SellingWorkspace className="retail-theme" scannerEnabled={activePage === "Home" && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked} query={itemSearchQuery} onQueryChange={setItemSearchQuery}
           shortcutsEnabled={activePage === "Home" && !isCartOpen && !isCheckoutOpen && !isBarcodeScannerOpen && !salespersonLocked}
           revealCart={() => setIsCartOpen(true)}
           checkoutShortcut
@@ -1243,6 +1269,7 @@ export function POSHomePage({
                 : []
             }
             customerAddressesLoading={customerAddressesLoading}
+            showShippingAddress={bootstrap.data?.show_shipping_address}
             shippingAddressName={shippingAddressName}
             onSelectShippingAddress={setShippingAddressName}
             onSelectPriceList={(priceList) =>
@@ -1257,7 +1284,7 @@ export function POSHomePage({
               cartActions.updateCartItemBatchAllocations
             }
             onUpdateUom={cartActions.updateCartItemUom}
-            onAddItemUom={cartActions.addCartItemUom}
+            onDuplicateItem={cartActions.duplicateCartItem}
             onUpdateSerialAllocations={
               cartActions.updateCartItemSerialAllocations
             }
@@ -1268,7 +1295,7 @@ export function POSHomePage({
       {activePage === "Home" ? (
         <button
           type="button"
-          className="fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
+          className="retail-theme fixed bottom-20 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-md xl:hidden"
           onClick={() => setIsCartOpen(true)}
           aria-label="Open cart"
         >
@@ -1282,29 +1309,17 @@ export function POSHomePage({
       ) : null}
 
       {isCartOpen ? (
-        <div role="dialog" aria-modal="true" aria-label="Cart" className="fixed inset-0 z-50 xl:hidden">
+        <div role="dialog" aria-modal="true" aria-label="Cart" className="retail-theme fixed inset-0 z-50 xl:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/30"
             onClick={() => setIsCartOpen(false)}
             aria-label="Close cart"
           />
-          <div className="absolute bottom-0 right-0 top-0 flex w-[min(92vw,32rem)] flex-col border-l border-outline-variant bg-surface shadow-lg">
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-outline-variant px-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-on-surface">
-                <ShoppingCart className="size-4 text-primary" />
-                Cart
-              </div>
-              <button
-                type="button"
-                className="flex h-touch w-touch items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
-                onClick={() => setIsCartOpen(false)}
-                aria-label="Close cart"
-              >
-                <X className="size-5" />
-              </button>
-            </div>
+          <div className="absolute bottom-[env(safe-area-inset-bottom)] right-0 top-[env(safe-area-inset-top)] flex w-[min(88vw,32rem)] flex-col rounded-l-xl border border-outline-variant bg-surface">
+            <CartHeader lines={cartInvoice?.items?.length || 0} onClose={() => setIsCartOpen(false)} />
             <CartPanel
+              showHeader={false}
               lastAddedLine={lastAddedLine}
               allowCustomerCreation={allowCustomerCreation}
               allowPriceListSwitching={
@@ -1342,6 +1357,7 @@ export function POSHomePage({
                   : []
               }
               customerAddressesLoading={customerAddressesLoading}
+              showShippingAddress={bootstrap.data?.show_shipping_address}
               shippingAddressName={shippingAddressName}
               onSelectShippingAddress={setShippingAddressName}
               onSelectPriceList={(priceList) =>
@@ -1356,7 +1372,7 @@ export function POSHomePage({
                 cartActions.updateCartItemBatchAllocations
               }
               onUpdateUom={cartActions.updateCartItemUom}
-              onAddItemUom={cartActions.addCartItemUom}
+              onDuplicateItem={cartActions.duplicateCartItem}
               onUpdateSerialAllocations={
                 cartActions.updateCartItemSerialAllocations
               }
@@ -1384,6 +1400,8 @@ export function POSHomePage({
             : []
         }
         customerAddressesLoading={customerAddressesLoading}
+        showShippingAddress={bootstrap.data?.show_shipping_address}
+        shippingAddressRequired={bootstrap.data?.shipping_address_required}
         shippingAddressName={shippingAddressName}
         onShippingAddressChange={setShippingAddressName}
         defaultSaleType={bootstrap.data?.default_sale_type}
@@ -1440,6 +1458,7 @@ export function POSHomePage({
         onPreviewLoyalty={(points) =>
           cartActions.previewLoyaltyRedemption(points)
         }
+        onRefreshPricing={(points) => cartActions.previewLoyaltyRedemption(points)}
             orderType={effectiveOrderType}
         posProfile={bootstrap.data?.pos_profile}
       />

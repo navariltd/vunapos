@@ -139,7 +139,7 @@ export function InstallPrompt() {
       >
         <div
           className={cn(
-            "w-full max-w-sm rounded-t-xl border border-outline-variant border-b-0 bg-surface p-5 pb-[calc(20px+env(safe-area-inset-bottom))] shadow-lg sm:mb-6 sm:rounded-xl sm:border-b sm:pb-5",
+            "max-h-[calc(100dvh-3rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-t-xl border border-outline-variant border-b-0 bg-surface p-5 pb-[calc(20px+env(safe-area-inset-bottom))] shadow-lg sm:mb-6 sm:rounded-xl sm:border-b sm:pb-5",
             isClosing ? "animate-sheet-out" : "animate-sheet-in",
           )}
           role="dialog"

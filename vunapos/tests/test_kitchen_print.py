@@ -255,12 +255,16 @@ class TestKitchenPrintTemplate(TestCase):
 			"CANCELLED — DO NOT PREPARE",
 			"REPLACEMENT",
 			"Original order copy",
-			"2 Box",
-			"Add-on",
-			"For: Tea &lt;special&gt;",
+			'2 <span class="kot-uom">Box</span>',
+			"+ 1 Cup Milk",
 			"No onions",
+			"kot-cancelled",
 		):
 			self.assertIn(text, html)
+		# The add-on prints under its dish, not as a dish of its own.
+		self.assertLess(html.index("Tea &lt;special&gt;"), html.index("+ 1 Cup Milk"))
+		self.assertNotIn("Add-on:", html)
+		self.assertIn("1 dish", html)
 		self.assertNotIn("<img", html)
 		self.assertNotIn("<script", html)
 		self.assertIn("&lt;script&gt;", html)

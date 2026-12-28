@@ -7,6 +7,7 @@ import { toBootstrapData } from "../bootstrapData";
 // so every cached field is either mapped or listed in NOT_MAPPED below.
 const cached: Required<CachedProfile> = {
   name: "Nairobi",
+  navigation_access: { sales:true, customers:true, receive:true, history:true, reconcile:true },
   company: "VUNA",
   warehouse: "Stores - V",
   price_list: "Standard Selling",
@@ -49,6 +50,8 @@ const cached: Required<CachedProfile> = {
   allow_payment_history: true,
   allow_returns: true,
   checkout_fields: [],
+  show_shipping_address: false,
+  shipping_address_required: { "Sales Invoice": true },
   workflow: { enabled: false, workflows: {} },
   default_customer: "Walk-in Customer",
   modes_of_payment: [{ mode_of_payment: "Cash", default: true }],

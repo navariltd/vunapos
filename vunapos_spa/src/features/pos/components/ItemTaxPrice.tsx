@@ -1,32 +1,41 @@
 import type { ItemDTO } from "../types";
+import { cataloguePrice } from "../cataloguePrice";
 import { formatCurrency } from "../utils";
+import { FittedText } from "../../../components/ui/FittedText";
 
 type ItemTaxPriceProps = {
   currency?: string;
   item: ItemDTO;
   align?: "left" | "right";
+  fit?: boolean;
 };
 
 export function ItemTaxLabel({
   item,
   reserveSpace = false,
+  catalogue = false,
 }: {
   item: ItemDTO;
   reserveSpace?: boolean;
+  catalogue?: boolean;
 }) {
+  if (item.has_variants) {
+    return reserveSpace ? <span aria-hidden="true" className="block h-4" /> : null;
+  }
   const tax = item.item_tax;
-  if (!tax || tax.tax_rate <= 0) {
+  if (!tax || (tax.tax_rate <= 0 && !catalogue)) {
+    if (catalogue) return <p className="text-[11px] text-on-surface-variant">Tax at checkout</p>;
     return reserveSpace ? (
       <span aria-hidden="true" className="block h-4" />
     ) : null;
   }
   return (
-    <p className="text-xs text-on-surface-variant" title={tax.template}>
+    <p className={catalogue ? "text-[11px] text-on-surface-variant" : "text-xs text-on-surface-variant"} title={tax.template}>
       {tax.inclusive_tax_rate > 0 && tax.exclusive_tax_rate > 0
         ? `Mixed tax · ${tax.tax_rate}%`
         : tax.inclusive
-          ? `Tax incl. · ${tax.tax_rate}%`
-          : `Tax excl. · ${tax.tax_rate}%`}
+          ? `Incl. · ${tax.tax_rate}%`
+          : `Excl. · ${tax.tax_rate}%`}
     </p>
   );
 }
@@ -35,10 +44,19 @@ export function ItemTaxPrice({
   currency,
   item,
   align = "left",
+  fit = false,
 }: ItemTaxPriceProps) {
+  if (item.has_variants) {
+    const range = item.variant_price_range;
+    const text = range ? range.min === range.max
+      ? formatCurrency(range.min, currency)
+      : `${formatCurrency(range.min, currency)} – ${formatCurrency(range.max)}`
+      : "Price unavailable";
+    return <p className={`text-sm font-semibold tabular-nums text-on-surface ${align === "right" ? "text-right" : "text-left"}`}>{text}</p>;
+  }
   const tax = item.item_tax;
   const alignment = align === "right" ? "text-right" : "text-left";
-  const effectiveRate = tax?.tax_rate ? tax.gross_rate : Number(item.rate || 0);
+  const effectiveRate = cataloguePrice(item);
   const originalRate = Number(item.price_list_rate ?? item.rate ?? 0);
   const originalDisplayRate =
     Number(item.rate || 0) > 0
@@ -60,7 +78,7 @@ export function ItemTaxPrice({
       : null;
   const price = (
     <div
-      className={alignment}
+      className={`tabular-nums ${alignment}`}
       title={item.pricing_rule?.pricing_rules.join(", ") || tax?.template}
     >
       {hasPricingDiscount ? (
@@ -68,9 +86,8 @@ export function ItemTaxPrice({
           {formatCurrency(originalDisplayRate, currency)}
         </p>
       ) : null}
-      <p className="text-sm font-semibold text-on-surface">
-        {formatCurrency(effectiveRate, currency)}
-      </p>
+      {fit ? <FittedText className="text-[13px] leading-[17px] min-[600px]:text-[15px] min-[600px]:leading-[18px] font-semibold text-on-surface" text={formatCurrency(effectiveRate, currency)} /> :
+        <p className="text-sm font-semibold text-on-surface">{formatCurrency(effectiveRate, currency)}</p>}
       {hasPricingDiscount ? (
         <p className="text-xs font-medium text-primary">
           {item.pricing_rule?.discount_percentage}% off
