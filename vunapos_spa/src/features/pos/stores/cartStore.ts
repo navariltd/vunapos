@@ -772,6 +772,8 @@ export function getActiveCustomer(
 export type SubmitCartResult = { invoice: InvoiceDTO; printPayload: PrintPayload | null; renderBrowserReceipt?: boolean };
 
 type CartActions = {
+	setCheckoutPreviewContext: (context: unknown) => void;
+	invalidateCheckoutPreview: () => void;
 	setPosProfile: (posProfile: string | undefined) => void;
 	setNewItemPosition: (position: "Top" | "Bottom" | undefined) => void;
 	setDefaultCustomer: (customer: CustomerDTO | null) => void;
@@ -845,6 +847,16 @@ export const useCartStore = create<CartStore>((set, get) => {
 
 	type PreviewParams = Parameters<typeof previewInvoice>[1];
 	const activePreviews = new Map<string, Promise<InvoiceDTO>>();
+	let checkoutPreviewContext: unknown;
+	let previewGeneration = 0;
+	let previewRequestRevision = 0;
+	let confirmedPreview: { key: string; startedAt: number; invoice: InvoiceDTO } | undefined;
+	function invalidateCheckoutPreview() {
+		++previewGeneration;
+		++localCartRevision;
+		confirmedPreview = undefined;
+		pricingPreviewCache.clear();
+	}
 	function pricingPreviewKey(params: PreviewParams, api: CartApi) {
 		const apiFunction = api.previewInvoice as unknown as object;
 		let apiId = previewApiIds.get(apiFunction);
@@ -852,7 +864,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			apiId = nextPreviewApiId++;
 			previewApiIds.set(apiFunction, apiId);
 		}
-		return JSON.stringify([apiId, params]);
+		return JSON.stringify([previewGeneration, apiId, params]);
 	}
 
 	function previewParams(items: InvoiceItemDTO[], invoice?: InvoiceDTO | null, doctype?: string): PreviewParams {
@@ -871,7 +883,16 @@ export const useCartStore = create<CartStore>((set, get) => {
 		const key = pricingPreviewKey(params, api);
 		const running = activePreviews.get(key);
 		if (running) return running;
-		const request = previewInvoice(api.previewInvoice, params).finally(() => activePreviews.delete(key));
+		const generation = previewGeneration;
+		const requestRevision = ++previewRequestRevision;
+		const startedAt = Date.now();
+		confirmedPreview = undefined;
+		const request = previewInvoice(api.previewInvoice, params).then((invoice) => {
+			if (generation === previewGeneration && requestRevision === previewRequestRevision && checkoutPreviewContext) {
+				confirmedPreview = { key, startedAt, invoice };
+			}
+			return invoice;
+		}).finally(() => activePreviews.delete(key));
 		activePreviews.set(key, request);
 		return request;
 	}
@@ -1058,6 +1079,13 @@ export const useCartStore = create<CartStore>((set, get) => {
 	}
 
 	return {
+		invalidateCheckoutPreview,
+		setCheckoutPreviewContext: (context) => {
+			if (context !== checkoutPreviewContext) {
+				invalidateCheckoutPreview();
+				checkoutPreviewContext = context;
+			}
+		},
 		invoice: null,
 		heldInvoices: [],
 		isMutating: false,
@@ -1070,11 +1098,23 @@ export const useCartStore = create<CartStore>((set, get) => {
 		transactionOrderType: "Sales Invoice",
 		newItemPosition: "Top",
 
-		setPosProfile: (posProfile) => set({ posProfile }),
+		setPosProfile: (posProfile) => {
+			if (posProfile !== get().posProfile) invalidateCheckoutPreview();
+			set({ posProfile });
+		},
 		setNewItemPosition: (position) => set({ newItemPosition: position === "Bottom" ? "Bottom" : "Top" }),
-		setDefaultCustomer: (defaultCustomer) => set({ defaultCustomer }),
-		setSelectedCustomer: (selectedCustomerOverride) => set({ selectedCustomerOverride }),
-		setTransactionOrderType: (transactionOrderType) => set({ transactionOrderType }),
+		setDefaultCustomer: (defaultCustomer) => {
+			if (defaultCustomer !== get().defaultCustomer) invalidateCheckoutPreview();
+			set({ defaultCustomer });
+		},
+		setSelectedCustomer: (selectedCustomerOverride) => {
+			if (selectedCustomerOverride !== get().selectedCustomerOverride) invalidateCheckoutPreview();
+			set({ selectedCustomerOverride });
+		},
+		setTransactionOrderType: (transactionOrderType) => {
+			if (transactionOrderType !== get().transactionOrderType) invalidateCheckoutPreview();
+			set({ transactionOrderType });
+		},
 
 	addCartItem: async (item, api) => {
 			const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
@@ -1478,6 +1518,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		clearCart: async (api, managerPinToken) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				set({ invoice: null, selectedPriceList: undefined });
@@ -1513,6 +1554,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		validateCart: async (api, invoiceDoctype, signal) => {
+			if (signal?.aborted) return null;
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) return null;
 			const items = invoice.items.map(clearIncompleteSerialAllocation);
@@ -1521,13 +1563,20 @@ export const useCartStore = create<CartStore>((set, get) => {
 			if (localPreviewTimer) clearTimeout(localPreviewTimer);
 			++localCartRevision; // The foreground request now owns applying the result.
 			const params = previewParams(items, invoice, invoiceDoctype);
+			const generation = previewGeneration;
+			const age = confirmedPreview ? Date.now() - confirmedPreview.startedAt : Infinity;
+			// Reuse only to open checkout, never for explicit refreshes or final submission.
+			// A session-verified workspace must opt in; drafts always revalidate.
+			const recent = signal && checkoutPreviewContext && !sourceInvoice && isLocalCart(invoice) && !get().error && !get().isMutating &&
+				age >= 0 && age < 15_000 && confirmedPreview?.key === pricingPreviewKey(params, api)
+				? confirmedPreview.invoice : undefined;
 			// The cancellable dialog owns its loading/error state. Once dismissed, its
 			// pending HTTP response must not lock or otherwise change the next cart.
-			const authoritative = signal
+			const authoritative = recent ?? (signal
 				? await livePreview(api, params)
-				: await runMutation(() => livePreview(api, params));
+				: await runMutation(() => livePreview(api, params)));
 			if (signal?.aborted) return null;
-			if (get().invoice !== invoice || get().posProfile !== params.pos_profile ||
+			if (generation !== previewGeneration || get().invoice !== invoice || get().posProfile !== params.pos_profile ||
 				get().selectedPriceList !== params.price_list || getActiveCustomer(get())?.customer !== selectedCustomer?.customer) {
 				throw new Error("The cart changed during validation. Review it and retry.");
 			}
@@ -1561,6 +1610,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		refreshCartConfiguration: async (api) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items.length) return null;
 			const selectedCustomer = getActiveCustomer(get());
@@ -1634,6 +1684,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		refreshCustomerPricing: async (customer, api) => {
+			invalidateCheckoutPreview();
 			const refreshRevision = ++pricingRefreshRevision;
 			// An explicit cart price-list choice is stronger than customer defaults.
 			// Keep it while the customer catalogue is refreshed; ERPNext will resolve
@@ -1672,6 +1723,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		refreshPriceListPricing: async (priceList, api) => {
+			invalidateCheckoutPreview();
 			const refreshRevision = ++pricingRefreshRevision;
 			const previousPriceList = get().selectedPriceList;
 			set({ selectedPriceList: priceList });
@@ -1731,6 +1783,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			if (!isOnline) {
 				throw new Error("VunaPOS is online-only. Reconnect before completing this sale.");
 			}
+			invalidateCheckoutPreview();
 			let invoice = get().invoice;
 			if (!invoice) {
 				return null;
@@ -1893,6 +1946,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		holdCart: async (api, orderType = "Sales Invoice", taxId) => {
+			invalidateCheckoutPreview();
 			const invoice = get().invoice;
 			if (!invoice?.items?.length) {
 				return null;
@@ -1950,6 +2004,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 		},
 
 		restoreHeldInvoice: async (heldInvoice, api) => {
+			invalidateCheckoutPreview();
 			const restoredInvoice = await runMutation(() =>
 				restoreInvoice(api.restoreInvoice, {
 					invoice_doctype: heldInvoice.doctype,
@@ -1967,6 +2022,7 @@ export const useCartStore = create<CartStore>((set, get) => {
 			return restoredInvoice;
 		},
 		editDraftInvoice: async (invoiceDoctype, invoiceName, api) => {
+			invalidateCheckoutPreview();
 			if (!api.getInvoice) throw new Error("Draft editing is unavailable.");
 			const draft = await runMutation(() => getInvoice(api.getInvoice!, {
 				invoice_doctype: invoiceDoctype,

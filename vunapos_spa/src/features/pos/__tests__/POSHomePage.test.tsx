@@ -12,10 +12,12 @@ import {
 } from "vitest";
 import { POSHomePage } from "../POSHomePage";
 import { useCartStore } from "../stores/cartStore";
+import { VerifiedPosSessionContext } from "../VerifiedPosSessionContext";
 import type {
   BootstrapData,
   CustomerAddressDTO,
   InvoiceDTO,
+  POSSessionDTO,
 } from "../types";
 
 const { apiCall, fetchAddresses, commits } = vi.hoisted(() => ({
@@ -253,17 +255,17 @@ describe("POSHomePage customer address isolation", () => {
     vi.unstubAllGlobals();
   });
 
-  function renderPage(profile = "Profile-A") {
+  function renderPage(profile = "Profile-A", session?: POSSessionDTO) {
     act(() => {
       root.render(
-        <POSHomePage
+        <VerifiedPosSessionContext.Provider value={session}><POSHomePage
           bootstrap={{
             data: { pos_profile: profile } as BootstrapData,
             error: null,
             isLoading: false,
             reload: vi.fn(),
           }}
-        />,
+        /></VerifiedPosSessionContext.Provider>,
       );
     });
   }
@@ -276,6 +278,19 @@ describe("POSHomePage customer address isolation", () => {
       });
     });
   }
+
+  it("enables checkout reuse from the verified gate and disables it when that context disappears", () => {
+    const setter = vi.fn(useCartStore.getState().setCheckoutPreviewContext);
+    useCartStore.setState({ setCheckoutPreviewContext: setter });
+    const session: POSSessionDTO = {
+      ready: true, has_opening_entry: true, opening_entry: "OPEN-1",
+      pos_profile: "Profile-A", cashier: "cashier@example.test",
+    };
+    renderPage("Profile-A", session);
+    expect(setter).toHaveBeenLastCalledWith(session);
+    renderPage();
+    expect(setter).toHaveBeenLastCalledWith(undefined);
+  });
 
   function latestCommit() {
     return commits.mock.lastCall?.[0];

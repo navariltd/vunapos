@@ -81,6 +81,7 @@ function makeItem(overrides: Partial<ItemDTO> = {}): ItemDTO {
 const CUSTOMER: CustomerDTO = { customer: "CUST-1", customer_name: "Test Customer" };
 
 beforeEach(async () => {
+	useCartStore.getState().setCheckoutPreviewContext(undefined);
 	previewCart.mockClear();
 	await Promise.all([
 		db.items.clear(),
@@ -1605,6 +1606,91 @@ describe("validateCart", () => {
 			source_invoice_doctype: "Sales Invoice",
 			source_invoice_name: "SINV-HELD-1",
 		});
+	});
+});
+
+describe("recent checkout preview reuse", () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+	const openCheckout = (api: CartApi) => useCartStore.getState().validateCart(api, "Sales Invoice", new AbortController().signal);
+	async function setup() {
+		useCartStore.setState({ defaultCustomer: CUSTOMER });
+		useCartStore.getState().setCheckoutPreviewContext({ opening: "OPEN-1", user: "Cashier" });
+		const api = makeApi();
+		await useCartStore.getState().addCartItem(makeItem(), api);
+		return api;
+	}
+
+	it("opens checkout without another request after matching background pricing", async () => {
+		const api = await setup();
+		await vi.advanceTimersByTimeAsync(120);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+		const result = await openCheckout(api);
+		expect(result?.totals.grand_total).toBe(100);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses a settled checkout preview but never for an explicit refresh", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(1);
+		await useCartStore.getState().validateCart(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([15_000, -1])("revalidates on expiry or clock rollback (%s ms)", async (elapsed) => {
+		const api = await setup();
+		await openCheckout(api);
+		vi.setSystemTime(Date.now() + elapsed);
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["customer", "quantity", "price list", "session", "configuration", "draft", "profile"])("does not reuse after a %s change", async (change) => {
+		const api = await setup();
+		await openCheckout(api);
+		const state = useCartStore.getState();
+		if (change === "customer") state.setSelectedCustomer({ customer: "OTHER", customer_name: "Other" });
+		if (change === "profile") state.setPosProfile("Profile-2");
+		if (change === "price list") useCartStore.setState({ selectedPriceList: "Wholesale" });
+		if (change === "session") state.setCheckoutPreviewContext({ opening: "OPEN-2", user: "Other" });
+		if (change === "configuration") state.invalidateCheckoutPreview();
+		if (change === "quantity") useCartStore.setState({ invoice: { ...state.invoice!, items: state.invoice!.items.map(item => ({ ...item, qty: 2 })) } });
+		if (change === "draft") useCartStore.setState({ invoice: { ...state.invoice!, source_invoice_name: "DRAFT-1", source_invoice_doctype: "Sales Invoice" } });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it("invalidates on disconnect and reconnect even with the same context", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		useCartStore.getState().setCheckoutPreviewContext(undefined);
+		useCartStore.getState().setCheckoutPreviewContext({ opening: "OPEN-1", user: "Cashier" });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not apply an in-flight response after context invalidation", async () => {
+		await setup();
+		let finish!: (value: InvoiceDTO) => void;
+		const api = makeApi({ previewInvoice: vi.fn(() => new Promise(resolve => { finish = resolve; })) });
+		const original = useCartStore.getState().invoice!;
+		const request = openCheckout(api);
+		useCartStore.getState().invalidateCheckoutPreview();
+		finish(original);
+		await expect(request).rejects.toThrow("cart changed");
+		expect(useCartStore.getState().invoice).toBe(original);
+	});
+
+	it("clears the reusable preview when a newer request fails", async () => {
+		const api = await setup();
+		await openCheckout(api);
+		previewCart.mockRejectedValueOnce(new Error("network unavailable"));
+		await expect(useCartStore.getState().validateCart(api)).rejects.toThrow("network unavailable");
+		useCartStore.setState({ error: null });
+		await openCheckout(api);
+		expect(previewCart).toHaveBeenCalledTimes(3);
 	});
 });
 

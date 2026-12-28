@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PosOpeningGate } from "../PosOpeningGate";
 import { PosModeSwitch } from "../PosModeSwitch";
 import { RestaurantApp } from "../../features/restaurant/RestaurantApp";
+import { VerifiedPosSessionContext } from "../../features/pos/VerifiedPosSessionContext";
 
 const state = vi.hoisted(() => ({
   profile: "Katheri Cooler",
@@ -57,6 +58,23 @@ const render = () =>
   );
 
 describe("personal profile opening gate", () => {
+  it("provides the verified session even when bootstrap has no session field", () => {
+    state.session = {
+      pos_profile: state.profile,
+      cashier: "test@navari.co.ke",
+      ready: true,
+      status: "OPEN",
+    };
+    const html = renderToStaticMarkup(
+      <PosOpeningGate>
+        <VerifiedPosSessionContext.Consumer>
+          {(session) => <span>{session?.ready ? session.cashier : "unverified"}</span>}
+        </VerifiedPosSessionContext.Consumer>
+      </PosOpeningGate>
+    );
+    expect(html).toContain("test@navari.co.ke");
+    expect(html).not.toContain("unverified");
+  });
   it("does not bypass opening when changing Retail to Restaurant with ordinary POS roles", () => {
     for (const [profile, mode] of [
       ["Katheri Cooler", "Retail"],
