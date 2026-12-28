@@ -54,12 +54,16 @@ function render(
 }
 
 describe("checkout progress and duplicate-click protection", () => {
-  it("mounts no payment or gateway controls before totals are confirmed", () => {
+  it("shows disabled payment controls while totals are confirmed", async () => {
     const html = render(vi.fn(), { validating: true, modesOfPayment: [{ mode_of_payment: "M-Pesa", payment_gateway: "Gateway" }] });
     expect(html).toContain("Confirming totals");
     expect(html).toContain("Back to cart");
-    expect(html).not.toContain("M-Pesa");
-    expect(mocks.confirm).toBeNull();
+    expect(html).toContain("M-Pesa");
+    expect(html).toContain("<fieldset disabled");
+    const confirm = vi.fn();
+    render(confirm, { validating: true });
+    await mocks.confirm?.();
+    expect(confirm).not.toHaveBeenCalled();
   });
   beforeEach(() => {
     vi.useFakeTimers();

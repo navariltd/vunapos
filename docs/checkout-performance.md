@@ -119,3 +119,25 @@ measurement is the actual client request sequence around checkout opening.
   before choosing a backend optimization.
 - Native clients already have recent-preview reuse; this instrumentation is in
   their shared backend and requires no APK-specific change.
+
+## Client round trips and loading presentation
+
+The native transport now reuses a CSRF token in memory for up to five minutes,
+scoped to the exact company URL and session. Concurrent callers share the token
+read; cancelling one caller does not cancel other callers or send its POST.
+Sign-out, session changes, confirmed expiry and HTTP 403 denials invalidate the
+token. Failed reads are not cached, and mutations are never automatically
+replayed. Explicit session-verification requests remain fresh server reads.
+Frappe still authenticates and validates CSRF on every protected POST.
+
+Transport tests verify three consecutive form/JSON posts use one token GET plus
+three POSTs, instead of three GET/POST pairs. This removes round trips, not
+server-side transaction validation. Device/network latency savings have not yet
+been measured.
+
+Web and Android checkout now show their existing forms while an uncached preview
+is pending, with provisional/estimated amount messaging. Payment allocation,
+gateway initiation and final submission remain blocked until validation succeeds;
+Back remains available subject to existing active-payment safeguards. The web
+form stays mounted when validation completes. Android retains the form on an
+initial preview failure, shows the error and keeps payment actions blocked.

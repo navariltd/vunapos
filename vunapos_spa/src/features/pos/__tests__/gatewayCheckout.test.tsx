@@ -118,14 +118,18 @@ it("only mounts the payment form after validation and accepts Back while waiting
     modesOfPayment={[{ mode_of_payment: "Mobile", payment_gateway: "Gateway" }]} onInitiateGatewayPayment={initiate}
     onConfirm={onConfirm} onClear={vi.fn()} onClose={onClose} onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
   await render(true);
-  expect(node.querySelector("dialog[open]")).not.toBeNull();
-  expect(node.querySelector("[data-checkout-payment]")).toBeNull();
+  expect(node.querySelector('[role="dialog"]')).not.toBeNull();
+  const payment = node.querySelector("[data-checkout-payment]")!;
+  expect(payment).not.toBeNull();
+  expect(payment.matches(":disabled")).toBe(true);
+  await act(async () => (payment as HTMLButtonElement).click());
   await act(async () => node.querySelector("button")!.click());
   expect(onClose).toHaveBeenCalledOnce();
   expect(initiate).not.toHaveBeenCalled();
   expect(onConfirm).not.toHaveBeenCalled();
   await render(false);
-  expect(node.querySelector("[data-checkout-payment]")).not.toBeNull();
+  expect(node.querySelector("[data-checkout-payment]")).toBe(payment);
+  expect(payment.matches(":disabled")).toBe(false);
 });
 
 it("shows compact aggregated taxes and emphasizes checkout totals", async () => {
