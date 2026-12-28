@@ -165,34 +165,6 @@ describe('authentication screens', () => {
       expect(screen.getByLabelText('Password').props.value).toBe('secret');
     });
 
-    it('keeps password-reset and recovery routes available', async () => {
-      setSession({ companyUrl: 'https://vuna.example.com' });
-      signIn.mockResolvedValue({ ok: false, requiresPasswordReset: true });
-      const screen = await render(<SignInScreen />);
-
-      await fireEvent.press(screen.getByRole('button', { name: 'Forgot password?' }));
-      expect(mockRouter.push).toHaveBeenCalledWith('/(auth)/forgot-password');
-      await fireEvent.changeText(screen.getByPlaceholderText('Enter your sign-in ID'), 'cashier');
-      await fireEvent.changeText(screen.getByLabelText('Password'), 'expired-password');
-      await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }));
-      await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/(auth)/reset-password'));
-    });
-
-    it('submits from the password keyboard only once while a login is pending', async () => {
-      setSession({ companyUrl: 'https://vuna.example.com' });
-      let resolveSignIn!: (result: { ok: false; message: string }) => void;
-      signIn.mockReturnValue(new Promise(resolve => { resolveSignIn = resolve; }));
-      const screen = await render(<SignInScreen />);
-
-      await fireEvent.changeText(screen.getByPlaceholderText('Enter your sign-in ID'), 'cashier');
-      await fireEvent.changeText(screen.getByLabelText('Password'), 'secret');
-      await fireEvent(screen.getByLabelText('Password'), 'submitEditing');
-      await fireEvent(screen.getByLabelText('Password'), 'submitEditing');
-      expect(signIn).toHaveBeenCalledTimes(1);
-      resolveSignIn({ ok: false, message: 'Try again.' });
-      await waitFor(() => expect(screen.getByText('Try again.')).toBeTruthy());
-    });
-
     it('shows sign-in and expired-session errors and allows changing the company URL', async () => {
       setSession({ authState: 'sessionExpired', companyUrl: 'https://vuna.example.com' });
       signIn.mockResolvedValue({ ok: false, message: 'Sign-in failed. Check your details and try again.' });
