@@ -13,7 +13,7 @@ vi.mock("../stores/cartStore", () => ({ useCartStore: () => false }));
 let cleanup: () => Promise<void>;
 afterEach(async () => { await cleanup?.(); });
 
-async function setup(openGateway = true, checkoutFields: CheckoutFieldDefinition[] = [], showShippingAddress = true, addressRequired = false) {
+async function setup(openGateway = true, checkoutFields: CheckoutFieldDefinition[] = [], showShippingAddress = true, addressRequired = false, onRefreshPricing?: (points: number) => Promise<InvoiceDTO | null>) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const node = document.createElement("div");
   document.body.append(node);
@@ -29,7 +29,7 @@ async function setup(openGateway = true, checkoutFields: CheckoutFieldDefinition
     invoice: { name: "TEST", doctype: "Sales Invoice", items: [], taxes: [{ description: "VAT account", tax_amount: 12 }, { description: "Levy account", tax_amount: 8 }], totals: { net_total: 80, total_taxes_and_charges: 20, grand_total: 100 } } as unknown as InvoiceDTO,
     isSubmitting: false,
   }} modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }, { mode_of_payment: "Mobile", payment_gateway: "Gateway" }]}
-    onInitiateGatewayPayment={initiate} onAttachC2bGatewayPayment={attach}
+    onInitiateGatewayPayment={initiate} onAttachC2bGatewayPayment={attach} onRefreshPricing={onRefreshPricing}
     onSearchC2bGatewayPayments={async () => [{ name: "R1", transaction_id: "TEST-C2B", amount: 100 }]}
     onConfirm={confirm} onClear={vi.fn()} onClose={vi.fn()}
     onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
@@ -48,6 +48,17 @@ async function setup(openGateway = true, checkoutFields: CheckoutFieldDefinition
   return { node, button, input, type, phone, confirm, initiate, attach, pending };
 }
 
+it.each([100, 120, 80, null])("checks fresh pricing before sending a payment request (total %s)", async (total) => {
+  const refresh = vi.fn(async () => total === null ? null : ({ totals: { grand_total: total } } as InvoiceDTO));
+  const { node, button, phone, initiate } = await setup(true, [], true, false, refresh);
+  expect(refresh).not.toHaveBeenCalled();
+  await phone("0712345678");
+  await act(async () => button("Send payment request").click());
+  expect(refresh).toHaveBeenCalledWith(0);
+  expect(initiate).toHaveBeenCalledTimes(total === 100 ? 1 : 0);
+  if (total !== 100) expect(node.textContent).toContain(total === null ? "Could not confirm" : "total has changed");
+});
+
 it("hides the shipping selector for depot profiles", async () => {
   const { node } = await setup(false, [], false);
   expect(node.querySelector('[aria-label="Shipping address"]')).toBeNull();
@@ -56,7 +67,7 @@ it("hides the shipping selector for depot profiles", async () => {
 it("shows an empty address selector for field sales instead of silently hiding it", async () => {
   const { node } = await setup(false);
   expect(node.querySelector('[aria-label="Shipping address"]')).not.toBeNull();
-  expect(node.textContent).toContain("No saved addresses");
+  expect(node.querySelector<HTMLInputElement>('[aria-label="Shipping address"]')?.placeholder).toBe("No saved addresses");
 });
 
 it("blocks payment initiation and submission when a hidden required address is missing", async () => {
@@ -118,14 +129,18 @@ it("only mounts the payment form after validation and accepts Back while waiting
     modesOfPayment={[{ mode_of_payment: "Mobile", payment_gateway: "Gateway" }]} onInitiateGatewayPayment={initiate}
     onConfirm={onConfirm} onClear={vi.fn()} onClose={onClose} onHold={vi.fn()} onPreviewLoyalty={vi.fn()} />));
   await render(true);
-  expect(node.querySelector("dialog[open]")).not.toBeNull();
-  expect(node.querySelector("[data-checkout-payment]")).toBeNull();
+  expect(node.querySelector('[role="dialog"]')).not.toBeNull();
+  const payment = node.querySelector("[data-checkout-payment]")!;
+  expect(payment).not.toBeNull();
+  expect(payment.matches(":disabled")).toBe(true);
+  await act(async () => (payment as HTMLButtonElement).click());
   await act(async () => node.querySelector("button")!.click());
   expect(onClose).toHaveBeenCalledOnce();
   expect(initiate).not.toHaveBeenCalled();
   expect(onConfirm).not.toHaveBeenCalled();
   await render(false);
-  expect(node.querySelector("[data-checkout-payment]")).not.toBeNull();
+  expect(node.querySelector("[data-checkout-payment]")).toBe(payment);
+  expect(payment.matches(":disabled")).toBe(false);
 });
 
 it("shows compact aggregated taxes and emphasizes checkout totals", async () => {
@@ -220,8 +235,9 @@ it("disables payments for credit sales and submits no checkout payment", async (
   expect(confirm.mock.calls[0][2]).toBe(true);
 });
 
-it("completes a sale when a matching full C2B receipt is attached", async () => {
-  const { node, button, confirm, attach } = await setup();
+it.each([100, 120])("checks pricing before attaching C2B (total %s)", async (total) => {
+  const refresh = vi.fn(async () => ({ totals: { grand_total: total } } as InvoiceDTO));
+  const { node, button, confirm, attach } = await setup(true, [], true, false, refresh);
   await act(async () => button("C2B Payment").click());
   const search = node.querySelector<HTMLInputElement>('[aria-label="Mobile C2B search"]')!;
   await act(async () => {
@@ -231,6 +247,13 @@ it("completes a sale when a matching full C2B receipt is attached", async () => 
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
   const receipt = [...node.querySelectorAll("button")].find(b => b.textContent?.includes("TEST-C2B"))!;
   await act(async () => receipt.click());
+  expect(refresh).toHaveBeenCalledOnce();
+  if (total !== 100) {
+    expect(attach).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(node.textContent).toContain("total has changed");
+    return;
+  }
   expect(attach).toHaveBeenCalledWith(expect.objectContaining({ amount: 100 }));
   expect(confirm).toHaveBeenCalledTimes(1);
 });

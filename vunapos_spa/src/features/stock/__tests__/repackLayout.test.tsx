@@ -139,7 +139,7 @@ it("prefills a draft and saves against the reviewed name and version", async () 
         inputs:[{...line,has_batch_no:1}], outputs:[{...line, name:"PACK"}], values:{remarks:"Rebag"}}} />));
     expect(host.textContent).toContain("Milk");
     const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    expect(save.textContent).toBe("Save changes");
+    expect(save.textContent).toBe("Save");
     await act(() => save.click());
     expect(host.textContent).toContain("48 Pcs required");
     expect(update).not.toHaveBeenCalled();

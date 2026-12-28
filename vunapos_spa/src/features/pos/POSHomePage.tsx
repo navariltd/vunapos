@@ -64,6 +64,7 @@ import { SalespersonPinLock } from "./components/SalespersonPinLock";
 import { useBootstrapData } from "./hooks/useBootstrapData";
 import { useCartActions } from "./hooks/useCartActions";
 import { useConnectivity } from "./hooks/useConnectivity";
+import { VerifiedPosSessionContext } from "./VerifiedPosSessionContext";
 import { useHeldInvoicesView } from "./hooks/useHeldInvoicesView";
 import { useItemSearch } from "./hooks/useItemSearch";
 import { useGatewayPayments } from "./hooks/useGatewayPayments";
@@ -255,6 +256,7 @@ export function POSHomePage({
   }, [bootstrap.data?.new_item_position, setCartNewItemPosition]);
   const cartActions = useCartActions();
 
+
   const handleTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
     if (event.touches.length !== 1 || isPullRefreshing) return;
     const target = event.target as HTMLElement;
@@ -372,6 +374,12 @@ export function POSHomePage({
   );
   const gatewayPayments = useGatewayPayments();
   const { isReachable } = useConnectivity();
+  const verifiedSession = useContext(VerifiedPosSessionContext);
+  useEffect(() => {
+    const store = useCartStore.getState();
+    store.setCheckoutPreviewContext(isReachable && verifiedSession?.ready ? verifiedSession : undefined);
+    return () => store.setCheckoutPreviewContext(undefined);
+  }, [bootstrap.data, isReachable, verifiedSession]);
   const customerLoyalty = useCustomerLoyalty(
     activeCustomer?.customer,
     bootstrap.data?.pos_profile,
@@ -423,6 +431,7 @@ export function POSHomePage({
   const error = pageError || bootstrap.error || items.error;
 
   useConfigurationRealtime(async (events) => {
+		useCartStore.getState().invalidateCheckoutPreview();
     if (!isReachable || navigator.onLine === false) return;
     try {
       const scope = retailConfigurationRefresh(events);
@@ -1449,6 +1458,7 @@ export function POSHomePage({
         onPreviewLoyalty={(points) =>
           cartActions.previewLoyaltyRedemption(points)
         }
+        onRefreshPricing={(points) => cartActions.previewLoyaltyRedemption(points)}
             orderType={effectiveOrderType}
         posProfile={bootstrap.data?.pos_profile}
       />

@@ -436,10 +436,19 @@ def submit_request(pos_profile, name, modified):
 
 
 def create_request(
-	pos_profile, items, required_by, request_key, notes=None, hold=False, draft_name=None, draft_modified=None
+	pos_profile,
+	items,
+	required_by,
+	request_key,
+	notes=None,
+	hold=False,
+	draft_name=None,
+	draft_modified=None,
+	save_only=False,
 ):
 	profile = profile_context(pos_profile, "vunapos_allow_stock_requests")
 	hold = bool(cint(hold))
+	save_only = bool(cint(save_only))
 	if not draft_name:
 		require_create("Material Request")
 	require_read("Material Request")
@@ -531,6 +540,7 @@ def create_request(
 		doc.save()
 		if (
 			not hold
+			and not save_only
 			and not get_workflow_name(doc.doctype)
 			and frappe.has_permission(doc.doctype, "submit", doc=doc)
 		):
@@ -574,7 +584,8 @@ def create_request(
 			"vunapos_stock_request_held": hold,
 		}
 	)
-	return _save(doc, hold=hold, profile=profile)
+	# Save-only is a normal draft, not a held request. Keep legacy callers unchanged.
+	return _save(doc, hold=hold or save_only, profile=profile)
 
 
 def held_requests(pos_profile):

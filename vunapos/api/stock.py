@@ -176,9 +176,10 @@ def create_request(
 	hold: bool = False,
 	draft_name: str | None = None,
 	draft_modified: str | None = None,
+	save_only: bool = False,
 ):
 	return stock_service.create_request(
-		pos_profile, items, required_by, request_key, notes, hold, draft_name, draft_modified
+		pos_profile, items, required_by, request_key, notes, hold, draft_name, draft_modified, save_only
 	)
 
 

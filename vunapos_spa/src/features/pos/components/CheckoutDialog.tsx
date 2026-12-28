@@ -1,3 +1,4 @@
+import { ShippingAddressSelector } from "./ShippingAddressSelector";
 import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -127,6 +128,7 @@ type CheckoutDialogProps = {
 		account_reference?: string;
   }) => Promise<GatewayPaymentLinkDTO>;
   onPreviewLoyalty: (loyaltyPoints: number) => Promise<InvoiceDTO | null>;
+  onRefreshPricing?: (loyaltyPoints: number) => Promise<InvoiceDTO | null>;
   orderType?: "Sales Invoice" | "Sales Order";
   posProfile?: string;
 };
@@ -155,33 +157,14 @@ function isPendingGatewayLink(link?: GatewayPaymentLinkDTO) {
 }
 
 export function CheckoutDialog(props: CheckoutDialogProps) {
-  if (props.isOpen && props.validating) return <PendingCheckout onBack={props.onClose} />;
   const gate = props.customer?.is_walkin ? props.walkInPin : undefined;
   if (props.isOpen && gate && gate.value === null)
     return <WalkInPinPrompt onChoose={gate.choose} onBack={props.onClose} />;
   return <PaymentDialog {...props} />;
 }
 
-function PendingCheckout({ onBack }: { onBack: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog ref={ref} aria-label="Checkout" onCancel={event => { event.preventDefault(); onBack(); }}
-      className="m-auto w-[min(24rem,95vw)] rounded-lg border border-outline-variant bg-surface p-5 text-on-surface backdrop:bg-black/30">
-      <h2 className="text-lg font-semibold">Checkout</h2>
-      <p role="status" className="my-4 flex items-center gap-2 text-sm text-on-surface-variant">
-        <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> Confirming totals…
-      </p>
-      <Button variant="secondary" onClick={onBack}>Back to cart</Button>
-    </dialog>
-  );
-}
-
 function PaymentDialog({
+  validating,
   walkInPin,
   presentation,
   hideCartActions,
@@ -224,6 +207,7 @@ function PaymentDialog({
   onCancelGatewayPayment,
   onInitiateGatewayPayment,
   onPreviewLoyalty,
+  onRefreshPricing,
   orderType = "Sales Invoice",
   posProfile,
 }: CheckoutDialogProps) {
@@ -233,6 +217,7 @@ function PaymentDialog({
 
   return (
     <CheckoutDialogContent
+      validating={validating}
       walkInPin={walkInPin}
       presentation={presentation}
       hideCartActions={hideCartActions}
@@ -274,6 +259,7 @@ function PaymentDialog({
       onResolveCustomerPhone={onResolveCustomerPhone}
       onCancelGatewayPayment={onCancelGatewayPayment}
       onInitiateGatewayPayment={onInitiateGatewayPayment}
+      onRefreshPricing={onRefreshPricing}
       onPreviewLoyalty={onPreviewLoyalty}
       orderType={orderType}
       posProfile={posProfile}
@@ -282,6 +268,7 @@ function PaymentDialog({
 }
 
 function CheckoutDialogContent({
+  validating = false,
   walkInPin,
   presentation,
   hideCartActions,
@@ -320,6 +307,7 @@ function CheckoutDialogContent({
   onCancelGatewayPayment,
   onInitiateGatewayPayment,
   onPreviewLoyalty,
+  onRefreshPricing,
   orderType = "Sales Invoice",
 	posProfile,
 	checkoutFields,
@@ -453,6 +441,7 @@ function CheckoutDialogContent({
   const deliveryAppliedAmountRef = useRef<number | null>(null);
   useEffect(() => {
     if (
+      validating ||
       allowDeliveryChargeChange === false ||
       !onApplyDeliveryCharge
     ) {
@@ -477,6 +466,7 @@ function CheckoutDialogContent({
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
+    validating,
     allowDeliveryChargeChange,
     deliveryAmount,
     onApplyDeliveryCharge,
@@ -624,7 +614,7 @@ function CheckoutDialogContent({
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
-  const isPayable = !invalidPin && (
+  const isPayable = !validating && !invalidPin && (
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
@@ -750,6 +740,7 @@ function CheckoutDialogContent({
     availableModes.reduce((sum, mode) => sum + (mode.mode_of_payment === name ? 0 :
       gatewayAmountMinor(mode.mode_of_payment)), 0));
   const openGatewayDialog = (mode: ModeOfPaymentDTO) => {
+    if (validating) return;
     if (shippingAddressRequired?.[transactionDoctype] && !shippingAddressName) {
       showToast({ type: "error", message: "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
       return;
@@ -778,14 +769,28 @@ function CheckoutDialogContent({
     setC2bResults([]);
     setActiveGatewayMode(mode);
   };
+  const gatewayActionInFlight = useRef(false);
   const runGatewayAction = async (
     modeOfPayment: string,
     action: "stk" | "status" | "c2b" | "cancel",
     fn: () => Promise<GatewayPaymentLinkDTO>,
   ) => {
+    if (validating || gatewayActionInFlight.current) return;
+    gatewayActionInFlight.current = true;
     setGatewayBusy((current) => ({ ...current, [modeOfPayment]: action }));
     setGatewayErrors((current) => ({ ...current, [modeOfPayment]: undefined }));
     try {
+      if ((action === "stk" || action === "c2b") && onRefreshPricing) {
+        const refreshed = await onRefreshPricing(appliedLoyaltyPoints);
+        if (!refreshed) throw new Error("Could not confirm the payment total. Please retry.");
+        const refreshedPayable = Math.max(totalToMinorUnits(
+          Number(refreshed.totals.rounded_total ?? refreshed.totals.grand_total) - Number(refreshed.loyalty_amount || 0), precision,
+        ), 0);
+        setAppliedLoyaltyAmount(Number(refreshed.loyalty_amount || 0));
+        if (refreshedPayable !== payableMinor) {
+          throw new Error("The total has changed. Review the updated amount before requesting payment.");
+        }
+      }
       const link = await fn();
       if ((action === "stk" || action === "c2b") && payableMinor > 0 &&
         gatewayAmountMinor(modeOfPayment) === payableMinor &&
@@ -803,6 +808,7 @@ function CheckoutDialogContent({
             : "Gateway payment failed",
       }));
     } finally {
+      gatewayActionInFlight.current = false;
       setGatewayBusy((current) => ({ ...current, [modeOfPayment]: undefined }));
     }
   };
@@ -1026,7 +1032,10 @@ function CheckoutDialogContent({
   return (
     <div className="retail-theme fixed inset-0 z-50 flex items-center justify-center bg-surface lg:bg-black/30 lg:p-4">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Checkout" tabIndex={-1}
-        onKeyDown={!isSubmitting && !activeGatewayMode ? checkoutShortcut : undefined}
+        onKeyDown={!isSubmitting && !activeGatewayMode ? (event => {
+          if (!validating) checkoutShortcut(event);
+          else if (event.key === "Escape") { event.preventDefault(); onClose(); }
+        }) : undefined}
         inert={Boolean(activeGatewayMode)} className="flex h-dvh w-full max-w-7xl flex-col overflow-hidden bg-surface outline-none lg:h-[calc(100dvh-2rem)] lg:max-h-[52rem] lg:rounded-lg lg:border lg:border-outline-variant lg:shadow-lg">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-outline-variant px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:px-6 lg:py-4">
           <button type="button" onClick={onClose} disabled={exitBlocked} aria-label="Back to cart"
@@ -1050,9 +1059,13 @@ function CheckoutDialogContent({
             <X className="size-5" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
+        {validating && <p role="status" className="flex shrink-0 items-center gap-2 border-b border-outline-variant px-4 py-2 text-sm text-on-surface-variant">
+          <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+          Confirming totals… Amounts shown are provisional.
+        </p>}
+        <div aria-busy={validating} className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
           <div className="grid min-h-full content-start lg:h-full lg:min-h-0 lg:content-stretch lg:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)] lg:divide-x lg:divide-outline-variant">
-            <section className="flex min-h-0 flex-col p-4 lg:overflow-y-auto lg:p-6">
+            <fieldset disabled={validating} className="m-0 flex min-h-0 min-w-0 flex-col border-0 p-4 lg:overflow-y-auto lg:p-6">
               {allowCreditSales && !isSalesOrder ? (
                 <div className="order-3 my-1 flex min-h-11 flex-wrap items-center gap-2 py-1">
                   <div className="flex items-center gap-2 text-sm font-medium text-on-surface">
@@ -1259,27 +1272,15 @@ function CheckoutDialogContent({
               ) : null}
               {(showShippingAddress ?? (customerAddressesLoading || Boolean(customerAddresses?.length))) ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
-                  <MobileFieldLabel className="block text-sm font-medium text-on-surface" label={<> Shipping address </>}>
-                  <select
-                      aria-label="Shipping address"
-                      value={shippingAddressName}
-                      disabled={customerAddressesLoading}
-                      onChange={(event) => {
-                        setLocalShippingAddressName(event.target.value);
-                        onShippingAddressChange?.(event.target.value);
-                      }}
-                      className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
-                    >
-                      <option value="">{customerAddressesLoading ? "Loading addresses…" : customerAddresses?.length ? "Select an address" : "No saved addresses"}</option>
-                      {shippingAddressName && !customerAddresses?.some(address => address.name === shippingAddressName) && <option value={shippingAddressName}>{shippingAddressName}</option>}
-                      {customerAddresses?.map((address) => (
-                        <option key={address.name} value={address.name}>
-                          {address.address_title || address.name}
-                          {address.city ? ` · ${address.city}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </MobileFieldLabel>
+                  <ShippingAddressSelector
+                    addresses={customerAddresses}
+                    value={shippingAddressName}
+                    loading={customerAddressesLoading}
+                    onSelect={(value) => {
+                      setLocalShippingAddressName(value);
+                      onShippingAddressChange?.(value);
+                    }}
+                  />
                   {selectedShippingAddress?.formatted_address ? (
                     <p className="mt-1 text-xs text-on-surface-variant">
                       {selectedShippingAddress.formatted_address}
@@ -1596,7 +1597,7 @@ function CheckoutDialogContent({
                   <AlertCircle className="size-4 shrink-0" /> {error}
                 </div>
               ) : null}
-            </section>
+            </fieldset>
             <InvoiceSummary
               invoice={invoice}
               hiddenItemCode={deliveryChargeItem}
@@ -1632,7 +1633,7 @@ function CheckoutDialogContent({
             className="order-2 min-w-0 gap-1 px-2 text-sm lg:order-none xl:gap-2 xl:px-3"
             onClick={onClear}
             data-checkout-clear aria-keyshortcuts="Shift+Delete" title="Clear cart (Shift+Delete)"
-            disabled={exitBlocked}
+            disabled={exitBlocked || validating}
           >
             <Trash2 className="size-4" /> Clear
             <kbd aria-hidden="true" className="hidden whitespace-nowrap text-xs opacity-75 [@media(pointer:fine)]:inline">Shift+Del</kbd>
@@ -1642,7 +1643,7 @@ function CheckoutDialogContent({
             className="order-1 min-w-0 gap-1 px-2 text-sm lg:order-none xl:ml-auto xl:min-w-28 xl:gap-2 xl:px-3"
             onClick={onHold}
             data-checkout-hold aria-keyshortcuts="Shift+F8" title="Hold sale (Shift+F8)"
-            disabled={exitBlocked}
+            disabled={exitBlocked || validating}
           >
             <Pause className="size-4" /> Hold
             <kbd aria-hidden="true" className="hidden whitespace-nowrap text-xs opacity-75 [@media(pointer:fine)]:inline">Shift+F8</kbd>

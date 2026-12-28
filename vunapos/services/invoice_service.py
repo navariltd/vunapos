@@ -60,6 +60,7 @@ from vunapos.services.stock_reservation_service import (
 	validate_invoice_stock_reservations,
 )
 from vunapos.services.workflow_service import assert_pos_workflow_editable, workflow_enabled_for
+from vunapos.utils.checkout_timing import checkout_preview_timing
 from vunapos.utils.permissions import require_create, require_read, require_write
 from vunapos.utils.transactions import rollback_savepoint
 
@@ -1290,6 +1291,9 @@ def _apply_sales_order_delivery_date(doc, delivery_date):
 
 def _append_cart_items(doc, profile, items):
 	reserved = _reserved_batch_qtys(doc)
+	# Repeated lines share a stock snapshot only during this calculation. The
+	# allocator still deducts every line from `reserved`; never cache across calls.
+	batch_stock = {}
 	for item in _cart_item_rows(items):
 		flags = get_item_tracking_flags(item.get("item_code"))
 		_unused_uom, conversion_factor = _resolve_item_uom(item.get("item_code"), item.get("uom"))
@@ -1339,11 +1343,15 @@ def _append_cart_items(doc, profile, items):
 					item.get("item_code"), stock_qty, profile.warehouse, item.get("batch_allocations")
 				)
 			else:
+				key = (item.get("item_code"), profile.warehouse)
+				if key not in batch_stock:
+					batch_stock[key] = get_item_batches(key[0], warehouse=key[1]).get("batches", [])
 				allocations = _allocate_batches_for_doc(
 					item.get("item_code"),
 					stock_qty,
 					profile.warehouse,
 					reserved,
+					batches=batch_stock[key],
 				)
 			row = doc.append(
 				"items",
@@ -1444,31 +1452,39 @@ def preview_invoice(
 	price_list=None,
 	loyalty_points=None,
 ):
-	invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
-	if invoice_doctype == "Sales Order":
-		require_create(invoice_doctype)
-		doc, profile = _build_sales_order_doc(
-			pos_profile=pos_profile,
-			customer=customer,
-			price_list=price_list,
-		)
-	else:
-		invoice_doctype = _resolve_invoice_doctype(invoice_doctype)
-		require_create(invoice_doctype)
-		doc, profile = _build_invoice_doc(
-			pos_profile=pos_profile,
-			customer=customer,
-			invoice_doctype=invoice_doctype,
-			price_list=price_list,
-		)
-	validate_retail_customer_group(doc)
-	require_open_pos_session(profile.name)
-	cart_items = _cart_item_rows(items)
-	validate_cart_items(cart_items, profile, validate_stock=invoice_doctype != "Sales Order")
-	_append_cart_items(doc, profile, cart_items)
-	_recalculate(doc, profile, price_list)
-	_apply_loyalty_redemption(doc, loyalty_points)
-	return invoice_to_dict(doc)
+	with checkout_preview_timing() as phase:
+		with phase("context"):
+			invoice_doctype = invoice_doctype or _resolve_invoice_doctype()
+			if invoice_doctype == "Sales Order":
+				require_create(invoice_doctype)
+				doc, profile = _build_sales_order_doc(
+					pos_profile=pos_profile,
+					customer=customer,
+					price_list=price_list,
+				)
+			else:
+				invoice_doctype = _resolve_invoice_doctype(invoice_doctype)
+				require_create(invoice_doctype)
+				doc, profile = _build_invoice_doc(
+					pos_profile=pos_profile,
+					customer=customer,
+					invoice_doctype=invoice_doctype,
+					price_list=price_list,
+				)
+		with phase("session_customer"):
+			validate_retail_customer_group(doc)
+			require_open_pos_session(profile.name)
+		with phase("stock_eligibility"):
+			cart_items = _cart_item_rows(items)
+			validate_cart_items(cart_items, profile, validate_stock=invoice_doctype != "Sales Order")
+		with phase("items_pricing_tracking"):
+			_append_cart_items(doc, profile, cart_items)
+		with phase("totals"):
+			_recalculate(doc, profile, price_list)
+		with phase("loyalty"):
+			_apply_loyalty_redemption(doc, loyalty_points)
+		with phase("serialize"):
+			return invoice_to_dict(doc)
 
 
 def get_invoice(invoice_doctype, invoice_name):

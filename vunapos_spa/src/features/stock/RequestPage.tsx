@@ -5,11 +5,9 @@ import { RequestItemSelector } from "./RequestItemSelector";
 import { StockSelectedItems } from "./StockItemWorkspace";
 import { stockFieldClass } from "./stockFormatting";
 import { Button } from "../../components/ui/Button";
-import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { unwrapVunaResponse } from "../../services/vunaApi";
 import { useConnectivityStore } from "../../lib/stores/connectivityStore";
 import {
-  clearRequestDraft,
   requestDraftScope,
   loadRequestDraft,
   newRequestDraft,
@@ -129,7 +127,6 @@ export function RequestPage({
   const recoveryLoaded = useRef(false);
   const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [clear, setClear] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<StockResult | null>(null);
   const running = useRef(false);
@@ -194,7 +191,7 @@ export function RequestPage({
     !draft.lines.length ||
     draft.lines.some((row) => !Number.isFinite(row.qty) || row.qty <= 0) ||
     !draft.requiredBy;
-  const save = async (hold = false) => {
+  const save = async () => {
     if (
       recovering ||
       running.current ||
@@ -212,7 +209,7 @@ export function RequestPage({
           request_key: draft.key,
           required_by: draft.requiredBy,
           notes: draft.notes,
-          hold,
+          save_only: true,
           draft_name: draft.name,
           draft_modified: draft.modified,
           items: draft.lines.map((row) => ({
@@ -225,10 +222,8 @@ export function RequestPage({
       setResult(saved);
       const cleared = newRequestDraft();
       setDraft(cleared);
-      if (requestName || fromStock) {
-        saveRequestDraft(scope, cleared);
-        navigateToStock("requests", saved.name);
-      }
+      saveRequestDraft(scope, cleared);
+      navigateToStock("requests", saved.name);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -410,7 +405,7 @@ export function RequestPage({
                 </select>
                 {draft.lines.length > 0 ? (
                   <span className="text-xs text-on-surface-variant">
-                    Hold or clear this request before resuming another request.
+                    Save this request before resuming another request.
                   </span>
                 ) : null}
               </label>
@@ -424,47 +419,16 @@ export function RequestPage({
             )}
             <div className="flex flex-wrap justify-end gap-2 border-t border-outline-variant pt-4">
               <Button
-                variant="ghost"
-                disabled={!draft.lines.length}
-                onClick={() => setClear(true)}
-              >
-                Clear items
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={invalid || !online}
-                onClick={() => void save(true)}
-              >
-                Hold
-              </Button>
-              <Button
                 disabled={invalid || !online}
                 onClick={() => void save()}
               >
-                {busy
-                  ? "Saving…"
-                  : draft.workflow || workflow || draft.submitAllowed === false
-                    ? "Save request"
-                    : "Submit request"}
+                {busy ? "Saving…" : "Save"}
               </Button>
             </div>
           </fieldset>
 
         </>
       ) : null}
-      <ConfirmDialog
-        isOpen={clear}
-        title="Clear request"
-        description="Discard this unsaved request draft? Your sales cart will not be changed."
-        danger
-        onCancel={() => setClear(false)}
-        onConfirm={() => {
-          setDraft((current) =>
-            clearRequestDraft(current, Boolean(requestName)),
-          );
-          setClear(false);
-        }}
-      />
     </div>
   );
 }
