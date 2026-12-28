@@ -763,6 +763,36 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 			["VUNA-BATCH-API-A", "VUNA-BATCH-API-B"],
 		)
 
+	def test_preview_reuses_batch_lookup_per_item_but_refreshes_next_calculation(self):
+		from vunapos.services import invoice_service
+
+		profile, warehouse, item_code = self._batch_profile_and_item("_Test Preview Batch Reuse")
+		ensure_batch_stock(
+			item_code,
+			warehouse,
+			[
+				("VUNA-PREVIEW-REUSE-A", 2, add_days(nowdate(), 30)),
+				("VUNA-PREVIEW-REUSE-B", 3, add_days(nowdate(), 60)),
+			],
+		)
+		items = [{"item_code": item_code, "qty": 1} for _ in range(5)]
+		with patch.object(
+			invoice_service, "get_item_batches", wraps=invoice_service.get_item_batches
+		) as lookup:
+			first = preview_invoice(pos_profile=profile, items=items, invoice_doctype="Sales Invoice")
+			self.assertTrue(first["ok"], first)
+			self.assertEqual(lookup.call_count, 1)
+			allocations = [row["batch_allocations"][0] for row in first["data"]["items"]]
+			self.assertEqual(
+				[row["batch_no"] for row in allocations],
+				["VUNA-PREVIEW-REUSE-A"] * 2 + ["VUNA-PREVIEW-REUSE-B"] * 3,
+			)
+			self.assertEqual(sum(row["qty"] for row in allocations), 5)
+			second = preview_invoice(pos_profile=profile, items=items, invoice_doctype="Sales Invoice")
+			self.assertTrue(second["ok"], second)
+			self.assertEqual(lookup.call_count, 2)
+			self.assertEqual(first["data"]["totals"], second["data"]["totals"])
+
 	def test_batch_item_with_one_available_batch_auto_allocates(self):
 		profile, warehouse, item_code = self._batch_profile_and_item("_Test Vuna Batch One Item")
 		ensure_batch_stock(item_code, warehouse, [("VUNA-BATCH-ONE-A", 5, add_days(nowdate(), 30))])
@@ -2297,11 +2327,31 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 		set_invoice_mode("Sales Invoice")
 		before = frappe.db.count("Sales Invoice")
 
-		response = preview_invoice(
-			pos_profile=profile,
-			items=[{"item_code": item_code, "qty": 1}],
-			invoice_doctype="Sales Invoice",
-		)
+		headers = {}
+		with patch.object(frappe.local, "response_headers", headers, create=True):
+			response = preview_invoice(
+				pos_profile=profile,
+				items=[{"item_code": item_code, "qty": 1}],
+				invoice_doctype="Sales Invoice",
+			)
 
 		self.assertTrue(response["ok"], response)
 		self.assertEqual(frappe.db.count("Sales Invoice"), before)
+		metrics = dict(metric.split(";dur=") for metric in headers["Server-Timing"].split(", "))
+		self.assertEqual(
+			set(metrics),
+			{
+				f"pos_preview_{stage}"
+				for stage in (
+					"context",
+					"session_customer",
+					"stock_eligibility",
+					"items_pricing_tracking",
+					"totals",
+					"loyalty",
+					"serialize",
+					"total",
+				)
+			},
+		)
+		self.assertTrue(all(float(duration) >= 0 for duration in metrics.values()))
