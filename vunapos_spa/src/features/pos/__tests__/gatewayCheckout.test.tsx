@@ -56,7 +56,7 @@ it("hides the shipping selector for depot profiles", async () => {
 it("shows an empty address selector for field sales instead of silently hiding it", async () => {
   const { node } = await setup(false);
   expect(node.querySelector('[aria-label="Shipping address"]')).not.toBeNull();
-  expect(node.textContent).toContain("No saved addresses");
+  expect(node.querySelector<HTMLInputElement>('[aria-label="Shipping address"]')?.placeholder).toBe("No saved addresses");
 });
 
 it("blocks payment initiation and submission when a hidden required address is missing", async () => {

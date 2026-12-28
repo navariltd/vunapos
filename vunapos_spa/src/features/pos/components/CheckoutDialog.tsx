@@ -1,3 +1,4 @@
+import { ShippingAddressSelector } from "./ShippingAddressSelector";
 import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -1259,27 +1260,15 @@ function CheckoutDialogContent({
               ) : null}
               {(showShippingAddress ?? (customerAddressesLoading || Boolean(customerAddresses?.length))) ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
-                  <MobileFieldLabel className="block text-sm font-medium text-on-surface" label={<> Shipping address </>}>
-                  <select
-                      aria-label="Shipping address"
-                      value={shippingAddressName}
-                      disabled={customerAddressesLoading}
-                      onChange={(event) => {
-                        setLocalShippingAddressName(event.target.value);
-                        onShippingAddressChange?.(event.target.value);
-                      }}
-                      className="mt-1 h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm"
-                    >
-                      <option value="">{customerAddressesLoading ? "Loading addresses…" : customerAddresses?.length ? "Select an address" : "No saved addresses"}</option>
-                      {shippingAddressName && !customerAddresses?.some(address => address.name === shippingAddressName) && <option value={shippingAddressName}>{shippingAddressName}</option>}
-                      {customerAddresses?.map((address) => (
-                        <option key={address.name} value={address.name}>
-                          {address.address_title || address.name}
-                          {address.city ? ` · ${address.city}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </MobileFieldLabel>
+                  <ShippingAddressSelector
+                    addresses={customerAddresses}
+                    value={shippingAddressName}
+                    loading={customerAddressesLoading}
+                    onSelect={(value) => {
+                      setLocalShippingAddressName(value);
+                      onShippingAddressChange?.(value);
+                    }}
+                  />
                   {selectedShippingAddress?.formatted_address ? (
                     <p className="mt-1 text-xs text-on-surface-variant">
                       {selectedShippingAddress.formatted_address}
