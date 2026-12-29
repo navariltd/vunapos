@@ -47,15 +47,25 @@ class TestTransportReturnService(TestCase):
 			self.assertEqual(available.call_count, 2)
 
 	def test_depot_source_search_is_restricted_to_received_profile_warehouse(self):
+		available = MagicMock()
 		with (
 			patch.object(service, "_context", return_value=self.profile),
 			patch("frappe.get_list", return_value=[]) as listing,
+			patch.dict(
+				sys.modules,
+				{
+					"vuna_transport.services.execution.return_source_items_service": MagicMock(
+						_available_items=available
+					),
+				},
+			),
 		):
 			self.assertEqual(service.sources("Till", "Depot"), [])
 			self.assertIn(
 				["Stock Entry Detail", "t_warehouse", "=", "Depot"], listing.call_args.kwargs["filters"]
 			)
 			self.assertIn(["add_to_transit", "=", 0], listing.call_args.kwargs["filters"])
+		available.assert_not_called()
 
 	def test_source_search_never_bypasses_disabled_profile(self):
 		with (
