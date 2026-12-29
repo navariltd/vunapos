@@ -49,6 +49,7 @@ const cached: Required<CachedProfile> = {
   allow_payment_reconciliation: false,
   allow_payment_history: true,
   allow_returns: true,
+  return_requests: {installed:true,customer:true,depot:false},
   checkout_fields: [],
   show_shipping_address: false,
   shipping_address_required: { "Sales Invoice": true },

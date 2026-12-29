@@ -284,6 +284,16 @@ def create_entry(
 	doc = _editable_doc(profile, name, lock=True) if name else frappe.new_doc("Stock Entry")
 	if name and (str(doc.modified) != modified or doc.stock_entry_type != stock_entry_type):
 		frappe.throw(_("The draft changed. Reopen it before saving edits."))
+	if name and doc.get("vuna_return_request"):
+		groups = profile_item_groups(profile)
+		for row in doc.items:
+			require_read("Item", row.item_code)
+			if (
+				groups is not None
+				and frappe.get_cached_value("Item", row.item_code, "item_group") not in groups
+			):
+				frappe.throw(_("This entry contains items outside the Item Groups for this POS Profile."))
+		return _save_return_transfer(doc, source, target, inputs, outputs, values)
 	header = checked({**values, "stock_entry_type": stock_entry_type}, fields("Stock Entry"))
 	entry_type = frappe.get_doc("Stock Entry Type", stock_entry_type)
 	purpose = entry_type.purpose
@@ -458,8 +468,14 @@ def _set_tracking(doc, row, item, entries, required):
 
 
 def _check_scope(doc, profile):
+	linked_return = False
+	if doc.get("vuna_return_request") and "vuna_transport" in frappe.get_installed_apps():
+		from vunapos.services.transport_return_service import _request
+
+		_profile, request = _request(profile.name, doc.vuna_return_request)
+		linked_return = request.return_context == "Depot" and request.docstatus == 1
 	if (
-		not doc.vunapos_created_in_pos
+		(not doc.vunapos_created_in_pos and not linked_return)
 		or doc.purpose not in LAYOUTS
 		or doc.company != profile.company
 		or not doc.items
@@ -544,6 +560,8 @@ def details(pos_profile, name):
 def _can_edit(doc):
 	if doc.docstatus or not doc.has_permission("write") or doc.work_order or doc.add_to_transit:
 		return False
+	if doc.get("vuna_return_request"):
+		return doc.purpose == "Material Transfer" and _workflow_editable(doc)
 	if len({r.item_code for r in doc.items}) != len(doc.items) or any(
 		len({r.get(field) for r in doc.items if r.get(field)}) > 1 for field in ("s_warehouse", "t_warehouse")
 	):
@@ -556,6 +574,10 @@ def _can_edit(doc):
 		for r in doc.items
 	):
 		return False
+	return _workflow_editable(doc)
+
+
+def _workflow_editable(doc):
 	if get_workflow_name(doc.doctype):
 		workflow = get_workflow(doc.doctype)
 		return any(
@@ -563,6 +585,49 @@ def _can_edit(doc):
 			for s in workflow.get("states") or []
 		)
 	return True
+
+
+def _save_return_transfer(doc, source, target, inputs, outputs, values):
+	"""Edit mapped rows in place; never rebuild or reassign Transport source links."""
+	if outputs or source != doc.from_warehouse or target != doc.to_warehouse:
+		frappe.throw(_("Return transfer warehouses and item roles come from the approved request."))
+	rows = {r.name: r for r in doc.items}
+	if len(inputs) != len(rows) or {r.get("row_id") for r in inputs} != set(rows):
+		frappe.throw(_("Keep the items linked to this return request."))
+	qty_writable = "qty" in frappe.get_meta("Stock Entry Detail").get_permitted_fieldnames(
+		parenttype="Stock Entry", permission_type="write"
+	)
+	for data in inputs:
+		row = rows[data["row_id"]]
+		if set(data) - {"row_id", "item_code", "qty", "uom", "tracking"}:
+			frappe.throw(_("Unsupported return transfer item field."))
+		if data.get("item_code") != row.item_code or data.get("uom") != row.uom:
+			frappe.throw(_("Return items and units must match the approved request."))
+		qty = flt(data.get("qty"))
+		if not math.isfinite(qty) or qty <= 0:
+			frappe.throw(_("Enter a positive quantity for each item."))
+		if qty != row.qty:
+			if not qty_writable:
+				frappe.throw(_("You cannot edit item quantities."), frappe.PermissionError)
+			if _return_tracking_locked(row):
+				frappe.throw(
+					_("Tracked return quantities must retain their approved batches and serial numbers.")
+				)
+			row.qty = qty
+	# Source links, tracking, valuation and all other row fields are retained.
+	doc.update(checked(values, [f for f in fields("Stock Entry") if f["name"] != "stock_entry_type"]))
+	doc.save()  # Transport and ERPNext remain authoritative for quantities and eligibility.
+	return result(doc)
+
+
+def _return_tracking_locked(row):
+	return bool(
+		row.batch_no
+		or row.serial_no
+		or row.serial_and_batch_bundle
+		or frappe.get_cached_value("Item", row.item_code, "has_batch_no")
+		or frappe.get_cached_value("Item", row.item_code, "has_serial_no")
+	)
 
 
 def _editable_doc(profile, name, lock=False):
@@ -596,6 +661,11 @@ def _editor_values(doc):
 		units = item.get("uoms")
 		rows["outputs" if r.is_finished_item else "inputs"].append(
 			{
+				**(
+					{"row_id": r.name, "quantity_locked": _return_tracking_locked(r)}
+					if doc.get("vuna_return_request")
+					else {}
+				),
 				"name": r.item_code,
 				"has_serial_no": item.has_serial_no,
 				"has_batch_no": item.has_batch_no,
@@ -622,6 +692,7 @@ def _editor_values(doc):
 		)
 	return {
 		**rows,
+		"mapped_return": bool(doc.get("vuna_return_request")),
 		"name": doc.name,
 		"modified": str(doc.modified),
 		"type": doc.stock_entry_type,

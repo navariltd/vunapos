@@ -11,6 +11,7 @@ import { navigateToStock, stockPath } from "./navigation";
 import { StockStatus } from "./stockUi";
 import { StockActionMenu, StockAdditionalInfo, StockDocumentActions, StockMenu } from "./StockDocumentUi";
 import { stockDocumentDate as stockDate } from "./stockDetailsPresentation";
+import { ReturnRequests } from "../returns/ReturnRequests";
 import { stockQty } from "./stockFormatting";
 import { QualityInspectionDialog } from "./QualityInspectionDialog";
 import { stockMethods, type ReceiptDetails, type StockResult } from "./types";
@@ -281,6 +282,7 @@ export function StockReceiptDetails({
         ) : null}
         {receipt ? (
           <>
+            {receipt.docstatus === 1 && <ReturnRequests posProfile={profile} context="Depot" sourceDoctype="Stock Entry" sourceName={name} online={online} />}
             <dl className="grid gap-4 rounded-lg bg-surface-container-low p-4 sm:grid-cols-2">
               <div>
                 <dt className="text-xs text-on-surface-variant">

@@ -3,6 +3,17 @@ import { profileNavigation } from "../profileNavigation";
 import { resolveNavigation } from "../navItems";
 import type { BootstrapData } from "../../../features/pos/types";
 
+it("gives permitted returns their own navigation destination without stock access", () => {
+  expect(resolveNavigation(profileNavigation()).allows("Return Requests")).toBe(false);
+  const flags=profileNavigation({return_requests:{customer:true,depot:false}} as BootstrapData);
+  for(const mode of ["Retail","Restaurant"] as const){
+    const nav=resolveNavigation({...flags,allowStockReceiving:false},mode);
+    expect(nav.allows("Return Requests")).toBe(true);
+    expect(nav.allows("End Transit")).toBe(false);
+    expect(nav.sidebar.some(item=>item.label==="Return Requests")).toBe(true);
+  }
+});
+
 it("denies document routes without verified rights and honors profile restrictions", () => {
   const rights = {
     sales: true,

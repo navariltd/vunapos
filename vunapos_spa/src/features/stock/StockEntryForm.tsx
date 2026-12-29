@@ -232,6 +232,8 @@ type Item = {
   rate: number | null;
 };
 type Line = Item & {
+  row_id?: string;
+  quantity_locked?: boolean;
   autoTrack?: boolean;
   tracking?: Allocation[];
   uom: string;
@@ -241,7 +243,7 @@ type Line = Item & {
   extra: Values;
 };
 const factor = (r: Line) => r.uoms?.find(u => u.uom === r.uom)?.conversion_factor ?? 1;
-export type EntryDraft = {name:string; modified:string; type:string; source:string; target:string; inputs:Line[]; outputs:Line[]; values:Values};
+export type EntryDraft = {mapped_return?:boolean; name:string; modified:string; type:string; source:string; target:string; inputs:Line[]; outputs:Line[]; values:Values};
 const unitRate = (r: Line) => r.rate == null ? null : r.rate * factor(r);
 
 
@@ -375,6 +377,7 @@ export function StockEntryForm({
       <ValidatedField><select
         className={stockFieldClass}
         required
+        disabled={draft?.mapped_return}
         value={value}
         onChange={(e) => change(e.target.value)}
       >
@@ -397,14 +400,14 @@ export function StockEntryForm({
       revealError();
       return;
     }
-    const incomplete = [...inputs,...outputs].find(trackingIncomplete);
+    const incomplete = draft?.mapped_return ? undefined : [...inputs,...outputs].find(trackingIncomplete);
     if (incomplete) { setMessage(`Complete the batch or serial selection for ${incomplete.item_name}: ${Number(incomplete.qty)*factor(incomplete)} ${incomplete.stock_uom} required.`); revealError(); return; }
     lock.current = true;
     setBusy(true);
     setMessage("");
     const lines = (rows: Line[], manual = false) =>
       rows.map((r) => ({
-        ...r.extra,
+        ...(draft?.mapped_return ? {row_id:r.row_id} : r.extra),
         item_code: r.name,
         qty: Number(r.qty),
         uom: r.uom,
@@ -535,12 +538,17 @@ export function StockEntryForm({
                 {(["inputs", ...(layout === "conversion" ? ["outputs"] : [])] as ("inputs" | "outputs")[]).map(section => {
                   const rows = section === "inputs" ? inputs : outputs;
                   const warehouse = section === "outputs" || layout === "receipt" ? to : from;
-                  const incomplete = attemptedSave ? rows.find(trackingIncomplete) : undefined;
+                  const incomplete = attemptedSave && !draft?.mapped_return ? rows.find(trackingIncomplete) : undefined;
                   const invalid = attemptedSave && (!rows.length || rows.some(row => !(Number(row.qty) > 0)) || !!incomplete);
                   return <section key={section} data-stock-invalid={invalid} className="space-y-2">
                     <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">{section === "inputs" ? inputTitle : outputTitle}</h2>
-                      <Button type="button" className="gap-2" disabled={!warehouse} onClick={() => setSelecting(section)}><Plus size={16}/>Add items</Button></div>
-                    <StockSelectedItems rows={rows.map(row => ({ key: row.name, name: row.item_name, code: row.name, qty: row.qty, uom: row.uom }))}/>
+                      {!draft?.mapped_return && <Button type="button" className="gap-2" disabled={!warehouse} onClick={() => setSelecting(section)}><Plus size={16}/>Add items</Button>}</div>
+                    {draft?.mapped_return ? rows.map((row,index) => <label key={row.row_id} className="flex items-center justify-between gap-3 border-b border-outline-variant py-3 text-sm">
+                      <span>{row.item_name}<span className="block text-xs text-on-surface-variant">{row.name} · {row.uom}{row.quantity_locked ? " · Approved tracking retained" : ""}</span></span>
+                      <input aria-label={"Quantity for " + row.item_name} type="number" inputMode="decimal" min="0" step="any" disabled={row.quantity_locked} value={row.qty}
+                        className="min-h-11 w-28 rounded-lg border border-outline-variant bg-surface px-3 text-right"
+                        onChange={e=>setInputs(previous=>previous.map((r,i)=>i===index?{...r,qty:e.target.value}:r))}/>
+                    </label>) : <StockSelectedItems rows={rows.map(row => ({ key: row.name, name: row.item_name, code: row.name, qty: row.qty, uom: row.uom }))}/>}
                     {invalid && <p role="alert" className="text-sm text-error">{!rows.length ? "Add at least one item." : incomplete ? `Complete batches / serials for ${incomplete.item_name}. Open Add items to correct it.` : "Enter a positive quantity for each item. Open Add items to correct it."}</p>}
                   </section>;
                 })}

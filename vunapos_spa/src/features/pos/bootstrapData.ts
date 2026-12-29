@@ -51,6 +51,7 @@ export function toBootstrapData(
     allow_payment_reconciliation: profile.allow_payment_reconciliation,
     allow_payment_history: profile.allow_payment_history,
     allow_returns: profile.allow_returns,
+    return_requests: profile.return_requests,
     enable_salesperson_pin: profile.enable_salesperson_pin,
     require_manager_pin_item_removal: profile.require_manager_pin_item_removal,
     require_pin_before_every_sale: profile.require_pin_before_every_sale,
