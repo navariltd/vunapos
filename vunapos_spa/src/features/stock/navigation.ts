@@ -8,8 +8,8 @@ export function navigateToSubmittedRequests() {
   useNavigationStore.getState().setActivePage("End Transit");
 }
 export const submittedEntriesPath = "/vunapos/stock-transfers/submitted-entries";
-export function navigateToEntries(name?: string, submitted = false) {
-  window.history.pushState({ vunaposPage: "End Transit" }, "", (submitted ? submittedEntriesPath : entriesPath) + (name ? "/" + encodeURIComponent(name) : ""));
+export function navigateToEntries(name?: string, submitted = false, edit = false) {
+  window.history.pushState({ vunaposPage: "End Transit", editStockEntry: edit ? name : null }, "", (submitted ? submittedEntriesPath : entriesPath) + (name ? "/" + encodeURIComponent(name) : ""));
   useNavigationStore.getState().setActivePage("End Transit");
 }
 export const newRequestPath = "/vunapos/stock-transfers/new-request";
