@@ -688,7 +688,7 @@ function Requests(props: Props) {
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     disabled={busy || !props.online}
-                    className="mt-1 w-full rounded-md border border-outline-variant bg-surface p-2"
+                    className="mt-1 min-h-32 w-full rounded-md border border-outline-variant bg-surface p-2 sm:min-h-0"
                   />
                 </label>
                 <ReturnLink
