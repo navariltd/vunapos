@@ -23,9 +23,9 @@ def profile_capabilities(profile):
 	result = {"installed": installed, "customer": False, "depot": False}
 	if not installed:
 		return result
-	can_request = bool(
-		frappe.has_permission("Return Request", "read") and frappe.has_permission("Return Request", "create")
-	)
+	can_request = frappe.has_permission("Return Request", "read")
+	if can_request:
+		can_request = frappe.has_permission("Return Request", "create")
 	for context, field in FIELDS.items():
 		result[context.lower()] = can_request and bool(cint(profile.get(field)))
 	return result
@@ -378,10 +378,9 @@ def _stock_actions(request):
 	profile = frappe.get_doc("POS Profile", request.vunapos_return_profile)
 	# The stock workspace's existing permission/profile gates remain in force.
 	stock_enabled = bool(cint(profile.get("vunapos_allow_stock_entry_creation")))
+	can_read_stock = frappe.has_permission("Stock Entry", "read")
 	result["can_create_stock_entry"] = bool(
-		stock_enabled
-		and context["actions"].get("receive", {}).get("allowed")
-		and frappe.has_permission("Stock Entry", "read")
+		stock_enabled and context["actions"].get("receive", {}).get("allowed") and can_read_stock
 	)
 	for doc in linked_documents(request):
 		if doc.doctype != "Stock Entry" or not doc.has_permission("read"):

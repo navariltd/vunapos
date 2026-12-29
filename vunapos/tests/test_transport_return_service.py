@@ -125,6 +125,31 @@ class TestTransportReturnService(TestCase):
 				]
 			)
 
+	def test_transfer_capability_requires_stock_read_permission_and_profile_switch(self):
+		request = frappe._dict(return_context="Depot", docstatus=1, vunapos_return_profile="Till")
+		actions = MagicMock()
+		actions.get_return_action_context.return_value = {"actions": {"receive": {"allowed": True}}}
+		linked = MagicMock()
+		linked.linked_documents.return_value = []
+		for enabled, permitted in ((True, True), (True, False), (False, True)):
+			with (
+				patch.dict(
+					sys.modules,
+					{
+						"vuna_transport.services.execution.return_action_service": actions,
+						"vuna_transport.services.execution.multi_source_return_service": linked,
+					},
+				),
+				patch(
+					"frappe.get_doc", return_value=frappe._dict(vunapos_allow_stock_entry_creation=enabled)
+				),
+				patch("frappe.has_permission", return_value=permitted) as permission,
+			):
+				self.assertEqual(
+					service._stock_actions(request)["can_create_stock_entry"], enabled and permitted
+				)
+				permission.assert_called_once_with("Stock Entry", "read")
+
 	def test_stock_creator_revalidates_and_never_submits(self):
 		request = MagicMock()
 		request.name = "RET-1"
