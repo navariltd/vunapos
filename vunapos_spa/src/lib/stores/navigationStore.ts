@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 export type POSPage =
 	| "End Transit"
+	| "Return Requests"
 	| "Home"
 	| "Invoices"
 	| "Payments"
@@ -25,6 +26,7 @@ const PAGE_PATHS: Record<POSPage, string> = {
 	"Close Shift": "/vunapos/close-shift",
 	Profile: "/vunapos/profile",
 	"End Transit": "/vunapos/stock-transfers",
+	"Return Requests": "/vunapos/return-requests",
 	Floor: "/vunapos/floor",
 	"Floor Editor": "/vunapos/floor/edit",
 	"QR Codes": "/vunapos/floor/qr",

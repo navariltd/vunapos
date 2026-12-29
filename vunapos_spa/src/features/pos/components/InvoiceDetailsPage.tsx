@@ -15,6 +15,7 @@ import {
 import type { CustomerDTO, InvoiceDTO } from "../types";
 import { useBootstrapData } from "../hooks/useBootstrapData";
 import { InvoiceDocumentView } from "./InvoiceDocumentView";
+import { ReturnRequests } from "../../returns/ReturnRequests";
 
 export type Details = InvoiceDTO & {
   currency?: string;
@@ -253,6 +254,7 @@ export function InvoiceDetailsPage({
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-outline-variant bg-surface">
       <InvoiceDocumentView
         details={details}
+        returnRequests={posProfile && details.doctype === "Sales Invoice" && details.docstatus === 1 && !details.is_return ? <ReturnRequests posProfile={posProfile} context="Customer" sourceDoctype="Sales Invoice" sourceName={details.name} online={isOnline} /> : null}
         print={() => void printReceipt()}
         printing={Boolean(printCall.loading)}
         printDisabled={profileLoading}

@@ -18,6 +18,7 @@ export function profileNavigation(
     data?.allow_payment_reconciliation !== false &&
     rights?.reconcile === true;
   return {
+    allowReturnRequests: Boolean(data?.return_requests?.customer || data?.return_requests?.depot),
     receive,
     history,
     reconcile,

@@ -1,6 +1,7 @@
 import {
   Clock,
   Package,
+  Undo2,
   Wallet,
   ClipboardList,
   ChefHat,
@@ -32,6 +33,7 @@ export type NavFeatureFlags = {
   allowCustomerManagement?: boolean;
   allowCustomerPayments?: boolean;
   allowStockReceiving?: boolean;
+  allowReturnRequests?: boolean;
   // Shift ownership is separate from permission to receive payment.
   canTakePayment?: boolean;
   canManageShift?: boolean;
@@ -107,6 +109,10 @@ const items: NavItem[] = [
     mobile: { icon: Package },
     permitted: (f) => f.allowStockReceiving === true,
     modes: ["Retail", "Restaurant"],
+  },
+  {
+    label: "Return Requests", title: "Return Requests", icon: Undo2,
+    modes: ["Retail", "Restaurant"], permitted: (f) => f.allowReturnRequests === true,
   },
   {
     label: "Close Shift",

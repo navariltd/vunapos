@@ -129,6 +129,7 @@ export function InvoiceDocumentView({
   error,
   allowPayments = true,
   printDisabled = false,
+  returnRequests,
 }: {
   details: Details;
   print: () => void;
@@ -143,6 +144,7 @@ export function InvoiceDocumentView({
   workflow: ReactNode;
   error?: string;
   allowPayments?: boolean;
+  returnRequests?: ReactNode;
 }) {
   const [more, setMore] = useState(false);
   const paymentName = useSyncExternalStore(
@@ -642,6 +644,7 @@ export function InvoiceDocumentView({
                 </div>
                 {!isOrder && (
                   <div>
+                    {returnRequests}
                     <Section title="Returns and credit notes">
                       {details.returns.length ? (
                         details.returns.map((row) => (

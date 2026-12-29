@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { ReturnHistory } from "../ReturnHistory";
+const state = vi.hoisted(() => ({ calls: [] as {method:string;args:Record<string,unknown>}[], cache:new Map<string,unknown>(), intersect: undefined as (()=>void)|undefined }));
+vi.mock("../../../lib/stores/connectivityStore",()=>({useConnectivityStore:()=>true}));
+vi.mock("../ReturnRequests",()=>({ReturnRequests:({initialName,onClose}:{initialName:string;onClose:()=>void})=><button onClick={onClose}>Opened {initialName}</button>}));
+vi.mock("../../pos/components/SubmittedInvoiceHistory", () => ({ HistoryDialog: ({children,onClear}:any) => <div><button onClick={onClear}>Clear</button>{children}</div> }));
+vi.mock("frappe-react-sdk",()=>({useFrappeGetCall:(method:string,args:Record<string,unknown>)=>{
+  state.calls.push({method,args});const key=JSON.stringify([method,args]);
+  if(!state.cache.has(key))state.cache.set(key,{message:{ok:true,data:method.endsWith("capabilities")?{customer:true,depot:true}:Array.from({length:args.start?1:21},(_,i)=>({name:`RET-${args.docstatus}-${Number(args.start)+i}`,status:args.docstatus==="1"?"Submitted":"Draft",return_context:"Depot",vunapos_return_source_type:"Stock Entry",vunapos_return_source:"STE-SOURCE",initiation_date:"2026-12-28"}))}});
+  return {data:state.cache.get(key),mutate:vi.fn()};
+}}));
+Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true,IntersectionObserver:class {constructor(cb:(entries:{isIntersecting:boolean}[])=>void){state.intersect=()=>cb([{isIntersecting:true}]);}observe(){}disconnect(){}}});
+let root:ReturnType<typeof createRoot>|undefined;
+let host:HTMLDivElement;
+afterEach(async()=>{await act(async()=>root?.unmount());host?.remove();state.calls=[];state.cache.clear();});
+it("uses profile-scoped server history, loads incrementally and opens saved requests",async()=>{
+  host=document.createElement("div");document.body.append(host);root=createRoot(host);
+  await act(async()=>root!.render(<ReturnHistory profile="Till"/>));
+  const click=async(text:string)=>{const button=[...host.querySelectorAll("button")].find(row=>row.textContent?.includes(text));expect(button).toBeTruthy();await act(async()=>button!.click());};
+  expect(host.textContent).toContain("RET-all-0");
+  await act(async()=>state.intersect?.());
+  expect(host.textContent).toContain("RET-all-20");
+  await click("Filters");
+  const select = host.querySelector("select")!;
+  await act(async()=>{select.value="1";select.dispatchEvent(new Event("change",{bubbles:true}));});
+  expect(state.calls.at(-1)?.args.docstatus).toBe("all");
+  await click("Apply");
+  expect(host.textContent).not.toContain("RET-all-0");
+  expect(state.calls).toContainEqual({method:"vunapos.api.return_requests.history",args:{pos_profile:"Till",docstatus:"1",query:"",start:0}});
+  await click("RET-1-0");
+  expect(host.textContent).toContain("Opened RET-1-0");
+  await click("Filters");
+  await act(async()=>{const current=host.querySelector("select")!;current.value="2";current.dispatchEvent(new Event("change",{bubbles:true}));});
+  await click("Apply");
+  expect(state.calls.at(-1)?.args).toMatchObject({docstatus:"2",start:0});
+  await click("Filters");
+  await click("Clear");
+  expect(state.calls.at(-1)?.args.docstatus).toBe("2");
+  await click("Apply");
+  expect(state.calls.at(-1)?.args.docstatus).toBe("all");
+});

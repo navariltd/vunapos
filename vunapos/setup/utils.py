@@ -160,6 +160,8 @@ def ensure_vunapos_custom_fields():
 			frappe.delete_doc("Custom Field", custom_field, ignore_permissions=True)
 	ensure_vunapos_roles()
 	fields = custom_field_definitions()
+	if "vuna_transport" in frappe.get_installed_apps():
+		fields["Return Request"] = transport_return_fields()
 	_preserve_existing_field_ownership(fields)
 	create_custom_fields(fields, ignore_validate=True)
 	sync_missing_custom_field_columns()
@@ -345,7 +347,7 @@ def custom_field_definitions():
 				"fieldname": "vunapos_stock_operations_section",
 				"label": "Stock Operations",
 				"fieldtype": "Section Break",
-				"insert_after": "vunapos_allow_returns",
+				"insert_after": "vunapos_allow_depot_return_requests",
 			},
 			{
 				"fieldname": "vunapos_allow_stock_requests",
@@ -644,6 +646,22 @@ def custom_field_definitions():
 				"insert_after": "vunapos_allow_payment_history",
 				"description": "Allow cashiers using this POS Profile to create returns and credit notes.",
 				"default": "1",
+			},
+			{
+				"fieldname": "vunapos_allow_customer_return_requests",
+				"label": "Allow Customer Return Requests",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_allow_returns",
+				"default": "0",
+				"description": "Requires Vuna Transport and Return Request permissions; does not issue a refund.",
+			},
+			{
+				"fieldname": "vunapos_allow_depot_return_requests",
+				"label": "Allow Depot Return Requests",
+				"fieldtype": "Check",
+				"insert_after": "vunapos_allow_customer_return_requests",
+				"default": "0",
+				"description": "Request returns of goods received into this profile's warehouse through Vuna Transport.",
 			},
 		],
 		"POS Settings": [
@@ -1224,6 +1242,33 @@ def custom_field_definitions():
 		for field in definitions:
 			field["module"] = "VunaPOS"
 	return custom_fields
+
+
+def transport_return_fields():
+	"""Optional integration provenance; no transport dependency on other sites."""
+	fields = []
+	for name, label, kind, options in (
+		("profile", "POS Profile", "Link", "POS Profile"),
+		("source_type", "POS Source Type", "Select", "Sales Invoice\nStock Entry"),
+		("source", "POS Source", "Dynamic Link", "vunapos_return_source_type"),
+		("key", "POS Request Key", "Data", None),
+		("fingerprint", "POS Request Fingerprint", "Data", None),
+	):
+		field = {
+			"fieldname": "vunapos_return_" + name,
+			"label": label,
+			"fieldtype": kind,
+			"hidden": 1,
+			"read_only": 1,
+			"no_copy": 1,
+			"module": "VunaPOS",
+		}
+		if options:
+			field["options"] = options
+		if name == "key":
+			field["unique"] = 1
+		fields.append(field)
+	return fields
 
 
 def cash_drop_fields():

@@ -18,6 +18,7 @@ from vunapos.services.restaurant_service import (
 )
 from vunapos.services.restaurant_sound_settings import get_sound_settings
 from vunapos.services.service_type_service import get_profile_service_types
+from vunapos.services.transport_return_service import profile_capabilities as return_request_capabilities
 from vunapos.services.workflow_service import get_pos_workflow_metadata
 
 
@@ -170,6 +171,7 @@ def profile_to_dict(profile, invoice_mode):
 		"allow_payment_history": enabled("vunapos_allow_customer_payments")
 		and enabled("vunapos_allow_payment_history"),
 		"allow_returns": enabled("vunapos_allow_returns"),
+		"return_requests": return_request_capabilities(profile),
 		"enable_salesperson_pin": bool(profile.get("vunapos_enable_salesperson_pin")),
 		"require_manager_pin_item_removal": bool(profile.get("vunapos_require_manager_pin_item_removal")),
 		"pin_max_attempts": max(cint(profile.get("vunapos_pin_max_attempts")) or 5, 1),

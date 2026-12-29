@@ -38,6 +38,7 @@ vi.mock("frappe-react-sdk", () => ({
                 types: ["Repack"],
                 choices: [
                   { name: "Repack", purpose: "Repack", layout: "conversion" },
+                  { name: "Material Transfer", purpose: "Material Transfer", layout: "transfer" },
                 ],
                 currency: "KES",
                 warehouses: ["Depot"],
@@ -124,6 +125,28 @@ it("opens the shared catalogue only after type selection and confirms without sa
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it("uses the existing form to save mapped return row identities", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const host=document.body.appendChild(document.createElement("div"));
+  const root=createRoot(host);
+  try {
+    update.mockResolvedValue({message:{ok:true,data:{name:"STE"}}});
+    await act(()=>root.render(<StockEntryForm profile="P" close={vi.fn()} onSaved={vi.fn()}
+      draft={{mapped_return:true,name:"STE",modified:"rev",type:"Material Transfer",source:"Depot",target:"Returns",
+        inputs:[{row_id:"ROW",name:"Milk",item_name:"Milk",stock_uom:"Nos",uom:"Nos",qty:"5",warehouse:"Depot",rate:0,extra:{}}],
+        outputs:[],values:{remarks:"Return"}}}/>));
+    expect(host.textContent).not.toContain("Add items");
+    const input=host.querySelector<HTMLInputElement>('[aria-label="Quantity for Milk"]')!;
+    await act(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"3");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(()=>host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({name:"STE",modified:"rev",
+      inputs:[{row_id:"ROW",item_code:"Milk",qty:3,uom:"Nos"}]}));
+  } finally {await act(()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });
 
 it("prefills a draft and saves against the reviewed name and version", async () => {
