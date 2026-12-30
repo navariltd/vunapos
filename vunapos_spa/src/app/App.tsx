@@ -1,4 +1,5 @@
 import { resolveNavigation } from "../components/layout/navItems";
+import { ReturnHistory } from "../features/returns/ReturnHistory";
 import { useHeldInvoicesView } from "../features/pos/hooks/useHeldInvoicesView";
 import { profileNavigation } from "../components/layout/profileNavigation";
 import { useEffect, useRef, useState } from "react";
@@ -226,7 +227,7 @@ function AuthenticatedApp() {
           salespersonLocked={salespersonLocked}
           onLockSalesperson={() => setSalespersonUnlocked(false)}
         >
-          {denied ? <PosStartupLoading/> : activePage === "End Transit" ? (
+          {denied ? <PosStartupLoading/> : activePage === "Return Requests" && bootstrap.data?.pos_profile ? <ReturnHistory key={bootstrap.data.pos_profile} profile={bootstrap.data.pos_profile}/> : activePage === "End Transit" ? (
             stock &&
             (stock.can_request || stock.can_receive || stock.can_view_requests || stock.can_view_entries || stock.can_create_entry) &&
             bootstrap.data?.pos_profile ? (

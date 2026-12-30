@@ -1,4 +1,5 @@
 import { profileNavigation } from "../../components/layout/profileNavigation";
+import { ReturnHistory } from "../returns/ReturnHistory";
 import { KitchenPrinting } from "./components/KitchenPrinting";
 import { useKitchenSound } from "./hooks/useKitchenSound";
 import { RestaurantPinProvider } from "./components/RestaurantPinProvider";
@@ -213,7 +214,7 @@ function RestaurantShell({ canTakePayment }: { canTakePayment: boolean }) {
           </p>
         ) : waitingForStock ? (
           <p role="status" className="p-4">Checking stock access…</p>
-        ) : !isAllowedPage ? null : activePage === "End Transit" && stock ? (
+        ) : !isAllowedPage ? null : activePage === "Return Requests" ? <ReturnHistory key={profile} profile={profile}/> : activePage === "End Transit" && stock ? (
           <StockOperationsPage key={stockScope} profile={profile} warehouse={stock.warehouse}
             canReceive={stock.can_receive} canViewRequests={stock.can_view_requests}
             canCreateEntry={stock.can_create_entry}

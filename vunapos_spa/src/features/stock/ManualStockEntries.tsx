@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { requiresWorkflowConfirmation } from "./workflowConfirmation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
@@ -12,6 +12,8 @@ import { Sheet } from "../../components/ui/Sheet";
 import { StockItemCode } from "./StockItemCode";
 import { StockEntryForm, type EntryDraft } from "./StockEntryForm";
 import { StockActionMenu, StockAdditionalInfo, StockDocumentActions, StockMenu, StockWarehouseRoute } from "./StockDocumentUi";
+import { ReturnRequests } from "../returns/ReturnRequests";
+import { useConnectivityStore } from "../../lib/stores/connectivityStore";
 import { sharedWarehouse, stockItemHeading, stockDocumentDate } from "./stockDetailsPresentation";
 
 type Row = {
@@ -64,6 +66,7 @@ export function ManualStockEntries({
   submitted?: boolean;
 }) {
   const [start, page] = useState(0);
+  const online = useConnectivityStore(state => state.state === "reachable");
   const [review, setReview] = useState<EntryItem | null>(null);
   const [editing, setEditing] = useState<EntryDraft | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -96,6 +99,13 @@ export function ManualStockEntries({
   const showTo = !destination && entry?.items.some((row) => row.t_warehouse);
   const groups = new Map<string, EntryItem[]>();
   entry?.items.forEach(row => { const heading = stockItemHeading(entry.purpose, row); groups.set(heading, [...(groups.get(heading) || []), row]); });
+  const initialEdit = useRef(false);
+  useEffect(() => {
+    if (entry?.editor && !initialEdit.current && window.history.state?.editStockEntry === name) {
+      initialEdit.current = true;
+      setEditing(entry.editor);
+    }
+  }, [entry, name]);
   async function post(selected = action) {
     if (!entry || running.current) return;
     running.current = true;
@@ -220,6 +230,7 @@ export function ManualStockEntries({
                 </tbody>
               </table>
             </section>)}
+            {entry.docstatus === 1 && <ReturnRequests posProfile={profile} context="Depot" sourceDoctype="Stock Entry" sourceName={entry.name} online={online} />}
             <StockAdditionalInfo>
               <div><dt>Company</dt><dd>{entry.company || "—"}</dd></div>
               <div><dt>Created by</dt><dd>{entry.owner || "—"}</dd></div>
