@@ -162,6 +162,10 @@ def apply_checkout_field_values(doc, values=None, profile=None):
 		field = frappe.get_meta(doc.doctype).get_field(fieldname)
 		if field.fieldtype in ("Data", "Small Text", "Long Text"):
 			value = cstr(value).strip()
+		if field.fieldtype in ("Attach", "Attach Image"):
+			from vunapos.services.checkout_attachment_service import validate_attachment
+
+			validate_attachment(doc, fieldname, value, image_only=field.fieldtype == "Attach Image")
 		if definition["required"] and value in (None, ""):
 			frappe.throw(_("{0} is required before checkout.").format(definition["label"]))
 		doc.set(fieldname, value)

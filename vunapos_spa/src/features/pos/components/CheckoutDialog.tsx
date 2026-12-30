@@ -1,4 +1,6 @@
 import { ShippingAddressSelector } from "./ShippingAddressSelector";
+import { CheckoutAttachmentField } from "./CheckoutAttachmentField";
+import { getPendingCheckoutUploads, useCheckoutUploads } from "../checkoutUploads";
 import { MobileFieldLabel } from "../../../components/ui/MobileFieldLabel";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -405,7 +407,10 @@ function CheckoutDialogContent({
   const today = useMemo(() => todayInputValue(), []);
   const [dueDate, setDueDate] = useState(invoice?.due_date || today);
 	const [localShippingAddressName, setLocalShippingAddressName] = useState<string>("");
-  const [additionalFields, setAdditionalFields] = useState<Record<string, string>>({});
+  const [additionalFields, setAdditionalFields] = useState<Record<string, string>>(
+    () => Object.fromEntries(Object.entries(invoice?.checkout_field_values || {}).map(([name,value])=>[name,value == null ? "" : String(value)])),
+  );
+  const pendingUploads = useCheckoutUploads();
   const [linkOptions, setLinkOptions] = useState<Record<string, Array<{ value: string; label: string }>>>({});
   const [activeLinkField, setActiveLinkField] = useState<string | null>(null);
   const [linkSearchLoading, setLinkSearchLoading] = useState<string | null>(null);
@@ -605,7 +610,7 @@ function CheckoutDialogContent({
     if (!amountMinor || amountMinor <= 0) return false;
     return !isSuccessfulGatewayLink(gatewayLinks[mode.mode_of_payment]);
   });
-  const exitBlocked = isSubmitting || Object.values(gatewayBusy).some(Boolean) ||
+  const exitBlocked = pendingUploads > 0 || isSubmitting || Object.values(gatewayBusy).some(Boolean) ||
     Object.values(gatewayLinks).some(link => isPendingGatewayLink(link) || (isSuccessfulGatewayLink(link) && !link?.consumed));
   const onClose = () => {
     if (exitBlocked) return;
@@ -614,7 +619,7 @@ function CheckoutDialogContent({
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
-  const isPayable = !validating && !invalidPin && (
+  const isPayable = !pendingUploads && !validating && !invalidPin && (
     (isSalesOrder && (!showSalesOrderPayments || (!allocation.hasInvalidAmount && !hasNonCashOverpayment))) ||
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
@@ -932,7 +937,7 @@ function CheckoutDialogContent({
   const confirmCheckout = async () => {
     autoCheckoutLink.current = null;
     if (
-      confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable
+      confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable || getPendingCheckoutUploads()
     ) return;
     if (shippingAddressRequired?.[transactionDoctype] && !shippingAddressName) {
       showToast({ type: "error", message: "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
@@ -1186,11 +1191,14 @@ function CheckoutDialogContent({
                     const errorId = `checkout-detail-${encodeURIComponent(field.fieldname)}-error`;
                     const validation = { "aria-invalid": invalid || undefined, "aria-describedby": invalid ? errorId : undefined };
                     return (
-                    <label key={`${field.doctype}-${field.fieldname}`} className={`relative block ${invalid ? "[&_input]:border-error [&_select]:border-error" : ""}`}>
+                    <div key={`${field.doctype}-${field.fieldname}`} className={`relative block ${invalid ? "[&_input]:border-error [&_select]:border-error" : ""}`}>
                       <span className="pointer-events-none absolute -top-2 left-2 z-10 bg-surface px-1 text-[10px] font-medium text-on-surface-variant">
                         {field.label}{field.required ? " *" : ""}
                       </span>
-                      {field.fieldtype === "Select" ? (
+                      {field.fieldtype === "Attach" || field.fieldtype === "Attach Image" ? (
+                        <CheckoutAttachmentField field={field} profile={posProfile} value={additionalFields[field.fieldname] || ""}
+                          disabled={isSubmitting} onChange={value=>setAdditionalFields(current=>({...current,[field.fieldname]:value}))}/>
+                      ) : field.fieldtype === "Select" ? (
                         <select
                           {...validation}
                           aria-label={field.label}
@@ -1259,7 +1267,7 @@ function CheckoutDialogContent({
                       )}
                       {field.help_text ? <span className="mt-1 block text-xs text-on-surface-variant">{field.help_text}</span> : null}
                       {invalid && <span id={errorId} role="alert" className="mt-1 block text-xs text-error">{field.label} is required.</span>}
-                    </label>
+                    </div>
                   );})}
                 </div>
               ) : null}
