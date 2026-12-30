@@ -482,6 +482,7 @@ export type TaxDTO = {
 };
 
 export type InvoiceDTO = {
+	checkout_field_values?: Record<string, string | number | boolean | null>;
 	customer_is_walkin?: boolean;
 	doctype: "Sales Invoice" | "POS Invoice" | string;
 	name: string;
