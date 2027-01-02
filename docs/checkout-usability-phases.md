@@ -1,7 +1,8 @@
 # Checkout usability improvements
 
-These are active implementation phases, not deferred work. Apply changes to web/PWA,
-VunaPOS Android and VMS Sales Android where applicable.
+This plan covers active implementation phases and recorded follow-ups. Explicitly
+postponed work is also tracked in [deferred work](deferred-work.md). Apply changes
+to web/PWA, VunaPOS Android and VMS Sales Android where applicable.
 
 ## Phase 1 — Sale-type policy and creation feedback
 
@@ -19,10 +20,18 @@ followed by refreshed profile configuration and updated clients.
 
 ## Phase 2 — Clear restored drafts safely
 
-Pending investigation and implementation. Check how restoring, editing, saving and
-clearing a held draft interact. Clearing must not leave an empty invoice behind.
-Delete only where existing permissions and lifecycle rules permit; protect documents
-with payments, reservations, links or workflow obligations. Confirm destructive removal.
+Implemented; awaiting live review. The existing Clear cart confirmation is unchanged;
+no additional confirmation or deletion dialog is introduced.
+
+- Delete saved Sales Invoice, POS Invoice and Sales Order drafts rather than saving empty documents.
+- Clean up a saved source even when the cart has no remaining items.
+- Preserve read/write access, assigned-profile restrictions, workflow edit rules, queue locks and manager PIN checks.
+- Clear may bypass Delete permission only for the cashier's own POS-marked draft sale invoice
+  (Sales Invoice or POS Invoice). Other documents, including Sales Orders, require normal Delete permission.
+- Block drafts with checkout or gateway payment activity, and retain Frappe's normal link checks.
+- Roll back failed deletion and retain the cart on rejection.
+- Refresh held/history caches without treating a successful deletion as failed if refresh fails.
+- Preserve the empty response shape for older clients; the server does not save that empty object.
 
 ## Phase 3 — Full-screen Android link selection
 
@@ -40,3 +49,18 @@ permissions, document-specific actions, incremental loading and navigation conte
 Pending. Audit web and Android submit/save paths for missing-field highlighting,
 inline error text, accessibility announcements and revealing/focusing the first invalid
 field. Keep server validation authoritative and preserve form values on failure.
+
+## Phase 6 — Dismiss search keyboard after adding an item
+
+Recorded for a later phase at the user's request; not implemented. See
+[DEF-037](deferred-work.md#def-037--dismiss-the-search-keyboard-after-successful-item-selection).
+
+- On mobile web/PWA and both Android apps, dismiss the search keyboard after an
+  item is successfully added so the floating cart button and updated count are visible.
+- Keep the keyboard open when adding fails; preserve the search query and results.
+- Opening variant, UOM, batch or serial selection must not count as a successful
+  addition. Respect any input that the next selection step requires.
+- Reuse the shared catalogue behaviour where applicable without changing desktop
+  keyboard shortcuts or stealing focus from another field during an asynchronous add.
+- Verify successful and rejected additions, repeated additions, selection dialogs,
+  scrolling and cart-count visibility with the keyboard open across the mobile clients.

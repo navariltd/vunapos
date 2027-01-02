@@ -1520,37 +1520,25 @@ export const useCartStore = create<CartStore>((set, get) => {
 		clearCart: async (api, managerPinToken) => {
 			invalidateCheckoutPreview();
 			const invoice = get().invoice;
-			if (!invoice?.items?.length) {
-				set({ invoice: null, selectedPriceList: undefined });
-				await restoreDefaultCataloguePricing(api);
-				return;
-			}
-
-			if (isLocalCart(invoice)) {
-				if (invoice.source_invoice_doctype && invoice.source_invoice_name) {
-					await runMutation(() =>
-						clearInvoice(api.clearInvoice, {
-							manager_pin_token: managerPinToken,
-							invoice_doctype: invoice.source_invoice_doctype || "",
-							invoice_name: invoice.source_invoice_name || "",
-						}),
-					);
-					await get().listHeld(api);
-				}
-				set({ invoice: null, selectedPriceList: undefined });
-				await restoreDefaultCataloguePricing(api);
-				return;
-			}
-
-			const updatedInvoice = await runMutation(() =>
-				clearInvoice(api.clearInvoice, {
+			// An empty restored cart can still have a saved draft to discard.
+			const source = getLocalCartSource(invoice) ?? (invoice && !isLocalCart(invoice)
+				? { doctype: invoice.doctype, name: invoice.name } : null);
+			if (source) {
+				await runMutation(() => clearInvoice(api.clearInvoice, {
 					manager_pin_token: managerPinToken,
-					invoice_doctype: invoice.doctype,
-					invoice_name: invoice.name,
-				}),
-			);
-			set({ invoice: updatedInvoice.items.length ? updatedInvoice : null, selectedPriceList: undefined });
+					invoice_doctype: source.doctype,
+					invoice_name: source.name,
+				}));
+			}
+			set(state => ({
+				invoice: null,
+				selectedPriceList: undefined,
+				heldInvoices: source ? state.heldInvoices.filter(row =>
+					!(row.doctype === source.doctype && row.name === source.name)) : state.heldInvoices,
+			}));
 			await restoreDefaultCataloguePricing(api);
+			// A refresh failure must not resurrect a draft already deleted above.
+			if (source) await get().listHeld(api).catch(() => undefined);
 		},
 
 		validateCart: async (api, invoiceDoctype, signal) => {
