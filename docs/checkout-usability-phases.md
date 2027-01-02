@@ -35,9 +35,22 @@ no additional confirmation or deletion dialog is introduced.
 
 ## Phase 3 — Full-screen Android link selection
 
-Pending. Use one consistent searchable, scrollable selection experience for customer,
-shipping address and other supported link fields. Preserve eligibility, search semantics,
-keyboard behaviour and cancellation without changing the current selection.
+Implemented in both Android codebases; physical-device review pending.
+
+- Shared `SearchSelectionScreen` and `SearchSelectionRow` provide a full-screen
+  surface, back navigation, pinned search, safe areas and keyboard-aware scrolling.
+- Customer selection reuses the existing permission/profile-scoped search and
+  customer creation hooks, including server-normalized phone matching and retry states.
+- Cart shipping-address search no longer clears the selected address while typing.
+  Selection or an explicit Clear action is required to change it.
+- Checkout Link fields and address-form Link pickers reuse the same screen while
+  retaining their existing search loaders, filters and validation boundaries.
+- Closing or cancelling retains parent form/cart state. A customer creation that
+  finishes after cancellation must not select that customer into the sale.
+- Tests cover selection, cancellation, native Back, long/scrolled results, explicit
+  clearing, loading/error/retry, permissions, retained values and light/dark tokens.
+- No backend API or web/PWA presentation changes. No APK built or installed for this
+  phase yet; actual keyboard, safe-area and touch behaviour need device review.
 
 ## Phase 4 — Unified Sales Orders list
 
