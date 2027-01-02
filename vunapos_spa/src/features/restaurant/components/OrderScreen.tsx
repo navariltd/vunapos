@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { dismissCatalogueSearchAfterAdd } from "../../pos/catalogueSearchKeyboard";
 import { ArrowLeft, Plus, ReceiptText, Send } from "lucide-react";
 
 import { Button } from "../../../components/ui/Button";
@@ -111,7 +112,9 @@ export function OrderScreen({ posProfile }: { posProfile?: string }) {
         showToast({ type: "info", message: "Items with variants can't be ordered yet." });
         return;
       }
+      const dismissSearch = dismissCatalogueSearchAfterAdd();
       updateDraft((current) => addMenuItem(current, { item_code: item.item_code, item_name: item.item_name, uom: item.uom }, newId));
+      dismissSearch();
     },
     [showToast, updateDraft],
   );
