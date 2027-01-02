@@ -6,8 +6,8 @@ import { trackCheckoutUpload } from "../checkoutUploads";
 import type { CheckoutFieldDefinition } from "../types";
 import { CheckoutPhotoCapture } from "./CheckoutPhotoCapture";
 
-export function CheckoutAttachmentField({field, profile, value, disabled, onChange}: {
-  field: CheckoutFieldDefinition; profile?: string; value: string; disabled?: boolean; onChange: (value: string) => void;
+export function CheckoutAttachmentField({field, profile, value, disabled, invalid, errorId, onChange}: {
+  field: CheckoutFieldDefinition; profile?: string; value: string; disabled?: boolean; invalid?: boolean; errorId?: string; onChange: (value: string) => void;
 }) {
   const [busy,setBusy]=useState(false), [error,setError]=useState("");
   const [sourceOpen,setSourceOpen]=useState(false);
@@ -50,7 +50,7 @@ export function CheckoutAttachmentField({field, profile, value, disabled, onChan
   const blocked=disabled || busy || !profile;
   let filename=value.split("/").pop() || "Attachment";
   try { filename=decodeURIComponent(filename); } catch { /* Keep malformed legacy names readable. */ }
-  return <div className="space-y-2 rounded-md border border-outline-variant bg-surface p-3 pt-4">
+  return <div className={`space-y-2 rounded-md border bg-surface p-3 pt-4 ${invalid ? "border-error" : "border-outline-variant"}`}>
     {value && <div className="flex min-w-0 items-center gap-2">
       <Paperclip size={16} className="shrink-0 text-on-surface-variant"/>
       <a href={value.startsWith("/private/files/") ? value : undefined} target="_blank" rel="noreferrer"
@@ -58,7 +58,7 @@ export function CheckoutAttachmentField({field, profile, value, disabled, onChan
       <Button type="button" variant="ghost" disabled={blocked} aria-label={"Remove "+field.label} onClick={()=>onChange("")}><X size={16}/></Button>
     </div>}
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" disabled={blocked} onClick={()=>setSourceOpen(true)}><Paperclip size={16}/> {value?"Replace file":"Attach file"}</Button>
+      <Button type="button" variant="outline" aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined} disabled={blocked} onClick={()=>setSourceOpen(true)}><Paperclip size={16}/> {value?"Replace file":"Attach file"}</Button>
     </div>
     <div onKeyDown={event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();setSourceOpen(false);}}}>
     <Sheet isOpen={sourceOpen} title="Attach file" onClose={()=>setSourceOpen(false)}>

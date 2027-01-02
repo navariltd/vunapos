@@ -77,9 +77,28 @@ Implemented across web/PWA and both Android codebases; live/device review pendin
 
 ## Phase 5 — Visible field validation
 
-Pending. Audit web and Android submit/save paths for missing-field highlighting,
-inline error text, accessibility announcements and revealing/focusing the first invalid
-field. Keep server validation authoritative and preserve form values on failure.
+Implemented across web/PWA and both Android codebases; device review pending.
+
+- Reused the earlier form-validation audit and existing controls instead of
+  repeating an app-wide rollout. This pass closes specific checkout gaps.
+- Valid credit due dates no longer appear red. Missing/past due and delivery
+  dates show inline errors after a completion attempt and clear when corrected.
+- Missing bank references get error borders and inline feedback. Completion can
+  reveal missing editable fields without allowing invalid submission.
+- Required configured fields, including links and attachments, retain visible
+  feedback. Android marks all missing configured requirements after an attempt.
+- Web focuses the visible attachment action, not its hidden file input. Native
+  checkout reuses content-relative validation scrolling for configured fields,
+  dates and references, alongside existing keyboard-aware form scrolling.
+- Missing-address feedback remains actionable even when profile configuration
+  intentionally hides address selection; it does not expose a hidden selector.
+- Preserve pending upload, server-preview, duplicate submission, payment verification,
+  permissions and backend validation. Existing form values remain intact.
+- Focused checkout/attachment/scroll tests, typechecks and changed-component lint
+  cover this pass. Actual APK keyboard/scroll and responsive visual acceptance
+  remain part of the existing device review, not claimed complete here.
+- Server errors without field identifiers remain form-level messages; this does
+  not infer field associations by parsing arbitrary human error text.
 
 ## Phase 6 — Dismiss search keyboard after adding an item
 
