@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartPanel } from "../../pos/components/CartPanel";
 import { SellingWorkspace } from "../../pos/components/SellingWorkspace";
+import { dismissCatalogueSearchAfterAdd } from "../../pos/catalogueSearchKeyboard";
 import type { CatalogueView } from "../../pos/components/ItemSearch";
 import { BarcodeScannerDialog } from "../../pos/components/BarcodeScannerDialog";
 import {
@@ -322,7 +323,7 @@ export function SessionScreen({
       ...current,
       unsent: current.unsent.map(row => row.line_id === id ? { ...row, ...patch } : row),
     }));
-  const checkedEdit = (edit: (current: OrderDraft) => OrderDraft) => {
+  const checkedEdit = (edit: (current: OrderDraft) => OrderDraft, onAccepted?: () => void) => {
     setError(null);
     const epoch = cartEditEpoch.current;
     let pendingCandidate: OrderDraft | null = null;
@@ -331,6 +332,7 @@ export function SessionScreen({
         read: () => useOrderDraftStore.getState().draft,
         commit: (next) => {
           setDraft(next);
+          onAccepted?.();
           const preview = checkedPrices.current.get(next);
           if (preview) pricing.accept(next, preview);
         },
@@ -454,6 +456,7 @@ export function SessionScreen({
       item,
     ]);
     setPending(item.item_code);
+    const dismissSearch = dismissCatalogueSearchAfterAdd();
     try {
       let added: string | undefined;
       await checkedEdit((current) => {
@@ -481,7 +484,7 @@ export function SessionScreen({
             ],
           };
         return next;
-      });
+      }, dismissSearch);
       if (added) setLastAddedLine(added);
     } catch {
       /* checkedEdit displays the server's actionable error. */

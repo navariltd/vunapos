@@ -81,7 +81,7 @@ export type History = {
     credit_outstanding: number;
   };
 };
-type InvoiceTab = "history" | "orders" | "draft-orders" | "queue" | "issues";
+type InvoiceTab = "history" | "orders" | "queue" | "issues";
 const INVOICE_TAB_STORAGE_KEY = "vunapos.invoices-tab";
 const INVOICE_FILTERS_STORAGE_KEY = "vunapos.invoices-filters";
 const EMPTY_INVOICE_FILTERS: Filters = { invoice: "", customer: "", from_date: "", to_date: "", status: "", payment_mode: "", sale_type: "", current_shift: "1" };
@@ -91,7 +91,10 @@ function readInvoiceFilters(): Filters {
   if (typeof window === "undefined") return EMPTY_INVOICE_FILTERS;
   try {
     const saved = JSON.parse(window.localStorage.getItem(INVOICE_FILTERS_STORAGE_KEY) || "null");
-    return saved && typeof saved === "object" ? { ...EMPTY_INVOICE_FILTERS, ...saved } : EMPTY_INVOICE_FILTERS;
+    const filters = saved && typeof saved === "object" ? { ...EMPTY_INVOICE_FILTERS, ...saved } : { ...EMPTY_INVOICE_FILTERS };
+    // Restore the removed tab as the unified Orders view filtered to drafts.
+    if (window.localStorage.getItem(INVOICE_TAB_STORAGE_KEY) === "draft-orders" && !filters.status) filters.status = "Draft";
+    return filters;
   } catch { return EMPTY_INVOICE_FILTERS; }
 }
 
@@ -109,7 +112,8 @@ export function InvoicesPage({
   const [tab, setTab] = useState<InvoiceTab>(() => {
     if (typeof window === "undefined") return "history";
     const saved = window.localStorage.getItem(INVOICE_TAB_STORAGE_KEY);
-    return ["history", "orders", "draft-orders", "queue", "issues"].includes(saved || "")
+    if (saved === "draft-orders") return "orders";
+    return ["history", "orders", "queue", "issues"].includes(saved || "")
       ? (saved as InvoiceTab)
       : "history";
   });
@@ -138,24 +142,26 @@ export function InvoicesPage({
     }
   };
   const selectTab = (next: InvoiceTab) => {
+    if (next === tab) return;
     setSearchVisible(true);
     setTab(next);
     setStart(0);
     setFilters(current => ({ ...current, status: "", payment_mode: "", sale_type: "" }));
   };
+  const historyDocumentType = tab === "orders" ? "All Orders" : "Invoice";
   const call = useFrappeGetCall<unknown>(
     vunaMethods.getInvoiceHistory,
     {
       pos_profile: posProfile,
-      document_type: tab === "orders" ? "Order" : tab === "draft-orders" ? "Draft Order" : "Invoice",
+      document_type: historyDocumentType,
       ...filters,
       search: filters.search,
       current_shift: currentShiftAvailable ? filters.current_shift : "0",
       start,
       page_length: 50,
     },
-    posProfile && (tab === "history" || tab === "orders" || tab === "draft-orders")
-      ? ["vunapos_invoice_history", posProfile, tab, filters, start, currentShiftAvailable]
+    posProfile && (tab === "history" || tab === "orders")
+      ? ["vunapos_invoice_history", posProfile, historyDocumentType, filters, start, currentShiftAvailable]
       : null,
     {
       // Reuse recent requests when switching tabs; keep focus/reconnect refreshes.
@@ -171,7 +177,7 @@ export function InvoicesPage({
     error =
       err instanceof Error ? err.message : "Unable to load invoice history";
   }
-  const accumulated = useHistoryPages(JSON.stringify([posProfile, tab, filters, currentShiftAvailable]), start, history);
+  const accumulated = useHistoryPages(JSON.stringify([posProfile, historyDocumentType, filters, currentShiftAvailable]), start, history);
   const update = (field: keyof Filters, value: string) => {
     setFilters((current) => ({ ...current, [field]: value }));
     setStart(0);
@@ -223,9 +229,7 @@ export function InvoicesPage({
             <h2 className="text-lg font-semibold">Sales History</h2>
             <p className={`text-sm text-on-surface-variant ${tab !== "queue" ? "hidden" : ""}`}>
               {tab === "orders"
-                ? "Review submitted and cancelled Sales Orders."
-                : tab === "draft-orders"
-                  ? "Review Sales Orders awaiting workflow approval."
+                ? "Review draft, submitted and cancelled Sales Orders."
                 : onRestoreHeld ? "Review completed sales and restore draft invoices." : "Review completed sales and draft invoices."}
             </p>
           </div>
@@ -236,7 +240,6 @@ export function InvoicesPage({
             { id: "history", label: "Sales Invoices" },
             { id: "issues", label: "Draft Invoices" },
             { id: "orders", label: "Sales Orders" },
-            { id: "draft-orders", label: "Draft Orders" },
             { id: "queue", label: "Checkout Queue" },
           ]} onSelect={key => selectTab(key as typeof tab)}/>
         </div>
@@ -273,7 +276,7 @@ export function InvoicesPage({
         ) : (
           <SubmittedInvoiceHistory key={tab} filters={filters} update={update} clearFilters={clearFilters}
             searchVisible={searchVisible}
-            documentType={tab === "orders" ? "Order" : tab === "draft-orders" ? "Draft Order" : "Invoice"}
+            documentType={tab === "orders" ? "Order" : "Invoice"}
             paymentModes={paymentModes} currentShiftAvailable={currentShiftAvailable}
             history={accumulated.data} error={error} loading={!error && (call.isLoading || accumulated.loadedStart !== start)} currency={currency}
             start={start} setStart={next => setStart(current => current === start ? next : current)} onRetry={() => void call.mutate()} />

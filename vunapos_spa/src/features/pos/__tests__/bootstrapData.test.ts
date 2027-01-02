@@ -21,6 +21,7 @@ const cached: Required<CachedProfile> = {
   allow_partial_payment: false,
   require_bank_payment_reference: false,
   allow_credit_sales: false,
+  lock_sale_type: false,
   auto_allocate_payment_balance: true,
   new_item_position: "Top",
   ask_walkin_kra_pin: true,

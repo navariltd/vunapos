@@ -13,6 +13,16 @@ const invoice = (name: string, amount: number) => ({ doctype: "Sales Invoice", n
 ], taxes: [], payments: [], totals: { net_total: amount, grand_total: amount, rounded_total: amount } }) as unknown as InvoiceDTO;
 
 describe("walk-in receipt PIN", () => {
+  it.each([false, true])("respects the profile sale-type lock (%s)", (locked) => {
+    state.invoice = invoice("Invoice", 100);
+    const html = renderToStaticMarkup(<CheckoutDialog isOpen allowCreditSales
+      defaultSaleType="Credit Sale" lockSaleType={locked}
+      modesOfPayment={[{ mode_of_payment: "Cash", default: 1 }]}
+      onClose={vi.fn()} onClear={vi.fn()} onHold={vi.fn()} onConfirm={vi.fn()} onPreviewLoyalty={vi.fn()} />);
+    const toggle = html.match(/<button[^>]*aria-label="Enable credit sale"[^>]*>/)?.[0];
+    expect(toggle).toContain('aria-checked="true"');
+    expect(toggle?.includes('disabled=""')).toBe(locked);
+  });
   it("accepts only a complete plain PIN", () => {
     expect(kraPin(" p051234567a ")).toBe("P051234567A");
     for (const scan of ["1234567890123", "P05123456A", "https://example.org/P051234567A"])

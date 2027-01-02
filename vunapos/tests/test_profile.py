@@ -156,6 +156,7 @@ class TestVunaPOSProfile(IntegrationTestCase):
 		self.assertGreaterEqual(response["data"]["currency_precision"], 0)
 		self.assertIsInstance(response["data"]["allow_partial_payment"], bool)
 		self.assertIsInstance(response["data"]["allow_credit_sales"], bool)
+		self.assertIsInstance(response["data"]["lock_sale_type"], bool)
 		self.assertIn(response["data"]["default_sale_type"], ("Cash Sale", "Credit Sale"))
 		self.assertIsInstance(response["data"]["item_prices_include_tax"], bool)
 		self.assertIn(response["data"]["modes_of_payment"][0]["type"], {"Cash", "Bank", "General", "Phone"})

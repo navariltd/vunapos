@@ -2,11 +2,13 @@ import { LinkCombobox } from "../../../components/ui/LinkCombobox";
 import type { CustomerAddressDTO } from "../types";
 
 export function ShippingAddressSelector({
-  addresses = [], value, loading = false, onSelect,
+  addresses = [], value, loading = false, invalid, errorId, onSelect,
 }: {
   addresses?: CustomerAddressDTO[];
   value: string;
   loading?: boolean;
+  invalid?: boolean;
+  errorId?: string;
   onSelect: (value: string) => void;
 }) {
   const options = addresses.map(address => ({
@@ -19,6 +21,8 @@ export function ShippingAddressSelector({
     ?? (value ? { value, label: value } : undefined);
   return (
     <LinkCombobox
+      invalid={invalid}
+      errorId={errorId}
       label="Shipping address"
       inputLabel="Shipping address"
       placeholder={loading ? "Loading addresses…" : addresses.length ? "Search addresses" : "No saved addresses"}

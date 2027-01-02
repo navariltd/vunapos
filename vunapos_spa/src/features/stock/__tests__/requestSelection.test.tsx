@@ -38,7 +38,7 @@ it("loads the next page from the scroll sentinel without losing selected items",
 });
 
 it.each([true,false])("keeps requested quantities local until confirmation (persistent cart: %s)",async(wide)=>{
-  vi.stubGlobal("matchMedia",()=>({matches:wide,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  vi.stubGlobal("matchMedia",(query:string)=>({matches:query === "(pointer: coarse)" ? !wide : wide,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
   const host=document.body.appendChild(document.createElement("div")),root=createRoot(host);
   const confirmed=vi.fn(),cancelled=vi.fn();
   const initial=[{item,qty:2,uom:"L"}];
@@ -47,7 +47,10 @@ it.each([true,false])("keeps requested quantities local until confirmation (pers
     await act(()=>root.render(<RequestItemSelector profile="P" warehouse="Depot" initial={initial} atTop={false} onConfirm={confirmed} onCancel={cancelled}/>));
     await act(()=>vi.advanceTimersByTimeAsync(250));
     expect(lookup).toHaveBeenCalledWith({pos_profile:"P",query:"",start:0,page_length:60});
+    const search=host.querySelector<HTMLInputElement>('#item-search')!;
+    search.focus();
     await act(()=>host.querySelector<HTMLButtonElement>('[aria-label="Add Milk"]')!.click());
+    expect(document.activeElement===search).toBe(wide);
     if(!wide)await act(()=>host.querySelector<HTMLButtonElement>('[aria-label="Open cart"]')!.click());
     expect(host.querySelector<HTMLInputElement>('[aria-label="Milk quantity"]')!.value).toBe("3");
     const footer=host.querySelector("footer")!;

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { dismissCatalogueSearchAfterAdd } from "../pos/catalogueSearchKeyboard";
 import { useStockCatalogue } from "./useStockCatalogue";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { CartLineSummary } from "../pos/components/CartLineSummary";
@@ -19,7 +20,11 @@ export function RequestItemSelector({ profile, warehouse, initial, atTop, onCanc
   const fetchPage=useCallback(async(start:number,page_length:number)=>unwrapVunaResponse<StockItem[]>(await load({pos_profile:profile,query,start,page_length})),[load,profile,query]);
   const catalogue=useStockCatalogue(JSON.stringify([profile,warehouse,query]),fetchPage);
   const {items,loading}=catalogue;
-  const add = (item: StockItem, uom?: string | null) => setRows(current => addRequestLine(current, item, atTop, uom));
+  const add = (item: StockItem, uom?: string | null) => {
+    const dismissSearch = dismissCatalogueSearchAfterAdd();
+    setRows(current => addRequestLine(current, item, atTop, uom));
+    dismissSearch();
+  };
   const scan = async (barcode: string) => {
     if (lock.current || !barcode.trim()) return;
     lock.current = true; setBusy(true);

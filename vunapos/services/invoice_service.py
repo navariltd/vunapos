@@ -13,6 +13,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 from erpnext.stock.get_item_details import get_item_details, get_item_tax_map
 from erpnext.stock.utils import get_stock_balance
 from frappe import _
+from frappe.model.delete_doc import check_if_doc_is_dynamically_linked, check_if_doc_is_linked
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime, nowdate, sbool
 
 from vunapos.dto.invoice import invoice_to_dict
@@ -276,14 +277,14 @@ def _save_invoice(doc):
 	return doc
 
 
-def _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=False):
+def _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=False, *, for_update=False):
 	if allow_sales_order:
 		if invoice_doctype not in SUPPORTED_INVOICE_DOCTYPES + SUPPORTED_ORDER_DOCTYPES:
 			_throw("UNSUPPORTED_INVOICE_DOCTYPE", _("Unsupported transaction type"))
 	else:
 		_validate_invoice_doctype(invoice_doctype)
 	require_read(invoice_doctype, invoice_name)
-	doc = frappe.get_doc(invoice_doctype, invoice_name)
+	doc = frappe.get_doc(invoice_doctype, invoice_name, for_update=for_update)
 	if doc.docstatus != 0:
 		_throw("INVOICE_ALREADY_SUBMITTED", _("Invoice {0} is not a draft").format(invoice_name))
 	if queue_state.read(doc).status:
@@ -416,6 +417,16 @@ def _normalize_credit_sale_flag(is_credit_sale):
 
 def _validate_credit_sale_request(profile, is_credit_sale=False, customer=None, *, doc=None):
 	is_credit_sale = _normalize_credit_sale_flag(is_credit_sale)
+	if (
+		profile
+		and profile.get("vunapos_allow_credit_sales")
+		and profile.get("vunapos_lock_sale_type")
+		and is_credit_sale != (profile.get("vunapos_default_sale_type") == "Credit Sale")
+	):
+		from vunapos.services.restaurant_walkout_service import authorized
+
+		if not authorized(doc, profile):
+			_throw("SALE_TYPE_LOCKED", _("Use the default sale type configured for this POS Profile"))
 	if not is_credit_sale:
 		return False
 	if not profile or not profile.get("vunapos_allow_credit_sales"):
@@ -1573,21 +1584,65 @@ def restore_invoice(invoice_doctype, invoice_name):
 
 
 def clear_invoice(invoice_doctype, invoice_name, manager_pin_token=None):
-	doc = _load_draft_invoice(invoice_doctype, invoice_name)
-	if doc.get("items"):
+	# The API returns errors as data, so failed delete hooks/link checks must
+	# explicitly roll back their writes rather than commit a partial cleanup.
+	savepoint = "vunapos_clear_invoice"
+	frappe.db.savepoint(savepoint)
+	try:
+		doc = _load_draft_invoice(invoice_doctype, invoice_name, allow_sales_order=True, for_update=True)
 		profile = resolve_pos_profile(doc.get("pos_profile") or doc.get("vunapos_pos_profile"))
-		if profile.get("vunapos_require_manager_pin_item_removal"):
+		assert_pos_workflow_editable(doc, profile)
+		# Clear authorizes cleanup of the cashier's own POS sale draft, not
+		# general deletion of ERPNext invoices. Read/write access, assigned POS
+		# Profile, draft/queue state and workflow edit rules are checked above.
+		discard_own_pos_draft = bool(
+			doc.doctype in SUPPORTED_INVOICE_DOCTYPES
+			and doc.docstatus == 0
+			and cint(doc.get(VUNAPOS_FIELD))
+			and (doc.get("pos_profile") or doc.get("vunapos_pos_profile")) == profile.name
+			and frappe.session.user not in (None, "Guest")
+			and (doc.get(SESSION_CASHIER_FIELD) or doc.get("owner")) == frappe.session.user
+			and not doc.get("is_return")
+			and not doc.get("vunapos_restaurant_session")
+		)
+		if not discard_own_pos_draft:
+			doc.check_permission("delete")
+		if (
+			frappe.db.exists(
+				"VunaPOS Checkout", {"reference_doctype": doc.doctype, "reference_name": doc.name}
+			)
+			or frappe.db.exists(
+				"VunaPOS Gateway Payment Link", {"source_doctype": doc.doctype, "source_name": doc.name}
+			)
+			or frappe.db.exists(
+				"VunaPOS Gateway Payment Link",
+				{"consumed_by_doctype": doc.doctype, "consumed_by_name": doc.name},
+			)
+		):
+			_throw("DRAFT_HAS_PAYMENT", _("This draft has payment activity and cannot be cleared."))
+		if discard_own_pos_draft:
+			# Check before on_trash as well: cleanup hooks must not remove a
+			# dependency in order to make this narrow permission exemption work.
+			check_if_doc_is_linked(doc)
+			check_if_doc_is_dynamically_linked(doc)
+		if doc.get("items") and profile.get("vunapos_require_manager_pin_item_removal"):
 			consume_pin_token(manager_pin_token, profile, "manager")
-	doc.set("items", [])
-	if _has_field(doc.doctype, "taxes"):
-		doc.set("taxes", [])
-	if _has_field(doc.doctype, "payments"):
-		doc.set("payments", [])
-	_reset_invoice_totals(doc)
-	_set_if_has_field(doc, HELD_FIELD, 0)
-	doc.flags.ignore_mandatory = True
-	doc.save(ignore_permissions=True)
-	return invoice_to_dict(doc)
+		# Bypass only Delete permission for this authorized cleanup. Do not use
+		# force, ignore_on_trash or link exemptions: payments and all normal
+		# document dependencies must still prevent deletion. Recovery is retained.
+		frappe.delete_doc(doc.doctype, doc.name, ignore_permissions=discard_own_pos_draft)
+		# Retain the empty InvoiceDTO response for already-deployed clients, but
+		# never save this empty object back into the database.
+		doc.set("items", [])
+		for field in ("taxes", "payments"):
+			if _has_field(doc.doctype, field):
+				doc.set(field, [])
+		_reset_invoice_totals(doc)
+		_set_if_has_field(doc, HELD_FIELD, 0)
+		return {**invoice_to_dict(doc), "deleted": True}
+	except Exception:
+		rollback_savepoint(savepoint)
+		raise
 
 
 def update_invoice_from_cart(
