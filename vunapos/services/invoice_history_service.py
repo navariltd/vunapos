@@ -124,15 +124,25 @@ def _get_sales_order_history(
 	page_length=50,
 	draft_only=False,
 	search=None,
+	include_drafts=False,
 ):
 	page_length = min(max(int(page_length or 50), 1), 200)
 	start = max(int(start or 0), 0)
 	meta = frappe.get_meta("Sales Order")
+	allowed_states = [0] if draft_only else ([0, 1, 2] if include_drafts else [1, 2])
+	document_status = {"Draft": 0, "Submitted": 1, "Cancelled": 2}.get(status)
+	if document_status is not None:
+		allowed_states = [state for state in allowed_states if state == document_status]
+	# Frappe ignores an empty IN filter. An impossible DocStatus preserves
+	# the restriction (and permission-aware query) for contradictory legacy modes.
+	state_filter = (
+		(allowed_states[0] if len(allowed_states) == 1 else ["in", allowed_states]) if allowed_states else -1
+	)
 	filters = {
 		"company": profile.company,
 		"vunapos_pos_profile": profile.name,
 		"vunapos_invoice": 1,
-		"docstatus": 0 if draft_only else ["in", [1, 2]],
+		"docstatus": state_filter,
 	}
 	opening_entry = None
 	if customer:
@@ -186,7 +196,7 @@ def _get_sales_order_history(
 		else None
 	)
 	# Derived legacy statuses and payment membership retain their existing path.
-	database_paged = not status and not payment_mode
+	database_paged = (not status or document_status is not None) and not payment_mode
 	rows = frappe.get_list(
 		"Sales Order",
 		filters=filters,
@@ -203,7 +213,7 @@ def _get_sales_order_history(
 	)
 	if database_paged:
 		start = 0
-	if status:
+	if status and document_status is None:
 		rows = [row for row in rows if _sales_order_status(row) == status]
 	payment_candidates = _payment_history_rows(rows, start, page_length, payment_mode)
 	refs = (
@@ -243,7 +253,9 @@ def _get_sales_order_history(
 	for row in rows:
 		payments = payments_by_order.get(row.name, [])
 		row_status = _sales_order_status(row)
-		if status and row_status != status:
+		if document_status is not None and cint(row.docstatus) != document_status:
+			continue
+		if status and document_status is None and row_status != status:
 			continue
 		if payment_mode and payment_mode not in {payment["mode_of_payment"] for payment in payments}:
 			continue
@@ -313,7 +325,9 @@ def get_invoice_history(
 	search=None,
 ):
 	profile = resolve_pos_profile(pos_profile)
-	if document_type == "Order":
+	# Preserve the legacy submitted-only and draft-only modes for deployed
+	# clients; the unified workspace opts into all states with "All Orders".
+	if document_type in ("Order", "Draft Order", "All Orders"):
 		return _get_sales_order_history(
 			profile,
 			search=search,
@@ -326,21 +340,8 @@ def get_invoice_history(
 			current_shift=current_shift,
 			start=start,
 			page_length=page_length,
-		)
-	if document_type == "Draft Order":
-		return _get_sales_order_history(
-			profile,
-			search=search,
-			invoice=invoice,
-			customer=customer,
-			from_date=from_date,
-			to_date=to_date,
-			status=status,
-			payment_mode=payment_mode,
-			current_shift=current_shift,
-			start=start,
-			page_length=page_length,
-			draft_only=True,
+			draft_only=document_type == "Draft Order",
+			include_drafts=document_type == "All Orders",
 		)
 	doctype = get_invoice_mode()
 	filters = {
