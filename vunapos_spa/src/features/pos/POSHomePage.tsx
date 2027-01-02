@@ -48,6 +48,7 @@ import { CloseShiftPage } from "./components/CloseShiftPage";
 import { InvoicesPage } from "./components/InvoicesPage";
 import { InvoiceDetailsPage } from "./components/InvoiceDetailsPage";
 import { SellingWorkspace } from "./components/SellingWorkspace";
+import { dismissCatalogueSearchAfterAdd } from "./catalogueSearchKeyboard";
 import type { CatalogueView } from "./components/ItemSearch";
 import { UserProfilePage } from "./components/UserProfilePage";
 import { BarcodeScannerDialog } from "./components/BarcodeScannerDialog";
@@ -585,6 +586,7 @@ export function POSHomePage({
 
   const addConcreteItem = useCallback(
     async (item: ItemDTO) => {
+      const dismissSearch = dismissCatalogueSearchAfterAdd();
       setPageError(null);
       clearToast();
       setPendingItemCode(item.item_code);
@@ -593,7 +595,10 @@ export function POSHomePage({
         const uomNotice = await cartActions.addCartItem(item);
         const added = useCartStore.getState().invoice?.items.find(row =>
           row.item_code === item.item_code && row.qty > (before.get(getCartLineId(row)) ?? 0));
-        if (added) setLastAddedLine(getCartLineId(added));
+        if (added) {
+          setLastAddedLine(getCartLineId(added));
+          dismissSearch();
+        }
         if (uomNotice) {
           showToast({ type: "info", message: uomNotice });
         }

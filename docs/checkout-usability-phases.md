@@ -102,7 +102,7 @@ Implemented across web/PWA and both Android codebases; device review pending.
 
 ## Phase 6 — Dismiss search keyboard after adding an item
 
-Recorded for a later phase at the user's request; not implemented. See
+Implemented across web/PWA and both Android codebases; device review pending. See
 [DEF-037](deferred-work.md#def-037--dismiss-the-search-keyboard-after-successful-item-selection).
 
 - On mobile web/PWA and both Android apps, dismiss the search keyboard after an
@@ -114,3 +114,19 @@ Recorded for a later phase at the user's request; not implemented. See
   keyboard shortcuts or stealing focus from another field during an asynchronous add.
 - Verify successful and rejected additions, repeated additions, selection dialogs,
   scrolling and cart-count visibility with the keyboard open across the mobile clients.
+
+Implementation reuses one guarded search-dismissal helper per platform in retail,
+restaurant and stock catalogue flows. Web limits automatic blur to touch-pointer
+contexts; desktop focus and shortcuts are preserved. Native dismissal requires
+the original search field to remain focused, with the keyboard visible when the
+add started. Restaurant callbacks run only when the validated edit commits, not
+when an edit is rejected or superseded. Existing search queries and selection
+rules are unchanged.
+
+Focused tests cover acceptance/rejection, repeated additions, variant and bundle
+steps, focus changes during asynchronous updates, stock selection and desktop
+shortcuts. Typechecks pass for all clients. Native targeted lint passes; web lint
+still reports the pre-existing `set-state-in-effect` finding in `SessionScreen`.
+No APK installation or physical keyboard/safe-area/cart-button visual sign-off is
+claimed. This completes implementation of the six planned phases; the existing
+live/device acceptance work remains outstanding, not a new implementation phase.

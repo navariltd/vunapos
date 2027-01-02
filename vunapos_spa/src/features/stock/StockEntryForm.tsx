@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useId, useRef, useState, type ReactNode } from "react";
+import { dismissCatalogueSearchAfterAdd } from "../pos/catalogueSearchKeyboard";
 import { useStockCatalogue } from "./useStockCatalogue";
 import {TrackingPicker, type Allocation} from "./StockTrackingPicker";
 import { StockItemWorkspace, StockSelectedItems } from "./StockItemWorkspace";
@@ -263,9 +264,11 @@ function EntryItemSelector({ title, warehouse, initial, other, profile, entryNam
   const add = (item: Item) => {
     if (other.some(row => row.name === item.name)) { setError("This item is already in another section. Choose a different item."); return; }
     if (single && rows.length && !rows.some(row => row.name === item.name)) { setError("Choose one finished item. Remove the current item first."); return; }
+    const dismissSearch = dismissCatalogueSearchAfterAdd();
     setRows(current => current.some(row => row.name === item.name) ? current.map(row => row.name === item.name ? { ...row, qty: String(Number(row.qty) + 1) } : row)
       : [...current, { ...item, autoTrack: !inward, uom: item.stock_uom, warehouse, qty: "1", extra: {} }]);
     setError("");
+    dismissSearch();
   };
   const scan = async (barcode: string) => {
     if (lock.current || !barcode.trim()) return;
