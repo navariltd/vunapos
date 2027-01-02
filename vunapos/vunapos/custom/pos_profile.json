@@ -2,6 +2,18 @@
  "custom_fields": [
   {
    "dt": "POS Profile",
+   "fieldname": "vunapos_lock_sale_type",
+   "fieldtype": "Check",
+   "label": "Lock Default Sale Type",
+   "name": "POS Profile-vunapos_lock_sale_type",
+   "module": "VunaPOS",
+   "insert_after": "vunapos_default_sale_type",
+   "depends_on": "eval:doc.vunapos_allow_credit_sales",
+   "default": "0",
+   "description": "Prevent cashiers from changing the default cash or credit sale type at checkout."
+  },
+  {
+   "dt": "POS Profile",
    "fieldname": "vunapos_ask_walkin_kra_pin",
    "fieldtype": "Check",
    "label": "Ask for KRA PIN Before Walk-in Checkout",
@@ -944,7 +956,7 @@
    "in_list_view": 0,
    "in_preview": 0,
    "in_standard_filter": 0,
-   "insert_after": "vunapos_default_sale_type",
+   "insert_after": "vunapos_lock_sale_type",
    "is_system_generated": 1,
    "is_virtual": 0,
    "label": "Allow Price List Switching",

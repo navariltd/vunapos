@@ -48,6 +48,7 @@ import { CloseShiftPage } from "./components/CloseShiftPage";
 import { InvoicesPage } from "./components/InvoicesPage";
 import { InvoiceDetailsPage } from "./components/InvoiceDetailsPage";
 import { SellingWorkspace } from "./components/SellingWorkspace";
+import { dismissCatalogueSearchAfterAdd } from "./catalogueSearchKeyboard";
 import type { CatalogueView } from "./components/ItemSearch";
 import { UserProfilePage } from "./components/UserProfilePage";
 import { BarcodeScannerDialog } from "./components/BarcodeScannerDialog";
@@ -585,6 +586,7 @@ export function POSHomePage({
 
   const addConcreteItem = useCallback(
     async (item: ItemDTO) => {
+      const dismissSearch = dismissCatalogueSearchAfterAdd();
       setPageError(null);
       clearToast();
       setPendingItemCode(item.item_code);
@@ -593,7 +595,10 @@ export function POSHomePage({
         const uomNotice = await cartActions.addCartItem(item);
         const added = useCartStore.getState().invoice?.items.find(row =>
           row.item_code === item.item_code && row.qty > (before.get(getCartLineId(row)) ?? 0));
-        if (added) setLastAddedLine(getCartLineId(added));
+        if (added) {
+          setLastAddedLine(getCartLineId(added));
+          dismissSearch();
+        }
         if (uomNotice) {
           showToast({ type: "info", message: uomNotice });
         }
@@ -1030,16 +1035,6 @@ export function POSHomePage({
         salesperson?.name,
         salesperson?.token,
       );
-      if (
-        result?.invoice?.docstatus === 0 &&
-        bootstrap.data?.workflow?.enabled &&
-        bootstrap.data.workflow.workflows[result.invoice.doctype]
-      ) {
-        showToast({
-          type: "info",
-          message: `Draft ${result.invoice.name} saved. Review the available workflow action before advancing it.`,
-        });
-      }
       setIsCheckoutOpen(false);
       if (bootstrap.data?.require_pin_before_every_sale) {
         onLockSalesperson?.();
@@ -1057,10 +1052,18 @@ export function POSHomePage({
           result.invoice.queue_status === "Queued" ||
           result.invoice.queue_status === "Processing";
         customerLoyalty.refresh();
-        showToast({
-          type: queued ? "queued" : "submitted",
-          invoice: result.invoice,
-        });
+        if (!queued && bootstrap.data?.workflow?.enabled &&
+            bootstrap.data.workflow.workflows[result.invoice.doctype]) {
+          showToast({
+            type: "info",
+            message: `${result.invoice.doctype === "Sales Order" ? "Order" : "Invoice"} created successfully.`,
+          });
+        } else {
+          showToast({
+            type: queued ? "queued" : "submitted",
+            invoice: result.invoice,
+          });
+        }
       } else {
         clearToast();
       }
@@ -1384,6 +1387,7 @@ export function POSHomePage({
           <CheckoutDialog
         allowSalesOrderPayments={bootstrap.data?.allow_sales_order_payments}
         allowCreditSales={bootstrap.data?.allow_credit_sales}
+        lockSaleType={bootstrap.data?.lock_sale_type}
         allowPartialPayment={bootstrap.data?.allow_partial_payment}
         requireBankPaymentReference={bootstrap.data?.require_bank_payment_reference}
 		    autoAllocatePaymentBalance={bootstrap.data?.auto_allocate_payment_balance}

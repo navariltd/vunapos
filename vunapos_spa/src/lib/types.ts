@@ -160,6 +160,7 @@ export type CachedProfile = {
 	allow_partial_payment?: boolean;
 	require_bank_payment_reference?: boolean;
 	allow_credit_sales?: boolean;
+	lock_sale_type?: boolean;
 	auto_allocate_payment_balance?: boolean;
 	new_item_position?: "Top" | "Bottom";
 	ask_walkin_kra_pin?: boolean;

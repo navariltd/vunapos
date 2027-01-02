@@ -77,6 +77,18 @@ history of the rollout; their “next” notes are superseded by this summary.
 
 ## Standard
 
+### Checkout usability follow-up — 2 January 2027
+
+The checkout phase closes remaining client-side feedback gaps in the shared web
+checkout and both native checkout implementations: valid date styling, required
+date/reference feedback, attachment error borders, visible attachment-action
+focus, and first-invalid native scrolling using `useValidationScroll`.
+Required configured fields remain editable, and correction removes their inline
+feedback. Missing shipping-address guidance respects profile-hidden controls.
+This is a targeted follow-up, not another app-wide validation rollout. Existing
+server errors without field identifiers remain form-level messages; device visual
+acceptance is still tracked separately. See `checkout-usability-phases.md` Phase 5.
+
 - Mark required fields before submission; do not turn untouched fields red.
 - After an attempted action, use semantic danger borders and concise inline text.
 - Associate errors with controls for assistive technology.

@@ -300,7 +300,7 @@ export function SubmittedInvoiceHistory({
             <span className="text-on-surface-variant">
               {history.summary.invoice_count} {noun}
             </span>
-            {!isDraft ? <button
+            {!isDraft && !(isOrder && filters.status === "Draft") ? <button
               aria-label="View sales summary"
               onClick={() => setDialog("summary")}
               className="flex min-h-11 items-center gap-2 tabular-nums"
@@ -309,7 +309,7 @@ export function SubmittedInvoiceHistory({
                 {money(history.summary.gross_sales, currency)}
               </strong>
               <span className="hidden text-on-surface-variant sm:inline">
-                {isOrder ? "Order total" : "Gross sales"}
+                {isOrder ? "Submitted total" : "Gross sales"}
               </span>
               <ChevronDown size={16} />
             </button> : null}
@@ -468,7 +468,7 @@ export function SubmittedInvoiceHistory({
             <dl className="space-y-3 text-sm">
               {(
                 [
-                  [isOrder ? "Order total" : "Gross sales", history.summary.gross_sales],
+                  [isOrder ? "Submitted total" : "Gross sales", history.summary.gross_sales],
                   ["Returns", history.summary.returns],
                   ["Net sales", history.summary.net_sales],
                   ["Outstanding", history.summary.outstanding],
@@ -523,7 +523,7 @@ export function SubmittedInvoiceHistory({
                       [
                         "status",
                         "Status",
-                        isOrder ? ["Draft", "To Deliver and Bill", "To Bill", "To Deliver", "Completed", "Closed", "On Hold", "Cancelled"] : [
+                        isOrder ? ["Draft", "Submitted", "To Deliver and Bill", "To Bill", "To Deliver", "Completed", "Closed", "On Hold", "Cancelled"] : [
                           "Paid",
                           "Partly Paid",
                           "Unpaid",

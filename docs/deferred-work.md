@@ -660,3 +660,27 @@ previous result while loading the next one, including switches within one floor.
 - **Completion checks:** Verify scrolling, keyboard/safe areas, drawers, active
   drafts and payment safeguards during rotation, in both themes and with larger
   font scaling. Record device/emulator evidence before marking complete.
+
+## DEF-037 — Dismiss the search keyboard after successful item selection
+
+- **Status:** Implementation completed, 2027-01-02; device acceptance pending.
+- **Area:** Catalogue/search-to-cart interaction on mobile web/PWA, VunaPOS Android
+  and VMS Sales Android.
+- **Reason:** User requested adding this improvement to the remaining phases as
+  work continues, rather than implementing it in the current draft-cleanup phase.
+- **Current behavior:** Shared guarded helpers dismiss catalogue search after an
+  accepted cart addition across web/PWA and both Android apps. Rejected additions,
+  opening options and delayed updates after focus changes do not dismiss another
+  field. Desktop shortcuts and existing queries are preserved. Focused tests pass;
+  actual keyboard-open/cart-button visual acceptance remains pending.
+- **Intended outcome:** Dismiss the keyboard after a successful addition, making
+  the cart feedback visible without clearing the search or changing transaction rules.
+- **Completion checks:** Verify successful, failed and repeated additions; variant,
+  UOM and tracking selection; keyboard-open scrolling; preserved search results;
+  visible cart feedback; and unchanged desktop shortcuts. Do not blur an unrelated
+  input focused while an asynchronous add was running. See
+  [Phase 6](checkout-usability-phases.md#phase-6--dismiss-search-keyboard-after-adding-an-item).
+  Implementation commits: [VunaPOS Android](https://github.com/navariltd/vunapos_mobile/commit/1f0e121e064a5b69218c258f1812b549735109ff)
+  and [VMS Sales](https://github.com/navariltd/vms_sales/commit/d8db7986757faf558fed9850240a37d3eef4d2b5).
+  Web/PWA implementation and the phase plan are included in this Phase 6 commit.
+  Retain this entry after device acceptance; automated checks are not device sign-off.

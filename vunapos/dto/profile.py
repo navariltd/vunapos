@@ -136,6 +136,7 @@ def profile_to_dict(profile, invoice_mode):
 		"require_bank_payment_reference": require_bank_payment_reference()
 		or bool(invoice_mode == "Sales Invoice" and profile.get("vunapos_checkout_payment_entries")),
 		"allow_credit_sales": allow_credit_sales,
+		"lock_sale_type": bool(allow_credit_sales and profile.get("vunapos_lock_sale_type")),
 		"auto_allocate_payment_balance": bool(profile.get("vunapos_auto_allocate_payment_balance")),
 		"new_item_position": profile.get("vunapos_new_item_position") or "Top",
 		"ask_walkin_kra_pin": bool(profile.get("vunapos_ask_walkin_kra_pin")),

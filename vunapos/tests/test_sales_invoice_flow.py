@@ -2120,8 +2120,50 @@ class TestVunaPOSSalesInvoiceFlow(IntegrationTestCase):
 
 		response = clear_invoice(invoice["doctype"], invoice["name"])
 		self.assertTrue(response["ok"], response)
+		self.assertTrue(response["data"]["deleted"])
+		self.assertFalse(frappe.db.exists(invoice["doctype"], invoice["name"]))
 		self.assertEqual(response["data"]["items"], [])
 		self.assertEqual(response["data"]["totals"]["grand_total"], 0)
+
+	def test_clear_deletes_saved_drafts_instead_of_saving_empty_documents(self):
+		profile = ensure_test_pos_profile()
+		item_code = ensure_test_item()
+		address = ensure_test_shipping_address()
+		for doctype in ("Sales Invoice", "POS Invoice", "Sales Order"):
+			for with_items in (False, True):
+				with self.subTest(doctype=doctype, with_items=with_items):
+					set_invoice_mode("POS Invoice" if doctype == "POS Invoice" else "Sales Invoice")
+					invoice = create_draft_invoice(pos_profile=profile, invoice_doctype=doctype)
+					frappe.db.set_value(doctype, invoice["name"], "shipping_address_name", address)
+					if with_items:
+						response = add_item(doctype, invoice["name"], item_code, 1)
+						self.assertTrue(response["ok"], response)
+					response = clear_invoice(doctype, invoice["name"])
+					self.assertTrue(response["ok"], response)
+					self.assertTrue(response["data"]["deleted"])
+					self.assertFalse(frappe.db.exists(doctype, invoice["name"]))
+
+	def test_clear_own_pos_draft_invoice_without_general_delete_permission(self):
+		import frappe.permissions
+
+		profile = ensure_test_pos_profile()
+		original = frappe.permissions.has_permission
+
+		def permission(doctype, ptype="read", *args, **kwargs):
+			if doctype in ("Sales Invoice", "POS Invoice") and ptype == "delete":
+				return False
+			return original(doctype, ptype, *args, **kwargs)
+
+		for doctype in ("Sales Invoice", "POS Invoice"):
+			with self.subTest(doctype=doctype):
+				set_invoice_mode(doctype)
+				invoice = create_draft_invoice(pos_profile=profile, invoice_doctype=doctype)
+				with patch("frappe.permissions.has_permission", side_effect=permission):
+					self.assertFalse(frappe.get_doc(doctype, invoice["name"]).has_permission("delete"))
+					response = clear_invoice(doctype, invoice["name"])
+				self.assertTrue(response["ok"], response)
+				self.assertTrue(response["data"]["deleted"])
+				self.assertFalse(frappe.db.exists(doctype, invoice["name"]))
 
 	def test_held_invoice_list_excludes_sales_orders(self):
 		profile = ensure_test_pos_profile()

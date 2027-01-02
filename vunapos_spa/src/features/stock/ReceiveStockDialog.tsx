@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { dismissCatalogueSearchAfterAdd } from "../pos/catalogueSearchKeyboard";
 import { CartLineSummary } from "../pos/components/CartLineSummary";
 import { useUiFeedbackStore } from "../pos/stores/uiFeedbackStore";
 import { Button } from "../../components/ui/Button";
@@ -68,8 +69,10 @@ export function ReceiveStockDialog({
     if(!removed[name])return;
     const row=rows.find(row=>row.name===name);
     if(!row)return;
+    const dismissSearch = dismissCatalogueSearchAfterAdd();
     setRemoved(current=>({...current,[name]:false}));
     setSelection(current=>({...current,...initialReceiptSelection([row])}));
+    dismissSearch();
   };
   if (review) return <div className="retail-theme fixed inset-0 z-[80] flex items-center justify-center bg-surface-container-low text-on-surface sm:p-6">
     <section aria-label="Receipt draft review" className="flex h-full w-full flex-col overflow-hidden bg-surface sm:h-auto sm:max-h-[calc(100dvh-3rem)] sm:max-w-3xl sm:rounded-xl sm:border sm:border-outline-variant">
