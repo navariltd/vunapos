@@ -343,6 +343,7 @@ function CheckoutDialogContent({
   );
   const [referenceAttempted, setReferenceAttempted] = useState(false);
   const [detailsAttempted, setDetailsAttempted] = useState(false);
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const showSalesOrderPayments = isSalesOrder && Boolean(allowSalesOrderPayments);
   const activeWorkflow = workflow?.enabled ? workflow.workflows[transactionDoctype] : undefined;
 
@@ -430,9 +431,11 @@ function CheckoutDialogContent({
 		() => (checkoutFields || []).filter((field) => field.doctype === transactionDoctype && !["shipping_address_name", "shipping_address"].includes(field.fieldname)),
 		[checkoutFields, transactionDoctype],
 	);
-	const requiredFieldMissing = configuredFields.find(
-		(field) => field.required && !String(additionalFields[field.fieldname] || "").trim(),
-	);
+  const isMissingCheckoutField = (field: CheckoutFieldDefinition) => {
+    const value = String(additionalFields[field.fieldname] ?? "");
+    return field.fieldtype === "Check" ? value !== "1" && value !== "true" : !value.trim();
+  };
+  const requiredFieldMissing = configuredFields.find(field => field.required && isMissingCheckoutField(field));
 
   useEffect(() => {
     const defaultAddress = customerAddresses?.find((address) => address.is_default);
@@ -621,6 +624,15 @@ function CheckoutDialogContent({
     onRequestClose();
   };
   const hasNonCashOverpayment = allocation.nonCashMinor > payableMinor;
+  const missingShippingAddress = Boolean(shippingAddressRequired?.[transactionDoctype] && !shippingAddressName);
+  const invalidTransactionDate = (isSalesOrder || isCreditSale) && (!dueDate || dueDate < today);
+  const revealField = (selector: string) => {
+    requestAnimationFrame(() => {
+      const field = dialogRef.current?.querySelector<HTMLElement>(selector);
+      field?.scrollIntoView?.({ block: "center" });
+      field?.focus();
+    });
+  };
   const excessCollection = disallowChange && allocation.remainingMinor < 0;
   const isLoyaltySelectionValid = appliedLoyaltyPoints <= maximumLoyaltyPoints;
   const isPayable = !pendingUploads && !validating && !invalidPin && (
@@ -628,7 +640,7 @@ function CheckoutDialogContent({
     (!excessCollection && !hasUnverifiedGatewayPayment &&
       !isApplyingLoyalty &&
       isLoyaltySelectionValid &&
-      (!isCreditSale || (dueDate >= today && allocation.allocatedMinor === 0 && !exitBlocked)) &&
+      (!isCreditSale || (allocation.allocatedMinor === 0 && !exitBlocked)) &&
       (payableMinor === 0
         ? !allocation.hasInvalidAmount && allocation.allocatedMinor === 0
         : availableModes.length > 0 &&
@@ -941,18 +953,27 @@ function CheckoutDialogContent({
   const confirmCheckout = async () => {
     autoCheckoutLink.current = null;
     if (
-      confirmInFlight.current || isSubmitting || deliveryApplying || !isPayable || getPendingCheckoutUploads()
+      confirmInFlight.current || isSubmitting || validating || deliveryApplying || getPendingCheckoutUploads()
     ) return;
-    if (shippingAddressRequired?.[transactionDoctype] && !shippingAddressName) {
+    setValidationAttempted(true);
+    setDetailsAttempted(true);
+    setReferenceAttempted(true);
+    if (missingShippingAddress) {
       showToast({ type: "error", message: "This customer needs an address before you can continue. Add a primary address to the customer, or ask your manager to add one." });
+      revealField('[aria-label="Shipping address"], [data-shipping-validation]');
+      return;
+    }
+    if (invalidTransactionDate) {
+      revealField('[data-checkout-date]');
       return;
     }
     if (requiredFieldMissing) {
       setDetailsAttempted(true);
       showToast({ type: "error", message: `${requiredFieldMissing.label} is required before checkout.` });
       requestAnimationFrame(() => {
-        const field = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("[aria-label]") || [])
-          .find(element => element.getAttribute("aria-label") === requiredFieldMissing.label);
+        const group = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("[data-checkout-field]") || [])
+          .find(element => element.dataset.checkoutField === requiredFieldMissing.fieldname);
+        const field = group?.querySelector<HTMLElement>('input:not([type="file"]), select, textarea, button');
         field?.scrollIntoView?.({ block: "center" });
         field?.focus();
       });
@@ -962,10 +983,12 @@ function CheckoutDialogContent({
       : missingBankReference(availableModes, amounts, referenceNumbers, precision, requireReference);
     if (missingReference) {
       setReferenceAttempted(true);
+      referenceInputs.current[missingReference.mode_of_payment]?.scrollIntoView?.({ block: "center" });
       referenceInputs.current[missingReference.mode_of_payment]?.focus();
       showToast({ type: "error", message: `Enter a reference number for ${missingReference.mode_of_payment}.` });
       return;
     }
+    if (!isPayable) return;
     confirmInFlight.current = true;
     setConfirming(true);
     try {
@@ -1114,16 +1137,23 @@ function CheckoutDialogContent({
                     </button>
                   </div>
                   {isCreditSale ? (
+                    <div className="min-w-48 flex-1">
                     <MobileFieldLabel className="flex min-w-48 flex-1 items-center gap-2 text-sm font-medium text-on-surface" label={<> Due date </>}>
                     <input
+                        data-checkout-date
+                        aria-label="Credit sale due date"
+                        aria-invalid={validationAttempted && invalidTransactionDate}
+                        aria-describedby={validationAttempted && invalidTransactionDate ? "checkout-date-error" : undefined}
                         type="date"
                         min={today}
                         required
                         value={dueDate}
                         onChange={(event) => setDueDate(event.target.value)}
-                        className={`h-touch min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm ${isCreditSale ? "border-error" : "border-outline-variant"}`}
+                        className={`h-touch min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm ${validationAttempted && invalidTransactionDate ? "border-error" : "border-outline-variant"}`}
                       />
                     </MobileFieldLabel>
+                    {validationAttempted && invalidTransactionDate && <p id="checkout-date-error" role="alert" className="mt-1 text-xs text-error">Choose today or a later date.</p>}
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -1131,15 +1161,19 @@ function CheckoutDialogContent({
                 <div className="order-3 my-3 rounded-md bg-surface-container-low px-3 py-2">
                   <MobileFieldLabel className="flex min-w-48 items-center gap-2 text-sm font-medium text-on-surface" label={<> Delivery date </>}>
                   <input
+                      data-checkout-date
+                      aria-invalid={validationAttempted && invalidTransactionDate}
+                      aria-describedby={validationAttempted && invalidTransactionDate ? "checkout-date-error" : undefined}
                       type="date"
                       min={today}
                       required
                       aria-label="Sales Order delivery date"
                       value={dueDate}
                       onChange={(event) => setDueDate(event.target.value)}
-                      className="h-touch min-w-0 flex-1 rounded-md border border-outline-variant bg-surface px-3 text-sm"
+                      className={`h-touch min-w-0 flex-1 rounded-md border bg-surface px-3 text-sm ${validationAttempted && invalidTransactionDate ? "border-error" : "border-outline-variant"}`}
                     />
                   </MobileFieldLabel>
+                  {validationAttempted && invalidTransactionDate && <p id="checkout-date-error" role="alert" className="mt-1 text-xs text-error">Choose today or a later date.</p>}
                 </div>
               ) : null}
               {(isWalkinCustomer || (allowDeliveryCharges && deliveryChargeItem) || configuredFields.length > 0) && (
@@ -1191,17 +1225,17 @@ function CheckoutDialogContent({
               {configuredFields.length ? (
                 <div className="order-4 mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {configuredFields.map((field) => {
-                    const invalid = detailsAttempted && field.required && !String(additionalFields[field.fieldname] || "").trim();
+                    const invalid = detailsAttempted && field.required && isMissingCheckoutField(field);
                     const errorId = `checkout-detail-${encodeURIComponent(field.fieldname)}-error`;
                     const validation = { "aria-invalid": invalid || undefined, "aria-describedby": invalid ? errorId : undefined };
                     return (
-                    <div key={`${field.doctype}-${field.fieldname}`} className={`relative block ${invalid ? "[&_input]:border-error [&_select]:border-error" : ""}`}>
+                    <div data-checkout-field={field.fieldname} key={`${field.doctype}-${field.fieldname}`} className={`relative block ${invalid ? "[&_input]:border-error [&_select]:border-error" : ""}`}>
                       <span className="pointer-events-none absolute -top-2 left-2 z-10 bg-surface px-1 text-[10px] font-medium text-on-surface-variant">
                         {field.label}{field.required ? " *" : ""}
                       </span>
                       {field.fieldtype === "Attach" || field.fieldtype === "Attach Image" ? (
                         <CheckoutAttachmentField field={field} profile={posProfile} value={additionalFields[field.fieldname] || ""}
-                          disabled={isSubmitting} onChange={value=>setAdditionalFields(current=>({...current,[field.fieldname]:value}))}/>
+                          invalid={invalid} errorId={errorId} disabled={isSubmitting} onChange={value=>setAdditionalFields(current=>({...current,[field.fieldname]:value}))}/>
                       ) : field.fieldtype === "Select" ? (
                         <select
                           {...validation}
@@ -1279,6 +1313,8 @@ function CheckoutDialogContent({
               {(showShippingAddress ?? (customerAddressesLoading || Boolean(customerAddresses?.length))) ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
                   <ShippingAddressSelector
+                    invalid={validationAttempted && missingShippingAddress}
+                    errorId="checkout-shipping-error"
                     addresses={customerAddresses}
                     value={shippingAddressName}
                     loading={customerAddressesLoading}
@@ -1294,6 +1330,7 @@ function CheckoutDialogContent({
                   ) : null}
                 </div>
               ) : null}
+              {validationAttempted && missingShippingAddress && <p data-shipping-validation tabIndex={-1} id="checkout-shipping-error" role="alert" className="order-4 mb-3 text-sm text-error">Add a primary address to this customer, or ask your manager to add one.</p>}
               {customerLoyalty?.enrolled && !isSalesOrder ? (
                 <div className="order-3 mb-4 rounded-md border border-tertiary/40 bg-tertiary-container/30 p-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1518,7 +1555,7 @@ function CheckoutDialogContent({
                                 disabled={isSubmitting}
                                 value={referenceNumbers[mode.mode_of_payment] || ""}
                                 onChange={(event) => setReferenceNumbers((current) => ({ ...current, [mode.mode_of_payment]: event.target.value }))}
-                                className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary"
+                                className="h-touch w-full rounded-md border border-outline-variant bg-surface px-3 text-sm outline-none focus:border-primary aria-invalid:border-error"
                               />
                               {referenceAttempted && requireReference && !referenceNumbers[mode.mode_of_payment]?.trim() ? <p id={`${referenceId}-${encodeURIComponent(mode.mode_of_payment)}-error`} className="mt-1 text-xs text-error">Enter the transaction reference.</p> : null}
                             </div>

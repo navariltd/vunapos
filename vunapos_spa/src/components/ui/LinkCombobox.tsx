@@ -19,6 +19,8 @@ type LinkComboboxProps = {
   disabled?: boolean;
   loading?: boolean;
   error?: string;
+  invalid?: boolean;
+  errorId?: string;
   icon?: ReactNode;
   onSelect: (value: string) => void;
   onClear?: () => void;
@@ -31,7 +33,7 @@ type LinkComboboxProps = {
 export function LinkCombobox({
   label: borderLabel, inputLabel, placeholder, listLabel, openLabel, clearLabel,
   emptyLabel, loadingLabel = "Loading…", options, selected, disabled = false,
-  loading: isLoading = false, error, icon, onSelect, onClear, onSearchChange,
+  loading: isLoading = false, error, invalid, errorId, icon, onSelect, onClear, onSearchChange,
   onRetry, onCreate, createLabel,
 }: LinkComboboxProps) {
   const selectorRef = useRef<HTMLDivElement>(null);
@@ -150,13 +152,15 @@ export function LinkCombobox({
           {borderLabel}
         </label>
       )}
-      <div className="flex min-h-touch items-center rounded-md border border-outline-variant bg-surface-container-low focus-within:border-primary">
+      <div className={`flex min-h-touch items-center rounded-md border bg-surface-container-low ${invalid ? "border-error focus-within:border-error" : "border-outline-variant focus-within:border-primary"}`}>
         {icon && <span className="ml-3 shrink-0 text-on-surface-variant">{icon}</span>}
         <input
           ref={searchInputRef}
           id={`${listId}-input`}
           role="combobox"
           aria-label={inputLabel}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? errorId : undefined}
           disabled={disabled}
           aria-expanded={isOpen && !disabled}
           aria-controls={isOpen && !disabled ? listId : undefined}
