@@ -177,6 +177,40 @@ class TestVunaPOSInvoiceHistory(IntegrationTestCase):
 					{field: ["like", "%Customer%"] for field in ("name", "customer", "customer_name")},
 				)
 
+	def test_unified_order_history_includes_real_drafts_without_changing_legacy_scope(self):
+		from vunapos.services.invoice_service import create_draft_invoice
+
+		draft = create_draft_invoice(pos_profile=self.profile, invoice_doctype="Sales Order")
+		for mode in ("All Orders", "Draft Order"):
+			with self.subTest(mode=mode):
+				result = get_invoice_history(
+					pos_profile=self.profile,
+					document_type=mode,
+					current_shift=0,
+					invoice=draft["name"],
+				)
+				self.assertEqual([row["name"] for row in result["invoices"]], [draft["name"]])
+				self.assertEqual(result["invoices"][0]["docstatus"], 0)
+				self.assertEqual(result["summary"]["gross_sales"], 0)
+		for status in ("Draft", "Submitted", "Cancelled"):
+			with self.subTest(status=status):
+				result = get_invoice_history(
+					pos_profile=self.profile,
+					document_type="All Orders",
+					current_shift=0,
+					invoice=draft["name"],
+					status=status,
+				)
+				self.assertEqual(len(result["invoices"]), 1 if status == "Draft" else 0)
+		legacy = get_invoice_history(
+			pos_profile=self.profile,
+			document_type="Order",
+			current_shift=0,
+			invoice=draft["name"],
+			status="Draft",
+		)
+		self.assertEqual(legacy["invoices"], [])
+
 	def test_sales_order_history_uses_erpnext_native_status(self):
 		row = frappe._dict(
 			{"status": "To Deliver and Bill", "docstatus": 1, "rounded_total": 100, "grand_total": 100}

@@ -54,8 +54,26 @@ Implemented in both Android codebases; physical-device review pending.
 
 ## Phase 4 — Unified Sales Orders list
 
-Pending. Combine draft and submitted orders, with status filters; preserve record
-permissions, document-specific actions, incremental loading and navigation context.
+Implemented across web/PWA and both Android codebases; live/device review pending.
+
+- One Sales Orders tab replaces separate submitted and draft order tabs.
+- Status filters include Draft, Submitted and Cancelled, while retaining existing
+  ERPNext business-status, date, customer, search, shift and payment-mode filters.
+- The read-only history endpoint adds `document_type="All Orders"`. Legacy `Order`
+  and `Draft Order` requests keep their original document-state scopes.
+- Use one permission-aware, consistently ordered query for the combined list and
+  incremental loading; document-state filters remain database-paged. Existing
+  fallback handling for business-status/payment-mode filters is unchanged.
+- Old Draft Orders navigation restores into Sales Orders with the Draft filter.
+  Re-selecting the active tab does not clear its filters or loading position.
+- New cache identities prevent reuse of old submitted-only results. Document
+  details retain their existing state/permission-based edit and checkout actions.
+- Financial summaries remain server-authoritative and exclude unsubmitted drafts;
+  the order summary is labelled Submitted total and hidden for the Draft filter.
+- Tests cover mixed states, status filtering, navigation migration, lazy loading,
+  legacy API compatibility, permission denial, scope restrictions and real draft reads.
+- Deploy the updated backend before updated APKs: the new combined query mode must
+  exist on their business server. No APK build/install or device sign-off yet.
 
 ## Phase 5 — Visible field validation
 
