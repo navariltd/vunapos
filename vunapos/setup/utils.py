@@ -327,6 +327,15 @@ def custom_field_definitions():
 		],
 		"POS Profile": [
 			{
+				"fieldname": "vunapos_lock_sale_type",
+				"label": "Lock Default Sale Type",
+				"fieldtype": "Check",
+				"default": "0",
+				"insert_after": "vunapos_default_sale_type",
+				"depends_on": "eval:doc.vunapos_allow_credit_sales",
+				"description": "Prevent cashiers from changing the default cash or credit sale type at checkout.",
+			},
+			{
 				"fieldname": "vunapos_checkout_payment_entries",
 				"label": "Record Checkout Payments Using Payment Entries",
 				"fieldtype": "Check",

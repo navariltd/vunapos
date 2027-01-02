@@ -416,6 +416,16 @@ def _normalize_credit_sale_flag(is_credit_sale):
 
 def _validate_credit_sale_request(profile, is_credit_sale=False, customer=None, *, doc=None):
 	is_credit_sale = _normalize_credit_sale_flag(is_credit_sale)
+	if (
+		profile
+		and profile.get("vunapos_allow_credit_sales")
+		and profile.get("vunapos_lock_sale_type")
+		and is_credit_sale != (profile.get("vunapos_default_sale_type") == "Credit Sale")
+	):
+		from vunapos.services.restaurant_walkout_service import authorized
+
+		if not authorized(doc, profile):
+			_throw("SALE_TYPE_LOCKED", _("Use the default sale type configured for this POS Profile"))
 	if not is_credit_sale:
 		return False
 	if not profile or not profile.get("vunapos_allow_credit_sales"):
