@@ -1157,6 +1157,39 @@ describe("validateCart", () => {
 });
 
 describe("clearCart", () => {
+	it.each(["Sales Invoice", "POS Invoice", "Sales Order"] as const)("deletes an empty restored %s instead of skipping its source", async (doctype) => {
+		useCartStore.setState({ invoice: {
+			doctype: "Sales Invoice", name: "Not invoiced yet", docstatus: 0, is_local: true,
+			source_invoice_doctype: doctype, source_invoice_name: "DRAFT-1",
+			items: [], totals: { grand_total: 0 },
+		} as InvoiceDTO });
+		const clearInvoice = vi.fn().mockResolvedValue({ items: [], deleted: true });
+		await useCartStore.getState().clearCart(makeApi({ clearInvoice, listHeldInvoices: vi.fn().mockResolvedValue([]) }));
+		expect(clearInvoice).toHaveBeenCalledWith(expect.objectContaining({ invoice_doctype: doctype, invoice_name: "DRAFT-1" }));
+		expect(useCartStore.getState().invoice).toBeNull();
+	});
+
+	it("keeps the cart when the server refuses draft deletion", async () => {
+		await useCartStore.getState().addCartItem(makeItem(), makeApi());
+		const invoice = { ...useCartStore.getState().invoice!, source_invoice_doctype: "Sales Invoice", source_invoice_name: "DRAFT-1" };
+		useCartStore.setState({ invoice });
+		const clearInvoice = vi.fn().mockRejectedValue(new Error("This draft has payment activity."));
+		await expect(useCartStore.getState().clearCart(makeApi({ clearInvoice }))).rejects.toThrow("payment activity");
+		expect(useCartStore.getState().invoice).toBe(invoice);
+	});
+
+	it("does not keep a deleted server draft when refreshing held invoices fails", async () => {
+		useCartStore.setState({ invoice: {
+			doctype: "Sales Invoice", name: "DRAFT-1", docstatus: 0, is_local: false,
+			items: [], totals: { grand_total: 0 },
+		} as InvoiceDTO });
+		const clearInvoice = vi.fn().mockResolvedValue({ items: [], deleted: true });
+		await expect(useCartStore.getState().clearCart(makeApi({ clearInvoice,
+			listHeldInvoices: vi.fn().mockRejectedValue(new Error("Refresh failed")),
+		}))).resolves.toBeUndefined();
+		expect(clearInvoice).toHaveBeenCalledWith(expect.objectContaining({ invoice_name: "DRAFT-1" }));
+		expect(useCartStore.getState().invoice).toBeNull();
+	});
 	it("empties a brand-new local cart directly, no API call needed", async () => {
 		await useCartStore.getState().addCartItem(makeItem(), makeApi());
 

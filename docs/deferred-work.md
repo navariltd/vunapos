@@ -660,3 +660,21 @@ previous result while loading the next one, including switches within one floor.
 - **Completion checks:** Verify scrolling, keyboard/safe areas, drawers, active
   drafts and payment safeguards during rotation, in both themes and with larger
   font scaling. Record device/emulator evidence before marking complete.
+
+## DEF-037 — Dismiss the search keyboard after successful item selection
+
+- **Status:** Recorded for a later usability phase by user, 2027-01-02; not implemented.
+- **Area:** Catalogue/search-to-cart interaction on mobile web/PWA, VunaPOS Android
+  and VMS Sales Android.
+- **Reason:** User requested adding this improvement to the remaining phases as
+  work continues, rather than implementing it in the current draft-cleanup phase.
+- **Current behavior:** After searching and tapping an item, the keyboard can remain
+  open and obscure the floating cart button and its updated item count.
+- **Intended outcome:** Dismiss the keyboard after a successful addition, making
+  the cart feedback visible without clearing the search or changing transaction rules.
+- **Completion checks:** Verify successful, failed and repeated additions; variant,
+  UOM and tracking selection; keyboard-open scrolling; preserved search results;
+  visible cart feedback; and unchanged desktop shortcuts. Do not blur an unrelated
+  input focused while an asynchronous add was running. See
+  [Phase 6](checkout-usability-phases.md#phase-6--dismiss-search-keyboard-after-adding-an-item).
+  No implementation commit/PR exists yet; retain this entry when completed.
