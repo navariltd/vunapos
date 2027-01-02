@@ -661,6 +661,29 @@ previous result while loading the next one, including switches within one floor.
   drafts and payment safeguards during rotation, in both themes and with larger
   font scaling. Record device/emulator evidence before marking complete.
 
+## DEF-036 — Validate upload-only Android release retries on the next update
+
+- **Status:** Implementation committed, 2027-01-02, after a failed release;
+  protected CI acceptance still awaits deployment of the updated workflow.
+- **Area:** VunaPOS Android and VMS Sales release workflows.
+- **Implementation:** [VunaPOS Android](https://github.com/navariltd/vunapos_mobile/commit/58802784ad3b5941e6850e8c6b3f9d3d4c532fea)
+  and [VMS Sales](https://github.com/navariltd/vms_sales/commit/38f1e8cc8e24aa98d3e0326215992f3a464ad71a).
+- **Current behavior:** Two-job build/upload separation is implemented locally;
+  retained candidates, strict pipeline failure handling, bounded preflight retries
+  and safe upload diagnostics are covered by script/transport tests and workflow
+  syntax checks. The failing legacy run still used its original monolithic
+  workflow; see [run 53248287170](https://github.com/navariltd/vunapos_mobile/actions/runs/53248287170).
+  The original APK is retained there. No release or upload has been triggered by
+  this implementation pass; cloud worker/proxy cause remains unconfirmed.
+- **Reason:** User requested observing its effect during the next update rather
+  than triggering a release now.
+- **Intended outcome:** A failed Draft upload can be retried with the exact
+  retained signed APK and version without rerunning the successful build.
+- **Completion checks:** Confirm artifact retention before upload, protected
+  environment approvals, upload-only rerun behavior, unchanged APK/hash/version,
+  duplicate-upload safety and Draft creation on the shared release server.
+  Record the workflow run links and implementation commits/PRs when validated.
+
 ## DEF-037 — Dismiss the search keyboard after successful item selection
 
 - **Status:** Implementation completed, 2027-01-02; device acceptance pending.
