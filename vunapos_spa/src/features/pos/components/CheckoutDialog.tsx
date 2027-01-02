@@ -62,6 +62,7 @@ type CheckoutDialogProps = {
   hideCartActions?: boolean;
   initialGatewayLinks?: GatewayPaymentLinkDTO[];
   allowCreditSales?: boolean;
+  lockSaleType?: boolean;
   allowPartialPayment?: boolean;
   disallowChange?: boolean;
   requireBankPaymentReference?: boolean;
@@ -172,6 +173,7 @@ function PaymentDialog({
   hideCartActions,
   initialGatewayLinks,
   allowCreditSales,
+  lockSaleType,
   allowPartialPayment,
   disallowChange,
   requireBankPaymentReference,
@@ -226,6 +228,7 @@ function PaymentDialog({
       initialGatewayLinks={initialGatewayLinks}
       key={`${allowCreditSales ? "credit-enabled" : "credit-disabled"}-${orderType}-${allowSalesOrderPayments ? "deposits" : "no-deposits"}`}
       allowCreditSales={allowCreditSales}
+      lockSaleType={lockSaleType}
       allowPartialPayment={allowPartialPayment}
       disallowChange={disallowChange}
       requireBankPaymentReference={requireBankPaymentReference}
@@ -276,6 +279,7 @@ function CheckoutDialogContent({
   hideCartActions,
   initialGatewayLinks,
   allowCreditSales,
+  lockSaleType,
   allowPartialPayment,
   disallowChange,
   requireBankPaymentReference = false,
@@ -1079,9 +1083,9 @@ function CheckoutDialogContent({
                       role="switch"
                       aria-checked={isCreditSale}
                       aria-label="Enable credit sale"
-                      disabled={isSubmitting || (!isCreditSale && exitBlocked)}
+                      disabled={lockSaleType || isSubmitting || (!isCreditSale && exitBlocked)}
                       onClick={() => {
-                        if (isSubmitting || (!isCreditSale && exitBlocked)) return;
+                        if (lockSaleType || isSubmitting || (!isCreditSale && exitBlocked)) return;
                         const credit = !isCreditSale;
                         setIsCreditSale(credit);
                         setAmounts(
@@ -1272,12 +1276,6 @@ function CheckoutDialogContent({
                 </div>
               ) : null}
               </CheckoutSection>)}
-              {activeWorkflow ? (
-                <div className="order-4 mb-4 rounded-md bg-primary/10 px-3 py-2 text-sm text-on-surface">
-                  Workflow: <strong>{activeWorkflow.name}</strong>
-                  {activeWorkflow?.transitions?.length ? " · Actions available after checkout" : ""}
-                </div>
-              ) : null}
               {(showShippingAddress ?? (customerAddressesLoading || Boolean(customerAddresses?.length))) ? (
                 <div className="order-4 mb-4 rounded-md bg-surface-container-low px-3 py-2">
                   <ShippingAddressSelector
